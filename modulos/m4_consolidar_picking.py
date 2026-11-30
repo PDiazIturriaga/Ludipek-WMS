@@ -150,6 +150,8 @@ class PanelConsolidarPicking:
             self.refrescar()
 
         self.page.show_dialog(ft.AlertDialog(
+            bgcolor=UI["card"], title_text_style=ft.TextStyle(color=UI["texto"], size=18, weight=ft.FontWeight.BOLD),
+            content_text_style=ft.TextStyle(color=UI["texto"], size=13),   # textos legibles sobre el fondo oscuro
             modal=True, title=ft.Text("Mover a su ubicación de picking", weight=ft.FontWeight.BOLD),
             content=ft.Container(width=440, content=ft.Text(
                 f"{len(sel)} filas · {len({f.get('sku') for f in sel})} SKU · {_miles(un)} UN.\n\n"

@@ -588,6 +588,8 @@ class PanelConciliacionSinOc:
                     pass
 
         self.page.show_dialog(ft.AlertDialog(
+            bgcolor=UI["card"], title_text_style=ft.TextStyle(color=UI["texto"], size=18, weight=ft.FontWeight.BOLD),
+            content_text_style=ft.TextStyle(color=UI["texto"], size=13),   # textos legibles sobre el fondo oscuro
             modal=True,
             title=ft.Text("Asignar pallets a la OC", weight=ft.FontWeight.BOLD),
             content=ft.Container(width=460, content=ft.Column([
@@ -625,6 +627,8 @@ class PanelConciliacionSinOc:
                     pass
 
         self.page.show_dialog(ft.AlertDialog(
+            bgcolor=UI["card"], title_text_style=ft.TextStyle(color=UI["texto"], size=18, weight=ft.FontWeight.BOLD),
+            content_text_style=ft.TextStyle(color=UI["texto"], size=13),   # textos legibles sobre el fondo oscuro
             modal=True,
             title=ft.Text("Deshacer conciliación", weight=ft.FontWeight.BOLD),
             content=ft.Container(width=420, content=ft.Column([

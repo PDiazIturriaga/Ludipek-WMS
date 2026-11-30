@@ -205,6 +205,8 @@ def abrir_reportar_problema(page: ft.Page, modulo: str = ""):
         notificar_global(page, f"Reporte #{r.get('id', '')} enviado. Puede ver su estado en su perfil › Mis reportes.", "#047857")
 
     page.show_dialog(ft.AlertDialog(
+        bgcolor=UI["card"], title_text_style=ft.TextStyle(color=UI["texto"], size=18, weight=ft.FontWeight.BOLD),
+        content_text_style=ft.TextStyle(color=UI["texto"], size=13),   # textos legibles sobre el fondo oscuro
         modal=True,
         title=ft.Row([ft.Icon(ft.Icons.BUG_REPORT_OUTLINED, color=UI["acento"]),
                       ft.Text("Reportar un problema", weight=ft.FontWeight.BOLD)], spacing=8),
@@ -244,6 +246,8 @@ def abrir_mis_reportes(page: ft.Page):
             ], spacing=4, tight=True),
         ))
     page.show_dialog(ft.AlertDialog(
+        bgcolor=UI["card"], title_text_style=ft.TextStyle(color=UI["texto"], size=18, weight=ft.FontWeight.BOLD),
+        content_text_style=ft.TextStyle(color=UI["texto"], size=13),   # textos legibles sobre el fondo oscuro
         title=ft.Text("Mis reportes", weight=ft.FontWeight.BOLD),
         content=ft.Container(width=520, height=420, content=ft.Column(
             items or [_vacio("Aún no ha enviado reportes.")], spacing=8, scroll=ft.ScrollMode.AUTO)),
@@ -606,6 +610,8 @@ class DesarrolladorModulo:
             self._construir()
 
         page.show_dialog(ft.AlertDialog(
+            bgcolor=UI["card"], title_text_style=ft.TextStyle(color=UI["texto"], size=18, weight=ft.FontWeight.BOLD),
+            content_text_style=ft.TextStyle(color=UI["texto"], size=13),   # textos legibles sobre el fondo oscuro
             modal=True,
             title=ft.Row([_chip(EST_ERROR.get(g.get("estado"), EST_ERROR["NUEVO"])),
                           ft.Text(f"{'Celular' if g.get('origen') == 'RF' else 'PC'} · {g.get('modulo') or '-'}",
@@ -743,6 +749,8 @@ class DesarrolladorModulo:
             self._construir()
 
         page.show_dialog(ft.AlertDialog(
+            bgcolor=UI["card"], title_text_style=ft.TextStyle(color=UI["texto"], size=18, weight=ft.FontWeight.BOLD),
+            content_text_style=ft.TextStyle(color=UI["texto"], size=13),   # textos legibles sobre el fondo oscuro
             modal=True,
             title=ft.Text(f"#{t.get('id')} · {t.get('titulo')}", size=15, weight=ft.FontWeight.BOLD),
             content=ft.Container(width=700, height=560, content=ft.Column([
@@ -893,6 +901,8 @@ class DesarrolladorModulo:
             accion()
 
         page.show_dialog(ft.AlertDialog(
+            bgcolor=UI["card"], title_text_style=ft.TextStyle(color=UI["texto"], size=18, weight=ft.FontWeight.BOLD),
+            content_text_style=ft.TextStyle(color=UI["texto"], size=13),   # textos legibles sobre el fondo oscuro
             modal=True, title=ft.Text(titulo, weight=ft.FontWeight.BOLD),
             content=ft.Container(width=460, content=ft.Text(texto, size=12.5)),
             actions=[ui_boton("Cancelar", None, lambda e: _cerrar(page), "texto"),

@@ -9,7 +9,7 @@ import traceback
 import flet as ft
 from datetime import datetime
 from dependencias import *
-from modulos import m0_dashboard, m1_recepcion, m2_putaway, m3_picking, m4_inventario, m5_maestra, m6_impresion, m7_ruteo_facturacion, m8_recepcion_ccp, m9_desarrollador, m10_cargas, m11_despachos, m12_inventario_general
+from modulos import m0_dashboard, m1_recepcion, m2_putaway, m3_picking, m4_inventario, m5_maestra, m6_impresion, m7_ruteo_facturacion, m8_recepcion_ccp, m9_desarrollador, m10_cargas, m11_despachos, m12_inventario_general, m13_calidad_aql
 os.environ["TZ"] = "America/Santiago"
 if hasattr(time, "tzset"):
     time.tzset()
@@ -381,6 +381,8 @@ class MonitorUsuariosColaModulo:
                 refrescar_monitor_usuarios_y_cola()
 
             self.page.show_dialog(ft.AlertDialog(
+                bgcolor=UI["card"], title_text_style=ft.TextStyle(color=UI["texto"], size=18, weight=ft.FontWeight.BOLD),
+                content_text_style=ft.TextStyle(color=UI["texto"], size=13),   # textos legibles sobre el fondo oscuro
                 modal=True,
                 title=ft.Text(f"Anular orden {num_ov}", weight=ft.FontWeight.BOLD),
                 content=ft.Container(width=440, content=ft.Column([
@@ -1163,6 +1165,7 @@ def main(page: ft.Page):
         cargas = m10_cargas.CargasCamionModulo(page, tarjetas_adaptables, kpis_adaptables)
         despachos = m11_despachos.DespachosModulo(page, tarjetas_adaptables, kpis_adaptables)
         invgen = m12_inventario_general.InventarioGeneralModulo(page, tarjetas_adaptables, kpis_adaptables)
+        calidad_aql = m13_calidad_aql.CalidadAqlModulo(page, tarjetas_adaptables, kpis_adaptables)
         bodega_sesion_normalizada = str(getattr(page, "bodega_actual", "") or "").upper().replace("Ó", "O")
         es_bodega_concepcion = "CONCEPCION" in bodega_sesion_normalizada
         recep_ccp = (
@@ -1342,6 +1345,22 @@ def main(page: ft.Page):
             )
         )
 
+        # Calidad AQL (script 76): Military Standard sobre stock en rack
+        vistas_mapa.append(
+            (
+                "Calidad AQL\n(Military Std.)",
+                _ico("FACT_CHECK_ROUNDED", "VERIFIED_ROUNDED"),
+                calidad_aql.vista,
+                calidad_aql.refrescar,
+                calidad_aql.sel_sub,
+                [
+                    ("1. Auditorías", _ico("FACT_CHECK_ROUNDED", "CHECKLIST_ROUNDED")),
+                    ("2. Por proveedor", _ico("STOREFRONT_ROUNDED", "BUSINESS_ROUNDED")),
+                    ("3. Avisos por correo", _ico("MARK_EMAIL_UNREAD_ROUNDED", "EMAIL_ROUNDED")),
+                ],
+            )
+        )
+
         if es_bodega_concepcion and recep_ccp is not None:
             vistas_mapa.append(
                 (
@@ -1414,11 +1433,12 @@ def main(page: ft.Page):
             "Cargas de camión (OT / OV)": "Cargas de camión",
             "Despachos de exportación": "Exportación",
             "Inventario general": "Inventario general",
+            "Calidad AQL (Military Std.)": "Calidad AQL",
             "Recepción Traslados (Concepción)": "Traslados Concepción",
         }
         GRUPOS_RAIL = [
             ("Operación", {"PC_RECEPCION", "PC_RECEPCION_CCP", "PC_ALMACENAMIENTO", "PC_OLAS", "PC_INVENTARIO",
-                           "PC_INVENTARIO_GENERAL", "PC_CARGAS", "PC_DESPACHOS"}),
+                           "PC_INVENTARIO_GENERAL", "PC_CALIDAD_AQL", "PC_CARGAS", "PC_DESPACHOS"}),
             ("Gestión", {"PC_DASHBOARD", "PC_RUTEO", "PC_IMPRESION"}),
             ("Administración", {"PC_ADMIN_MAESTRA", "PC_DESARROLLADOR"}),
         ]
@@ -1571,6 +1591,7 @@ def main(page: ft.Page):
             "PC_CARGAS",
             "PC_DESPACHOS",
             "PC_INVENTARIO_GENERAL",
+            "PC_CALIDAD_AQL",
         ]
         if es_bodega_concepcion:
             codigos_mod.append("PC_RECEPCION_CCP")
@@ -1675,6 +1696,7 @@ def main(page: ft.Page):
             "Camiones y ajustes de OT",
             "Exportación: LPN y packing list",
             "Toma total por pasillo y conciliación",
+            "Military Standard sobre stock en rack",
             "Recepción de traslados en CCP",
         ]
         if dev is not None:

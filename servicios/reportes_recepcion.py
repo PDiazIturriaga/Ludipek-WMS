@@ -188,6 +188,11 @@ def iniciar_envio_automatico():
                 procesar_cola(cliente, equipo)
             except Exception as ex:
                 print(f"[REPORTES RECEPCION] {ex}")
+            try:   # avisos de rechazo de auditorías AQL (script 76), mismo correo y destinatarios tipo CALIDAD_AQL
+                from servicios.calidad_aql import procesar_avisos
+                procesar_avisos(cliente, equipo)
+            except Exception as ex:
+                print(f"[AVISOS CALIDAD AQL] {ex}")
             time.sleep(_INTERVALO)
 
     _hilo = threading.Thread(target=ciclo, daemon=True, name="reportes_recepcion")

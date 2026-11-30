@@ -599,6 +599,8 @@ class PutawayModulo:
                 cargar_inventario_ubicaciones()
 
             dlg = ft.AlertDialog(
+                bgcolor=UI["card"], title_text_style=ft.TextStyle(color=UI["texto"], size=18, weight=ft.FontWeight.BOLD),
+                content_text_style=ft.TextStyle(color=UI["texto"], size=13),   # textos legibles sobre el fondo oscuro
                 modal=True,
                 title=ft.Text(f"Dar de baja {it['lpn']}", weight=ft.FontWeight.BOLD),
                 content=ft.Container(width=440, content=ft.Column([
@@ -1158,7 +1160,7 @@ class PutawayModulo:
             ("Reabastecimiento", "Qué bajar de reserva a nivel 1 para que picking no se quede sin stock."),
             ("Buscar pallet o ubicación", "Encuentre un LPN, SKU, lote o posición en toda la bodega."),
             ("Gemelo digital 3D", "La bodega en tres dimensiones con su stock actual."),
-            ("Ocupación CD", "% de uso de racks y piso por semana y por marca, como la planilla del jefe de operaciones."),
+            ("Ocupación CD", "% de uso de racks y piso por semana y por marca."),
         ]
         contenedor_subvista_putaway = ft.Container(content=vista_1_monitor_racks)
         lbl_titulo_put = ft.Text(titulos_put[0][0], size=18, weight=ft.FontWeight.W_700, color=UI["texto"])
