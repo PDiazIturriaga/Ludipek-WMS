@@ -1568,14 +1568,7 @@ def main(page: ft.Page):
             indice_submodulo_activo = s
             registrar_visita_reciente(m, s)
             pintar_barra_modulo(m, s)
-            # Sub-pestaña: el gatito va encima de la pantalla (la pantalla sigue montada mientras carga)
-            capa = ft.Container(expand=True, bgcolor=ft.Colors.with_opacity(0.55, "#0B0F10"),
-                                content=vista_cargando(f"Cargando {texto_sub(vistas_mapa[m][5][s][0]).lower()}..."))
-            try:
-                page.overlay.append(capa)
-                page.update()
-            except Exception:
-                capa = None
+            mostrar_cargando(f"Cargando {texto_sub(vistas_mapa[m][5][s][0]).lower()}...")
             fn = vistas_mapa[m][4]
             t0, c0 = time.perf_counter(), contar_consultas()
             try:
@@ -1584,11 +1577,7 @@ def main(page: ft.Page):
                 registrar_tiempo_pantalla(nombre_corto(m), texto_sub(vistas_mapa[m][5][s][0]),
                                           time.perf_counter() - t0, contar_consultas() - c0)
             finally:
-                if capa is not None:
-                    try:
-                        page.overlay.remove(capa)
-                    except ValueError:
-                        pass
+                ocultar_cargando()
             breadcrumb_txt.value = f"{vistas_mapa[m][0].replace(chr(10), ' ')}  ›  {vistas_mapa[m][5][s][0]}"
             try:
                 CONTEXTO_ERRORES_PC["modulo"] = breadcrumb_txt.value.replace("  ›  ", " › ")[:60]
@@ -1675,16 +1664,51 @@ def main(page: ft.Page):
                 content=ft.Column([animacion, ft.Text(texto, size=14, weight=ft.FontWeight.W_600, color="#CBD5E1")],
                                   horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=12, tight=True))
 
+        # --- Pantallas montadas una sola vez -------------------------------------------------------
+        # Antes, cada cambio de módulo armaba un contenedor nuevo y Flet reenviaba al navegador la pantalla
+        # completa (miles de controles) en cada clic. Ahora cada módulo se monta la primera vez que se abre
+        # y después solo se muestra u oculta (cambio mínimo). El gatito vive en una capa fija encima.
+        lbl_cargando = ft.Text("Cargando...", size=14, weight=ft.FontWeight.W_600, color="#E2E8F0")
+        if os.path.exists(os.path.join("assets", "cat_cargando.gif")):
+            _anim_gato = ft.Container(
+                bgcolor="#E0F2FE", border_radius=16, padding=ft.Padding.symmetric(horizontal=18, vertical=10),
+                content=ft.Image(src="/cat_cargando.gif", width=135, height=80, gapless_playback=True))
+        else:
+            _anim_gato = ft.ProgressRing(width=24, height=24, stroke_width=2, color="#38BDF8")
+        capa_cargando = ft.Container(
+            left=0, top=0, right=0, bottom=0, visible=False,
+            bgcolor=ft.Colors.with_opacity(0.6, "#0B0F10"), alignment=ft.Alignment.TOP_CENTER,
+            padding=ft.Padding.only(top=90),
+            content=ft.Column([_anim_gato, lbl_cargando], horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                              spacing=12, tight=True))
+        pila_modulos = ft.Column(controls=[], spacing=0, expand=True, left=0, top=0, right=0, bottom=0)
+        envoltorios_modulo = {}
+        contenedor_vista_activa.content = ft.Stack([pila_modulos, capa_cargando], expand=True)
+
+        def envoltorio_de(idx_mod: int):
+            w = envoltorios_modulo.get(idx_mod)
+            if w is None:
+                w = ft.Row([vistas_mapa[idx_mod][2]], alignment=ft.MainAxisAlignment.CENTER,
+                           vertical_alignment=ft.CrossAxisAlignment.START, expand=True, visible=False)
+                envoltorios_modulo[idx_mod] = w
+                pila_modulos.controls.append(w)
+            return w
+
         def mostrar_cargando(texto: str = "Cargando..."):
             """Muestra el gatito de inmediato (antes de consultar la base) para que no parezca pegado."""
-            contenedor_vista_activa.content = vista_cargando(texto)
+            lbl_cargando.value = texto
+            capa_cargando.visible = True
             try:
                 page.update()
             except Exception:
                 pass
 
+        def ocultar_cargando():
+            capa_cargando.visible = False
+
         def activar_modulo_principal(idx_sel: int, sub_idx: int = 0):
             nonlocal indice_modulo_activo, indice_submodulo_activo
+            t_clic = time.perf_counter()
             if idx_sel < 0 or idx_sel >= len(vistas_mapa):
                 return
             if not modulo_permitido(idx_sel):
@@ -1705,32 +1729,31 @@ def main(page: ft.Page):
             pintar_barra_modulo(idx_sel, sub_idx)
             btn_home.visible = True
             page.bgcolor = "#1B2122"
-            area_principal.content = ft.Column([barra_modulo, contenedor_vista_activa], spacing=0, expand=True)
+            mostrar_area_modulos(True)
             mostrar_cargando(f"Cargando {nombre_corto(idx_sel).lower()}...")
+            print(f"[TIEMPO] gatito visible en {time.perf_counter() - t_clic:.2f} s ({nombre_corto(idx_sel)})")
             vista_destino = vistas_mapa[idx_sel][2]
             aplicar_responsive_a_vista(vista_destino, perfil_ui())
-            contenedor_vista_activa.content = ft.Row(
-                [vista_destino], alignment=ft.MainAxisAlignment.CENTER,
-                vertical_alignment=ft.CrossAxisAlignment.START, expand=True,
-            )
+            envoltorio_de(idx_sel)
+            for k_mod, w_mod in envoltorios_modulo.items():
+                w_mod.visible = k_mod == idx_sel
             accion_recarga = vistas_mapa[idx_sel][3]
             fn_sub = vistas_mapa[idx_sel][4]
             t0, c0 = time.perf_counter(), contar_consultas()
-            if fn_sub:
-                fn_sub(sub_idx)
-            # Si la sub-pestaña ya consultó la base, no se vuelve a cargar todo (antes Olas, Monitor, Ruteo,
-            # Despachos, Maestra y otros leían dos veces los mismos datos al abrirlos).
-            cod_mod = codigos_mod[idx_sel] if idx_sel < len(codigos_mod) else ""
-            ya_cargo = (contar_consultas() > c0 and cod_mod != "PC_RECEPCION") or cod_mod == "PC_ADMIN_MAESTRA"
-            if accion_recarga and not ya_cargo:
-                accion_recarga()
-            registrar_tiempo_pantalla(nombre_corto(idx_sel), texto_sub(vistas_mapa[idx_sel][5][sub_idx][0]),
-                                      time.perf_counter() - t0, contar_consultas() - c0)
-            page.bgcolor = "#1B2122"
-            btn_home.visible = True
-            area_principal.content = ft.Column([barra_modulo, contenedor_vista_activa], spacing=0, expand=True)
-            adaptar_resolucion_automatica()
-            page.update()
+            try:
+                if fn_sub:
+                    fn_sub(sub_idx)
+                # Si la sub-pestaña ya consultó la base, no se vuelve a cargar todo (antes Olas, Monitor, Ruteo,
+                # Despachos, Maestra y otros leían dos veces los mismos datos al abrirlos).
+                cod_mod = codigos_mod[idx_sel] if idx_sel < len(codigos_mod) else ""
+                ya_cargo = (contar_consultas() > c0 and cod_mod != "PC_RECEPCION") or cod_mod == "PC_ADMIN_MAESTRA"
+                if accion_recarga and not ya_cargo:
+                    accion_recarga()
+                registrar_tiempo_pantalla(nombre_corto(idx_sel), texto_sub(vistas_mapa[idx_sel][5][sub_idx][0]),
+                                          time.perf_counter() - t0, contar_consultas() - c0)
+            finally:
+                ocultar_cargando()
+                page.update()
 
         def volver_al_home(e=None):
             nonlocal indice_modulo_activo
@@ -1746,7 +1769,8 @@ def main(page: ft.Page):
             pintar_rail()
             cargar_datos_vivos_panel_izquierdo()
             cargar_indicadores_portal()
-            area_principal.content = vista_portal_home
+            ocultar_cargando()
+            mostrar_area_modulos(False)
             page.update()
 
         def toggle_menu_tres_rayas(e=None):
@@ -2253,7 +2277,13 @@ def main(page: ft.Page):
             ),
         )
 
-        area_principal.content = vista_portal_home
+        columna_modulos = ft.Column([barra_modulo, contenedor_vista_activa], spacing=0, expand=True, visible=False)
+        area_principal.content = ft.Column([vista_portal_home, columna_modulos], spacing=0, expand=True)
+
+        def mostrar_area_modulos(en_modulo: bool):
+            vista_portal_home.visible = not en_modulo
+            columna_modulos.visible = en_modulo
+
         cuerpo_principal = ft.Container(content=ft.Row([rail, area_principal], spacing=0, expand=True), expand=True)
         btn_home = ft.IconButton(icon=ft.Icons.HOME_OUTLINED, icon_color=ft.Colors.WHITE, tooltip="Volver al Portal de Inicio", on_click=volver_al_home, visible=False)
 
