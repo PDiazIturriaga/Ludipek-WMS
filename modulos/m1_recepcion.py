@@ -2067,7 +2067,8 @@ class RecepcionModulo:
             else:
                 notificar("Seleccione una OC activa primero.", "#D97706")
 
-        def cargar_lista_asns(e=None):
+        def cargar_lista_asns(e=None, mantener_id=None):
+            """mantener_id: OC recién cerrada que debe seguir seleccionada (ya no está en la lista de activas)."""
             try:
                 bodega_act = obtener_bodega_activa(self.page)
                 res = (
@@ -2096,6 +2097,11 @@ class RecepcionModulo:
                             f"OC {id_principal}{txt_nota} | {r.get('proveedor','')} | {r.get('estado','ACTIVO')}",
                         )
                     )
+                if mantener_id and str(mantener_id) not in [o.key for o in opciones]:
+                    cab_m = cabecera_asn_actual if str(asn_actual_id) == str(mantener_id) else {}
+                    opciones.append(opt_w(str(mantener_id),
+                                          f"OC {cab_m.get('numero_oc') or mantener_id} | {cab_m.get('proveedor') or ''} | COMPLETADA"))
+                    dd_asn.value = str(mantener_id)
                 dd_asn.options = opciones
                 dd_qa_po_base.options = list(opciones)
                 dd_mod_po_base.options = list(opciones)
@@ -3919,12 +3925,16 @@ class RecepcionModulo:
                 ahora_cierre = datetime.now().strftime("%d-%m-%Y %H:%M:%S")
                 if filas_conciliacion_export or recepciones_asn_actual:
                     exportar_csv_recepcion_netsuite()
-                if asn_actual_id:
-                    supabase.table("asn_cabecera").update({"estado": "COMPLETADO"}).eq("id", asn_actual_id).execute()
-                cargar_lista_asns()
-                cargar_historico_recepciones()
+                id_cerrada = asn_actual_id
+                if id_cerrada:
+                    supabase.table("asn_cabecera").update({"estado": "COMPLETADO"}).eq("id", id_cerrada).execute()
                 notificar(f"OC cerrada oficialmente ({ahora_cierre}).", "#047857")
+                # El correo se prepara con la OC recién cerrada todavía seleccionada. Antes se recargaba
+                # primero la lista de OC activas: la cerrada salía de la lista, se abría otra OC y el
+                # acta/correo quedaba con la OC equivocada (o no salía).
                 enviar_correo_acta_po()
+                cargar_lista_asns(mantener_id=id_cerrada)
+                cargar_historico_recepciones()
             except Exception as ex:
                 notificar(f"Error al cerrar OC: {ex}", "#B91C1C")
 
