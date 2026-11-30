@@ -1,0 +1,947 @@
+"""
+Inventario General (módulo aparte de Inventario y del cíclico).
+  1. Preparación: crear el evento, fotografiar WMS y NetSuite, asignar pasillos a usuarios.
+  2. Avance en vivo: avance por usuario y pasillo, reconteos, tabla de conteos (se actualiza sola).
+  3. Conciliación y cierre: físico vs WMS vs NetSuite, ajustes del WMS, Excel y archivo de ajuste para NetSuite.
+La toma se hace con la bodega detenida. El celular cuenta a ciegas (módulo INVENTARIO GENERAL).
+"""
+import csv
+import os
+import threading
+import time
+from datetime import datetime
+
+import flet as ft
+import pandas as pd
+from dependencias import *
+
+try:
+    from conexion_erp import consultar_netsuite, obtener_ultimo_error_netsuite
+except Exception:  # pragma: no cover - sin módulo ERP (pruebas)
+    consultar_netsuite = None
+
+    def obtener_ultimo_error_netsuite():
+        return "conexión ERP no disponible"
+
+
+def _ic(*nombres):
+    for n in nombres:
+        v = getattr(ft.Icons, n, None)
+        if v is not None:
+            return v
+    return ft.Icons.CIRCLE_OUTLINED
+
+
+def _error(ex) -> str:
+    t = str(getattr(ex, "message", None) or ex)
+    return t.split("WMS:", 1)[1].strip() if "WMS:" in t else t
+
+
+def _n(v) -> str:
+    try:
+        return f"{int(round(float(v or 0))):,}".replace(",", ".")
+    except (TypeError, ValueError):
+        return "—"
+
+
+def _s(v) -> str:
+    """Número con signo (+5 / -3)."""
+    try:
+        x = int(round(float(v)))
+    except (TypeError, ValueError):
+        return "—"
+    return ("+" if x > 0 else "") + f"{x:,}".replace(",", ".")
+
+
+def _pct(v) -> str:
+    return "—" if v is None else f"{float(v) * 100:.1f}%"
+
+
+def _hora(v) -> str:
+    t = str(v or "")
+    return t[11:16] if len(t) >= 16 else t
+
+
+TIPOS = [("ALTURA", "Altura"), ("PICKING", "Picking"), ("OTRAS", "Otras (arena, mermas, zonas)")]
+COLOR_ESTADO = {"OK": "#10B981", "CONFIRMADA": "#F87171", "DIFERENCIA": "#F59E0B", "PENDIENTE": "#94A3B8"}
+
+
+class InventarioGeneralModulo:
+    def __init__(self, page: ft.Page, tarjetas_adaptables=None, kpis_adaptables=None):
+        self.page = page
+        self.eventos = []
+        self.evento = None
+        self.tablero = {}
+        self.usuarios = []
+        self._vivo = False
+        self._hilo = None
+        self._sub = 0
+
+        def dd(label, width=260, on_change=None):
+            d = ft.Dropdown(label=label, dense=True, width=width, bgcolor=UI["input"], border_color=UI["borde"],
+                            focused_border_color=UI["acento"], text_style=ft.TextStyle(size=12, color=UI["texto"]),
+                            border_radius=6)
+            if on_change:
+                d.on_change = on_change
+                d.on_select = on_change
+            return d
+
+        def tabla(cols, numericas=()):
+            return ft.DataTable(columns=[ft.DataColumn(ft.Text(c, size=12, weight=ft.FontWeight.W_600, color=UI["texto"]),
+                                                       numeric=i in numericas) for i, c in enumerate(cols)], rows=[])
+        self._tabla = tabla
+        self._dd = dd
+
+        # ---------- encabezado común ----------
+        self.dd_evento = dd("Inventario", 340, self._cambiar_evento)
+        self.lbl_evento = ft.Text("", size=12, color=UI["texto_2"])
+        self.encabezado = ui_tarjeta(
+            ft.Row([self.dd_evento, self.lbl_evento], spacing=14, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            titulo="Inventario general", icono=_ic("INVENTORY_ROUNDED", "INVENTORY_2_OUTLINED"),
+            subtitulo="Toma total con la bodega detenida · conteo ciego · reconteo por otro usuario ante cualquier diferencia",
+            acciones=[
+                ui_boton("Actualizar", ft.Icons.SYNC_ROUNDED, lambda e: self.refrescar(), "texto"),
+                ui_boton("Nuevo inventario", ft.Icons.ADD_ROUNDED, self._dialogo_nuevo, "secundario"),
+            ])
+
+        # ---------- 1. Preparación ----------
+        self.lbl_pasos = ft.Column(spacing=6)
+        self.btn_foto_wms = ui_boton("Fotografiar WMS", _ic("PHOTO_CAMERA_ROUNDED", "CAMERA_ALT_ROUNDED"), self._foto_wms)
+        self.btn_foto_ns = ui_boton("Fotografiar NetSuite", _ic("CLOUD_DOWNLOAD_ROUNDED", "CLOUD_ROUNDED"), self._foto_ns, "secundario")
+        self.btn_anular = ui_boton("Anular inventario", ft.Icons.BLOCK_ROUNDED, self._anular, "texto")
+        self.t_asig = tabla(["Pasillo", "Tipo", "Ubicaciones", "Pendientes", "Asignado a", ""], numericas=(2, 3))
+        self.dd_asig_usuario = dd("Asignar a", 240)
+        self.dd_asig_tipo = dd("Tipo", 200)
+        self.dd_asig_tipo.options = [ft.DropdownOption(key="TODOS", text="Altura + Picking + Otras")] + \
+            [ft.DropdownOption(key=k, text=t) for k, t in TIPOS]
+        self.dd_asig_tipo.value = "TODOS"
+        self.txt_asig_pasillos = ft.TextField(label="Pasillos (ej. A, B, C)", dense=True, width=220, bgcolor=UI["input"],
+                                              border_color=UI["borde"], text_style=ft.TextStyle(size=12, color=UI["texto"]))
+        self.vista_prep = ft.Column([
+            ui_tarjeta(ft.Column([
+                self.lbl_pasos,
+                ft.Row([self.btn_foto_wms, self.btn_foto_ns, self.btn_anular], spacing=10, wrap=True),
+            ], spacing=12), titulo="Pasos", icono=_ic("CHECKLIST_ROUNDED", "LIST_ALT_ROUNDED"),
+                subtitulo="1) Procesar pendientes y detener la bodega · 2) Fotografiar WMS y NetSuite · 3) Asignar pasillos · 4) Contar"),
+            ui_tarjeta(ft.Column([
+                ft.Row([self.txt_asig_pasillos, self.dd_asig_tipo, self.dd_asig_usuario,
+                        ui_boton("Asignar", ft.Icons.PERSON_ADD_ALT_1_ROUNDED, self._asignar_masivo)], spacing=10, wrap=True),
+                ui_tabla(self.t_asig, 420, encabezado_fijo=True),
+            ], spacing=12), titulo="Asignación por pasillo", icono=_ic("ASSIGNMENT_IND_ROUNDED", "PERSON_ROUNDED"),
+                subtitulo="Cada pasillo y tipo lo cuenta un solo usuario: nadie se cruza. Se puede reasignar durante el conteo."),
+        ], spacing=12)
+
+        # ---------- 2. Avance en vivo ----------
+        self.k_avance, self.k_pend, self.k_recont, self.k_dif = (ft.Text("—") for _ in range(4))
+        self.d_avance, self.d_pend, self.d_recont, self.d_dif = (ft.Text("", size=11, color=UI["texto_2"]) for _ in range(4))
+        self.barra = ft.ProgressBar(value=0, color=UI["acento"], bgcolor=UI["card_alt"], height=10, border_radius=5)
+        self.lbl_alerta = ft.Text("", size=12, color=UI["alerta"], weight=ft.FontWeight.W_600, visible=False)
+        self.sw_vivo = ft.Switch(label="En vivo (cada 10 s)", value=True, active_color=UI["acento"])
+        self.sw_vivo.on_change = lambda e: self._set_vivo(bool(self.sw_vivo.value))
+        self.lbl_hora = ft.Text("", size=11, color=UI["texto_2"])
+        self.t_usr = tabla(["Usuario", "Pasillos", "Asignadas", "Contadas", "Faltan", "Avance", "Reconteos", "Con diferencia",
+                            "Vacías", "Ritmo (ubic/h)", "Último conteo"], numericas=(2, 3, 4, 6, 7, 8, 9))
+        self.t_pas = tabla(["Pasillo", "Tipo", "Asignado", "Total", "Faltan", "En reconteo", "OK", "Diferencia", "Avance"],
+                           numericas=(3, 4, 5, 6, 7))
+        self.t_recont = tabla(["ID conteo", "Ubicación", "Ronda", "Ya contaron", "Asignado a", ""])
+        self.t_ult = tabla(["ID conteo", "Hora", "Ubicación", "Tipo", "Ronda", "Usuario", "Sistema UN", "Físico UN", "Dif.",
+                            "Hallazgos", "Resultado"], numericas=(4, 6, 7, 8, 9))
+        self.vista_vivo = ft.Column([
+            ft.Row([self.sw_vivo, self.lbl_hora], spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            self.lbl_alerta,
+            ft.ResponsiveRow([
+                ui_kpi(self.k_avance, "Avance del inventario", _ic("DONUT_LARGE_ROUNDED", "PIE_CHART_OUTLINE"), UI["acento"], self.d_avance),
+                ui_kpi(self.k_pend, "Ubicaciones por contar", _ic("PENDING_ACTIONS_ROUNDED", "HOURGLASS_EMPTY_ROUNDED"), UI["texto_2"], self.d_pend),
+                ui_kpi(self.k_recont, "En reconteo", _ic("REPLAY_ROUNDED", "REFRESH_ROUNDED"), UI["alerta"], self.d_recont),
+                ui_kpi(self.k_dif, "Diferencias confirmadas", _ic("REPORT_GMAILERRORRED_ROUNDED", "ERROR_OUTLINE_ROUNDED"), UI["peligro"], self.d_dif),
+            ], spacing=12, run_spacing=12),
+            self.barra,
+            ui_tarjeta(ui_tabla(self.t_usr, 300), titulo="Avance por usuario", icono=_ic("GROUPS_ROUNDED", "PEOPLE_ROUNDED")),
+            ft.ResponsiveRow([
+                ui_tarjeta(ui_tabla(self.t_pas, 360, encabezado_fijo=True), titulo="Avance por pasillo",
+                           icono=_ic("VIEW_COLUMN_OUTLINED", "GRID_VIEW_ROUNDED"), col={"xs": 12, "xl": 7}),
+                ui_tarjeta(ui_tabla(self.t_recont, 360, encabezado_fijo=True), titulo="Reconteos pendientes",
+                           subtitulo="Los hace otro usuario. Sin asignar: elija a quién.",
+                           icono=_ic("REPLAY_ROUNDED", "REFRESH_ROUNDED"), col={"xs": 12, "xl": 5}),
+            ], spacing=12, run_spacing=12),
+            ui_tarjeta(ui_tabla(self.t_ult, 460, encabezado_fijo=True), titulo="Conteos en vivo",
+                       subtitulo="Últimos 300 conteos. Clic en una fila para ver el sistema vs cada conteo.",
+                       icono=_ic("TABLE_ROWS_ROUNDED", "LIST_ROUNDED")),
+        ], spacing=12)
+
+        # ---------- 3. Conciliación y cierre ----------
+        self.k_exact_ubic, self.k_exact_wms, self.k_exact_ns, self.k_valor = (ft.Text("—") for _ in range(4))
+        self.d_exact_ubic, self.d_exact_wms, self.d_exact_ns, self.d_valor = (ft.Text("", size=11, color=UI["texto_2"]) for _ in range(4))
+        self.dd_filtro_conc = dd("Mostrar", 240, lambda e: self._pintar_conciliacion())
+        self.dd_filtro_conc.options = [ft.DropdownOption(key=k, text=t) for k, t in (
+            ("DIF", "Solo con diferencia"), ("TODO", "Todo"), ("AJUSTAR SOLO WMS", "Ajustar solo WMS"),
+            ("AJUSTAR SOLO NETSUITE", "Ajustar solo NetSuite"), ("AJUSTAR WMS Y NETSUITE", "Ajustar WMS y NetSuite"))]
+        self.dd_filtro_conc.value = "DIF"
+        self.t_conc = tabla(["SKU", "Descripción", "Lote", "Físico", "WMS", "NetSuite", "Dif. WMS", "Dif. NetSuite",
+                             "Valor dif. NS", "Clasificación"], numericas=(3, 4, 5, 6, 7, 8))
+        self.t_ubic_dif = tabla(["Ubicación", "Tipo", "ID conteo final", "Rondas", "Sistema UN", "Físico UN", "Dif."],
+                                numericas=(3, 4, 5, 6))
+        self.btn_ajustar = ui_boton("Aplicar ajustes al WMS", _ic("PUBLISHED_WITH_CHANGES_ROUNDED", "SYNC_ALT_ROUNDED"), self._aplicar_ajustes, "peligro")
+        self.btn_cerrar = ui_boton("Cerrar inventario", ft.Icons.LOCK_OUTLINE_ROUNDED, self._cerrar, "secundario")
+        self.conciliacion = {}
+        self.vista_conc = ft.Column([
+            ft.ResponsiveRow([
+                ui_kpi(self.k_exact_ubic, "Exactitud de ubicaciones (IRA)", _ic("GPS_FIXED_ROUNDED", "MY_LOCATION_ROUNDED"), UI["acento"], self.d_exact_ubic),
+                ui_kpi(self.k_exact_wms, "Exactitud SKU-lote WMS", _ic("WAREHOUSE_OUTLINED", "WAREHOUSE_ROUNDED"), UI["exito"], self.d_exact_wms),
+                ui_kpi(self.k_exact_ns, "Exactitud SKU-lote NetSuite", _ic("CLOUD_ROUNDED", "CLOUD_OUTLINED"), "#8B5CF6", self.d_exact_ns),
+                ui_kpi(self.k_valor, "Diferencia NetSuite valorizada", _ic("ATTACH_MONEY_ROUNDED", "PAID_OUTLINED"), UI["alerta"], self.d_valor),
+            ], spacing=12, run_spacing=12),
+            ui_tarjeta(ft.Row([
+                ui_boton("Excel completo", ft.Icons.DOWNLOAD_ROUNDED, self._excel, "secundario"),
+                ui_boton("Archivo de ajuste NetSuite (CSV)", _ic("UPLOAD_FILE_ROUNDED", "FILE_UPLOAD_ROUNDED"), self._csv_netsuite, "secundario"),
+                self.btn_ajustar, self.btn_cerrar,
+            ], spacing=10, wrap=True), titulo="Cierre", icono=_ic("TASK_ALT_ROUNDED", "DONE_ALL_ROUNDED"),
+                subtitulo="1) Todas las ubicaciones cerradas · 2) Aplicar ajustes al WMS · 3) Cargar el CSV en NetSuite · 4) Cerrar"),
+            ui_tarjeta(ft.Column([self.dd_filtro_conc, ui_tabla(self.t_conc, 460, encabezado_fijo=True)], spacing=10),
+                       titulo="Conciliación por SKU y lote: físico vs WMS vs NetSuite",
+                       icono=_ic("COMPARE_ARROWS_ROUNDED", "COMPARE_ROUNDED")),
+            ui_tarjeta(ui_tabla(self.t_ubic_dif, 360, encabezado_fijo=True), titulo="Ubicaciones con diferencia confirmada",
+                       subtitulo="Clic para ver el detalle de cada conteo.", icono=_ic("PLACE_ROUNDED", "LOCATION_ON_OUTLINED")),
+        ], spacing=12)
+
+        self.contenedor = ft.Container(content=self.vista_prep)
+        self.vista = ft.Container(
+            padding=ft.Padding.only(left=16, top=14, right=16, bottom=16), bgcolor=UI["bg"], expand=True,
+            content=ft.Column([self.encabezado, self.contenedor], spacing=12, scroll=ft.ScrollMode.AUTO, expand=True))
+
+    # ==================================================================
+    # utilidades
+    # ==================================================================
+    def _bodega(self) -> str:
+        return obtener_bodega_activa(self.page)
+
+    def _usuario(self) -> str:
+        return str(getattr(self.page, "usuario_actual", None) or "PC")
+
+    def _rpc(self, nombre, params):
+        return supabase.rpc(nombre, params).execute().data
+
+    def _notificar(self, texto, color="#0284C7"):
+        notificar_global(self.page, texto, color)
+
+    def _update(self):
+        try:
+            self.page.update()
+        except Exception:
+            pass
+
+    def _cerrar_dialogo(self, e=None):
+        try:
+            self.page.pop_dialog()
+        except Exception:
+            pass
+
+    def _confirmar(self, titulo, texto, al_aceptar, etiqueta="Aceptar", tipo="primario"):
+        def ok(e):
+            self._cerrar_dialogo()
+            al_aceptar()
+        self.page.show_dialog(ft.AlertDialog(
+            bgcolor=UI["card"], title=ft.Text(titulo, size=18, weight=ft.FontWeight.W_700, color=UI["texto"]),
+            content=ft.Container(width=480, content=ft.Text(texto, size=13, color=UI["texto_2"])),
+            actions=[ui_boton("Cancelar", None, self._cerrar_dialogo, "texto"), ui_boton(etiqueta, None, ok, tipo)],
+            actions_alignment=ft.MainAxisAlignment.END))
+
+    def _todo(self, tabla, columnas="*", **filtros):
+        """Lee una tabla completa paginando de a 1000 filas (límite de Supabase)."""
+        filas, desde = [], 0
+        while True:
+            q = supabase.table(tabla).select(columnas)
+            for k, v in filtros.items():
+                q = q.eq(k, v)
+            lote = list(q.range(desde, desde + 999).execute().data or [])
+            filas.extend(lote)
+            if len(lote) < 1000:
+                return filas
+            desde += 1000
+
+    @property
+    def _ev_id(self):
+        return (self.evento or {}).get("id")
+
+    # ==================================================================
+    # navegación
+    # ==================================================================
+    def sel_sub(self, idx: int):
+        self._sub = idx if idx in (0, 1, 2) else 0
+        self.contenedor.content = [self.vista_prep, self.vista_vivo, self.vista_conc][self._sub]
+        self.refrescar()
+        self._set_vivo(self._sub == 1 and bool(self.sw_vivo.value))
+
+    def refrescar(self, e=None):
+        self._cargar_eventos()
+        if self._sub == 0:
+            self._cargar_preparacion()
+        elif self._sub == 1:
+            self._cargar_tablero()
+        else:
+            self._cargar_conciliacion()
+        self._update()
+
+    def _set_vivo(self, activo: bool):
+        self._vivo = activo
+        if activo and (self._hilo is None or not self._hilo.is_alive()):
+            def bucle():
+                while self._vivo:
+                    time.sleep(10)
+                    if not self._vivo:
+                        break
+                    if self._sub != 1 or self.contenedor.content is not self.vista_vivo:
+                        continue
+                    try:
+                        self._cargar_tablero()
+                        self._update()
+                    except Exception:
+                        pass
+            self._hilo = threading.Thread(target=bucle, daemon=True)
+            self._hilo.start()
+
+    # ==================================================================
+    # eventos
+    # ==================================================================
+    def _cargar_eventos(self):
+        try:
+            self.eventos = list(self._rpc("wms_invgen_eventos_lista", {"p_bodega": self._bodega()}) or [])
+        except Exception as ex:
+            self._notificar(f"No se pudo leer los inventarios: {_error(ex)}", "#B91C1C")
+            self.eventos = []
+        ids = [e["id"] for e in self.eventos]
+        actual = self._ev_id
+        if actual not in ids:
+            activos = [e for e in self.eventos if e.get("estado") in ("PREPARACION", "CONTEO")]
+            actual = (activos or self.eventos or [{}])[0].get("id")
+        self.evento = next((e for e in self.eventos if e["id"] == actual), None)
+        self.dd_evento.options = [ft.DropdownOption(key=str(e["id"]),
+                                                    text=f"{e['codigo']} · {e.get('nombre') or ''} · {e['estado']}")
+                                  for e in self.eventos]
+        self.dd_evento.value = str(actual) if actual else None
+        ev = self.evento or {}
+        if ev:
+            partes = [f"Estado: {ev.get('estado')}"]
+            if ev.get("foto_wms_en"):
+                partes.append(f"Foto WMS {str(ev['foto_wms_en'])[:16].replace('T', ' ')}")
+            if ev.get("foto_ns_en"):
+                partes.append(f"Foto NetSuite {str(ev['foto_ns_en'])[:16].replace('T', ' ')}")
+            self.lbl_evento.value = " · ".join(partes)
+        else:
+            self.lbl_evento.value = "No hay inventarios. Cree uno con «Nuevo inventario»."
+
+    def _cambiar_evento(self, e=None):
+        try:
+            eid = int(self.dd_evento.value)
+        except (TypeError, ValueError):
+            return
+        self.evento = next((x for x in self.eventos if x["id"] == eid), None)
+        self.refrescar()
+
+    def _dialogo_nuevo(self, e=None):
+        meses = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
+                 "noviembre", "diciembre"]
+        hoy = datetime.now()
+        txt = ft.TextField(label="Nombre (opcional)", value=f"Inventario general {meses[hoy.month - 1]} {hoy.year}",
+                           dense=True, width=420, bgcolor=UI["input"], border_color=UI["borde"],
+                           text_style=ft.TextStyle(size=12, color=UI["texto"]))
+
+        def crear(ev):
+            try:
+                r = self._rpc("wms_invgen_crear", {"p_bodega": self._bodega(), "p_nombre": txt.value, "p_usuario": self._usuario()})
+                self._cerrar_dialogo()
+                self.evento = r
+                self._notificar(f"Inventario {r.get('codigo')} creado. Siguiente paso: asignar pasillos y fotografiar.", "#047857")
+                self.sel_sub(0)
+            except Exception as ex:
+                self._notificar(f"No se pudo crear: {_error(ex)}", "#B91C1C")
+        self.page.show_dialog(ft.AlertDialog(
+            bgcolor=UI["card"], title=ft.Text("Nuevo inventario general", size=18, weight=ft.FontWeight.W_700, color=UI["texto"]),
+            content=ft.Container(width=460, content=ft.Column([
+                ft.Text(f"Bodega: {self._bodega()}. Solo puede haber uno abierto por bodega.", size=12, color=UI["texto_2"]), txt],
+                tight=True, spacing=10)),
+            actions=[ui_boton("Cancelar", None, self._cerrar_dialogo, "texto"), ui_boton("Crear", ft.Icons.ADD_ROUNDED, crear)],
+            actions_alignment=ft.MainAxisAlignment.END))
+
+    def _anular(self, e=None):
+        if not self._ev_id:
+            return
+
+        def hacer():
+            try:
+                self._rpc("wms_invgen_anular", {"p_evento": self._ev_id, "p_usuario": self._usuario()})
+                self._notificar("Inventario anulado. El stock del WMS no se modificó.", "#047857")
+                self.refrescar()
+            except Exception as ex:
+                self._notificar(f"No se pudo anular: {_error(ex)}", "#B91C1C")
+        self._confirmar("Anular inventario", "Se descarta este inventario (fotos, asignaciones y conteos). El stock no cambia.",
+                        hacer, "Anular", "peligro")
+
+    # ==================================================================
+    # 1. preparación
+    # ==================================================================
+    def _cargar_preparacion(self):
+        ev = self.evento or {}
+        abierto = ev.get("estado") in ("PREPARACION", "CONTEO")
+        hay_conteos = False
+        self.tablero = {}
+        if self._ev_id:
+            try:
+                self.tablero = dict(self._rpc("wms_invgen_tablero", {"p_evento": self._ev_id}) or {})
+                hay_conteos = any(u.get("contadas") for u in self.tablero.get("usuarios") or [])
+            except Exception as ex:
+                self._notificar(f"No se pudo leer el avance: {_error(ex)}", "#B91C1C")
+        try:
+            self.usuarios = [u for u in self._todo("wms_usuarios", "usuario,nombre_completo,rol,activo")
+                             if u.get("activo") is not False]
+        except Exception:
+            self.usuarios = []
+        self.dd_asig_usuario.options = [ft.DropdownOption(key="", text="— Quitar asignación —")] + [
+            ft.DropdownOption(key=str(u["usuario"]).upper(), text=f"{u['usuario']} · {u.get('nombre_completo') or ''}")
+            for u in sorted(self.usuarios, key=lambda x: str(x.get("usuario") or ""))]
+
+        def paso(ok, texto):
+            return ft.Row([ft.Icon(ft.Icons.CHECK_CIRCLE_ROUNDED if ok else ft.Icons.RADIO_BUTTON_UNCHECKED_ROUNDED,
+                                   size=18, color=UI["exito"] if ok else UI["texto_3"]),
+                           ft.Text(texto, size=12.5, color=UI["texto"] if ok else UI["texto_2"])], spacing=8)
+        res = self.tablero.get("resumen") or {}
+        self.lbl_pasos.controls = [
+            paso(bool(ev), f"Inventario creado: {ev.get('codigo', '—')}"),
+            paso(bool(ev.get("foto_wms_en")), "Foto del WMS (congela el stock y crea un ID de conteo por ubicación)"
+                 + (f" · {_n(res.get('ubicaciones'))} ubicaciones" if ev.get("foto_wms_en") else "")),
+            paso(bool(ev.get("foto_ns_en")), "Foto de NetSuite (saldo por SKU y lote)"),
+            paso(bool(ev.get("foto_wms_en")) and not res.get("sin_asignar"),
+                 "Pasillos asignados" + (f" · faltan {_n(res.get('sin_asignar'))} ubicaciones por asignar" if res.get("sin_asignar") else "")),
+        ]
+        self.btn_foto_wms.disabled = not abierto or hay_conteos
+        self.btn_foto_wms.tooltip = "Ya hay conteos: la foto no se puede repetir" if hay_conteos else None
+        self.btn_foto_ns.disabled = not abierto
+        self.btn_anular.disabled = not abierto
+
+        self.t_asig.rows = []
+        for p in self.tablero.get("pasillos") or []:
+            pas, tipo = p.get("pasillo"), p.get("tipo")
+            dd = ft.Dropdown(dense=True, width=230, value=str(p.get("asignado") or ""), options=self.dd_asig_usuario.options,
+                             bgcolor=UI["input"], border_color=UI["borde"], text_style=ft.TextStyle(size=12, color=UI["texto"]),
+                             disabled=not abierto)
+
+            def cambio(e, pas=pas, tipo=tipo, dd=dd):
+                self._asignar(pas, tipo, dd.value or None)
+            dd.on_change = cambio
+            dd.on_select = cambio
+            self.t_asig.rows.append(ft.DataRow(cells=[
+                ft.DataCell(ft.Text(pas, size=12, weight=ft.FontWeight.W_600, color=UI["texto"])),
+                ft.DataCell(ft.Text(dict(TIPOS).get(tipo, tipo).split(" (")[0], size=12, color=UI["texto_2"])),
+                ft.DataCell(ft.Text(_n(p.get("total")), size=12, color=UI["texto"])),
+                ft.DataCell(ft.Text(_n(p.get("pendientes")), size=12, color=UI["texto"])),
+                ft.DataCell(dd),
+                ft.DataCell(ft.Icon(ft.Icons.CHECK_ROUNDED if p.get("asignado") else ft.Icons.WARNING_AMBER_ROUNDED, size=16,
+                                    color=UI["exito"] if p.get("asignado") else UI["alerta"])),
+            ]))
+        if not self.t_asig.rows:
+            self.t_asig.rows = [ft.DataRow(cells=[ft.DataCell(ft.Text(
+                "Primero «Fotografiar WMS»: ahí se crean los pasillos y sus ubicaciones." if ev else "Cree un inventario.",
+                size=12, color=UI["texto_2"]))] + [ft.DataCell(ft.Text("")) for _ in range(5)])]
+
+    def _asignar(self, pasillo, tipo, usuario):
+        try:
+            r = self._rpc("wms_invgen_asignar", {"p_evento": self._ev_id, "p_pasillo": pasillo, "p_tipo": tipo,
+                                                 "p_asignado": usuario, "p_usuario": self._usuario()})
+            self._notificar(f"{pasillo} {tipo.title()} → {usuario or 'sin asignar'} ({r.get('tareas', 0)} ubicaciones pendientes)", "#047857")
+        except Exception as ex:
+            self._notificar(f"No se pudo asignar: {_error(ex)}", "#B91C1C")
+        self._cargar_preparacion()
+        self._update()
+
+    def _asignar_masivo(self, e=None):
+        if not self._ev_id:
+            return
+        pasillos = [p.strip().upper() for p in str(self.txt_asig_pasillos.value or "").replace(";", ",").split(",") if p.strip()]
+        if not pasillos:
+            self._notificar("Escriba los pasillos separados por coma (ej. A, B, C).", "#D97706")
+            return
+        usuario = self.dd_asig_usuario.value or None
+        tipos = [k for k, _ in TIPOS] if self.dd_asig_tipo.value == "TODOS" else [self.dd_asig_tipo.value]
+        existentes = {(p.get("pasillo"), p.get("tipo")) for p in self.tablero.get("pasillos") or []}
+        n = 0
+        try:
+            for pas in pasillos:
+                for t in tipos:
+                    if existentes and (pas, t) not in existentes:
+                        continue
+                    self._rpc("wms_invgen_asignar", {"p_evento": self._ev_id, "p_pasillo": pas, "p_tipo": t,
+                                                     "p_asignado": usuario, "p_usuario": self._usuario()})
+                    n += 1
+            self._notificar(f"{n} asignaciones guardadas para {usuario or 'nadie'}.", "#047857")
+        except Exception as ex:
+            self._notificar(f"No se pudo asignar: {_error(ex)}", "#B91C1C")
+        self._cargar_preparacion()
+        self._update()
+
+    def _foto_wms(self, e=None):
+        if not self._ev_id:
+            return
+
+        def hacer():
+            try:
+                r = self._rpc("wms_invgen_foto_wms", {"p_evento": self._ev_id, "p_usuario": self._usuario()})
+                self._notificar(f"Foto del WMS lista: {_n(r.get('ubicaciones'))} ubicaciones y {_n(r.get('filas_stock'))} registros de stock.",
+                                "#047857")
+            except Exception as ex:
+                self._notificar(f"No se pudo fotografiar el WMS: {_error(ex)}", "#B91C1C")
+            self.refrescar()
+        self._confirmar("Fotografiar WMS",
+                        "Se congela el stock actual del WMS de esta bodega y se crea un ID de conteo por ubicación. "
+                        "Antes: procesar recepciones, almacenamientos y despachos pendientes y detener la bodega. "
+                        "Se puede repetir mientras nadie haya contado.", hacer, "Fotografiar")
+
+    def _foto_ns(self, e=None):
+        if not self._ev_id:
+            return
+        if consultar_netsuite is None:
+            self._notificar("La conexión con NetSuite no está disponible en este equipo.", "#B91C1C")
+            return
+        self._notificar("Leyendo el stock de NetSuite (puede tardar un minuto)...", "#0284C7")
+        consultas = [
+            # 1) por ubicación, SKU, lote y vencimiento, con costo promedio
+            """SELECT BUILTIN.DF(ib.location) AS ubicacion_ns, UPPER(TRIM(i.itemid)) AS sku, inum.inventorynumber AS lote,
+                      inum.expirationdate AS vencimiento, SUM(NVL(ib.quantityonhand, 0)) AS cantidad, MAX(i.averagecost) AS costo_unit
+                 FROM inventorybalance ib INNER JOIN item i ON i.id = ib.item
+                 LEFT JOIN inventorynumber inum ON inum.id = ib.inventorynumber
+                WHERE NVL(ib.quantityonhand, 0) <> 0
+                GROUP BY BUILTIN.DF(ib.location), UPPER(TRIM(i.itemid)), inum.inventorynumber, inum.expirationdate""",
+            # 2) sin costo
+            """SELECT BUILTIN.DF(ib.location) AS ubicacion_ns, UPPER(TRIM(i.itemid)) AS sku, inum.inventorynumber AS lote,
+                      inum.expirationdate AS vencimiento, SUM(NVL(ib.quantityonhand, 0)) AS cantidad
+                 FROM inventorybalance ib INNER JOIN item i ON i.id = ib.item
+                 LEFT JOIN inventorynumber inum ON inum.id = ib.inventorynumber
+                WHERE NVL(ib.quantityonhand, 0) <> 0
+                GROUP BY BUILTIN.DF(ib.location), UPPER(TRIM(i.itemid)), inum.inventorynumber, inum.expirationdate""",
+            # 3) sin lote (si la cuenta no expone inventorynumber)
+            """SELECT BUILTIN.DF(ib.location) AS ubicacion_ns, UPPER(TRIM(i.itemid)) AS sku, SUM(NVL(ib.quantityonhand, 0)) AS cantidad
+                 FROM inventorybalance ib INNER JOIN item i ON i.id = ib.item
+                WHERE NVL(ib.quantityonhand, 0) <> 0
+                GROUP BY BUILTIN.DF(ib.location), UPPER(TRIM(i.itemid))""",
+        ]
+        df, sin_lote = None, False
+        for i, q in enumerate(consultas):
+            try:
+                df = consultar_netsuite(q, max_registros=100000)
+            except TypeError:
+                df = consultar_netsuite(q)
+            except Exception:
+                df = None
+            if df is not None and not df.empty:
+                sin_lote = i == 2
+                break
+        if df is None or df.empty:
+            self._notificar(f"NetSuite no devolvió stock: {obtener_ultimo_error_netsuite() or 'sin datos'}", "#B91C1C")
+            return
+        df.columns = [str(c).lower() for c in df.columns]
+        filas = []
+        for _, r in df.iterrows():
+            filas.append({
+                "ubicacion_ns": str(r.get("ubicacion_ns") or "").strip(),
+                "sku": str(r.get("sku") or "").strip().upper(),
+                "lote": "" if sin_lote else str(r.get("lote") or "").strip(),
+                "vencimiento": "" if sin_lote else str(r.get("vencimiento") or "").strip(),
+                "cantidad": float(r.get("cantidad") or 0),
+                "costo_unit": (float(r["costo_unit"]) if "costo_unit" in df.columns and pd.notna(r.get("costo_unit")) else None),
+            })
+        totales = {}
+        for f in filas:
+            totales[f["ubicacion_ns"]] = totales.get(f["ubicacion_ns"], 0) + f["cantidad"]
+        clave = "CONCEP" if "CONCEP" in self._bodega().upper() else "SANTIAGO"
+        sugeridas = [u for u in totales if clave in u.upper()] or list(totales)
+        checks = {u: ft.Checkbox(label=f"{u or '(sin ubicación)'} · {_n(t)} UN", value=u in sugeridas) for u, t in
+                  sorted(totales.items(), key=lambda kv: -kv[1])}
+
+        def guardar(ev):
+            elegidas = [u for u, c in checks.items() if c.value]
+            if not elegidas:
+                self._notificar("Elija al menos una ubicación de NetSuite.", "#D97706")
+                return
+            try:
+                r = self._rpc("wms_invgen_cargar_foto_ns", {"p_evento": self._ev_id, "p_filas": filas,
+                                                            "p_ubicaciones_ns": elegidas, "p_usuario": self._usuario()})
+                self._cerrar_dialogo()
+                self._notificar(f"Foto de NetSuite guardada: {_n(r.get('filas'))} filas"
+                                + (" (NetSuite no entregó lotes: se concilia por SKU)" if sin_lote else "") + ".", "#047857")
+                self.refrescar()
+            except Exception as ex:
+                self._notificar(f"No se guardó la foto de NetSuite: {_error(ex)}", "#B91C1C")
+        self.page.show_dialog(ft.AlertDialog(
+            bgcolor=UI["card"], title=ft.Text("Ubicaciones de NetSuite de esta bodega", size=18, weight=ft.FontWeight.W_700, color=UI["texto"]),
+            content=ft.Container(width=520, height=360, content=ft.Column(
+                [ft.Text("Marque las ubicaciones de NetSuite que corresponden a la bodega que se inventaría.", size=12, color=UI["texto_2"])]
+                + list(checks.values()), spacing=6, scroll=ft.ScrollMode.AUTO)),
+            actions=[ui_boton("Cancelar", None, self._cerrar_dialogo, "texto"), ui_boton("Guardar foto", ft.Icons.SAVE_ROUNDED, guardar)],
+            actions_alignment=ft.MainAxisAlignment.END))
+
+    # ==================================================================
+    # 2. avance en vivo
+    # ==================================================================
+    def _cargar_tablero(self):
+        if not self._ev_id:
+            self.tablero = {}
+        else:
+            try:
+                self.tablero = dict(self._rpc("wms_invgen_tablero", {"p_evento": self._ev_id}) or {})
+            except Exception as ex:
+                self._notificar(f"No se pudo leer el avance: {_error(ex)}", "#B91C1C")
+                return
+        tb = self.tablero
+        res = tb.get("resumen") or {}
+        total = int(res.get("ubicaciones") or 0)
+        cerradas = int(res.get("ok") or 0) + int(res.get("diferencia") or 0)
+        self.k_avance.value = _pct(cerradas / total if total else None)
+        self.d_avance.value = f"{_n(cerradas)} de {_n(total)} ubicaciones cerradas"
+        self.barra.value = cerradas / total if total else 0
+        self.k_pend.value = _n(res.get("pendientes"))
+        self.d_pend.value = f"Sin asignar: {_n(res.get('sin_asignar'))}" + "".join(
+            f" · {k.title()} {_n(v.get('total', 0) - v.get('cerradas', 0))}" for k, v in (res.get("por_tipo") or {}).items())
+        self.k_recont.value = _n(res.get("en_reconteo"))
+        self.d_recont.value = "Ubicaciones esperando un segundo o tercer conteo"
+        self.k_dif.value = _n(res.get("diferencia"))
+        self.d_dif.value = f"OK {_n(res.get('ok'))} · vacías confirmadas {_n(res.get('vacias'))}"
+        mov = int(tb.get("movimientos_post_foto") or 0)
+        self.lbl_alerta.visible = mov > 0
+        self.lbl_alerta.value = (f"⚠ Hay {mov} movimientos de stock posteriores a la foto del WMS: la bodega no estaba detenida. "
+                                 "Revise el kardex antes de ajustar.")
+        self.lbl_hora.value = f"Actualizado {datetime.now():%H:%M:%S}"
+
+        self.t_usr.rows = []
+        for u in tb.get("usuarios") or []:
+            tot = int(u.get("total") or 0)
+            cont = int(u.get("contadas") or 0)
+            sin = u.get("usuario") == "SIN ASIGNAR"
+            col = UI["alerta"] if sin else UI["texto"]
+            self.t_usr.rows.append(ft.DataRow(cells=[ft.DataCell(ft.Text(str(v), size=12, color=c)) for v, c in [
+                (u.get("usuario"), col), ((u.get("pasillos") or "")[:60], UI["texto_2"]), (_n(tot), col), (_n(cont), col),
+                (_n(u.get("pendientes")), col), (_pct(cont / tot if tot else None), UI["acento"]),
+                (_n(u.get("reconteos_pend")), UI["alerta"] if u.get("reconteos_pend") else col),
+                (_n(u.get("con_diferencia")), UI["peligro"] if u.get("con_diferencia") else col), (_n(u.get("vacias")), col),
+                (u.get("ritmo_hora") if u.get("ritmo_hora") is not None else "—", col), (_hora(u.get("ultimo")) or "—", col)]]))
+
+        self.t_pas.rows = []
+        for p in tb.get("pasillos") or []:
+            tot = int(p.get("total") or 0)
+            cer = int(p.get("ok") or 0) + int(p.get("diferencia") or 0)
+            self.t_pas.rows.append(ft.DataRow(cells=[ft.DataCell(ft.Text(str(v), size=12, color=c)) for v, c in [
+                (p.get("pasillo"), UI["texto"]), (str(p.get("tipo") or "").title(), UI["texto_2"]),
+                (p.get("asignado") or "SIN ASIGNAR", UI["texto"] if p.get("asignado") else UI["alerta"]),
+                (_n(tot), UI["texto"]), (_n(p.get("pendientes")), UI["texto"]),
+                (_n(p.get("en_reconteo")), UI["alerta"] if p.get("en_reconteo") else UI["texto"]), (_n(p.get("ok")), UI["exito"]),
+                (_n(p.get("diferencia")), UI["peligro"] if p.get("diferencia") else UI["texto"]),
+                (_pct(cer / tot if tot else None), UI["acento"])]]))
+
+        opciones_usr = None
+        self.t_recont.rows = []
+        for r in tb.get("reconteos") or []:
+            if opciones_usr is None:
+                try:
+                    if not self.usuarios:
+                        self.usuarios = [u for u in self._todo("wms_usuarios", "usuario,nombre_completo,rol,activo")
+                                         if u.get("activo") is not False]
+                except Exception:
+                    pass
+                opciones_usr = [ft.DropdownOption(key=str(u["usuario"]).upper(), text=str(u["usuario"]))
+                                for u in sorted(self.usuarios, key=lambda x: str(x.get("usuario") or ""))]
+            dd = ft.Dropdown(dense=True, width=170, value=r.get("asignado_a") or None, options=opciones_usr,
+                             bgcolor=UI["input"], border_color=UI["borde"], text_style=ft.TextStyle(size=12, color=UI["texto"]))
+
+            def cambio(e, tid=r["id"], dd=dd):
+                try:
+                    self._rpc("wms_invgen_asignar_tarea", {"p_tarea": tid, "p_asignado": dd.value, "p_usuario": self._usuario()})
+                    self._notificar(f"Reconteo asignado a {dd.value}.", "#047857")
+                except Exception as ex:
+                    self._notificar(f"No se pudo asignar: {_error(ex)}", "#B91C1C")
+                self._cargar_tablero()
+                self._update()
+            dd.on_change = cambio
+            dd.on_select = cambio
+            self.t_recont.rows.append(ft.DataRow(cells=[
+                ft.DataCell(ft.Text(r.get("conteo"), size=12, color=UI["texto"])),
+                ft.DataCell(ft.Text(r.get("ubicacion"), size=12, weight=ft.FontWeight.W_600, color=UI["texto"])),
+                ft.DataCell(ft.Text(str(r.get("ronda")), size=12, color=UI["alerta"])),
+                ft.DataCell(ft.Text(r.get("contaron") or "", size=12, color=UI["texto_2"])),
+                ft.DataCell(dd),
+                ft.DataCell(ft.IconButton(ft.Icons.VISIBILITY_OUTLINED, icon_size=18, tooltip="Ver detalle",
+                                          on_click=lambda e, u=r.get("ubicacion"): self._detalle_ubicacion(u))),
+            ]))
+
+        self.t_ult.rows = []
+        for c in tb.get("ultimos") or []:
+            dif = int(c.get("fisico_un") or 0) - int(c.get("sistema_un") or 0)
+            est = c.get("estado")
+            res_txt = {"OK": "OK", "DIFERENCIA": "A reconteo", "CONFIRMADA": "Diferencia confirmada"}.get(est, est)
+            if c.get("resultado") == "VACIA":
+                res_txt += " · vacía"
+            self.t_ult.rows.append(ft.DataRow(
+                on_select_change=lambda e, u=c.get("ubicacion"): self._detalle_ubicacion(u),
+                cells=[ft.DataCell(ft.Text(str(v), size=12, color=col)) for v, col in [
+                    (c.get("conteo"), UI["texto"]), (_hora(c.get("contado_en")), UI["texto_2"]), (c.get("ubicacion"), UI["texto"]),
+                    (str(c.get("tipo") or "").title(), UI["texto_2"]), (c.get("ronda"), UI["texto"]), (c.get("usuario"), UI["texto"]),
+                    (_n(c.get("sistema_un")), UI["texto"]), (_n(c.get("fisico_un")), UI["texto"]),
+                    (_s(dif) if dif else "0", UI["peligro"] if dif else UI["texto_2"]),
+                    (_n(c.get("hallazgos")), UI["alerta"] if c.get("hallazgos") else UI["texto_2"]),
+                    (res_txt, COLOR_ESTADO.get(est, UI["texto"]))]]))
+
+    def _detalle_ubicacion(self, ubicacion):
+        if not ubicacion or not self._ev_id:
+            return
+        try:
+            d = dict(self._rpc("wms_invgen_detalle_ubicacion", {"p_evento": self._ev_id, "p_ubicacion": ubicacion}) or {})
+        except Exception as ex:
+            self._notificar(f"No se pudo leer el detalle: {_error(ex)}", "#B91C1C")
+            return
+
+        def tabla_lineas(lineas, con_motivo=False):
+            t = self._tabla(["LPN", "SKU", "Lote", "Vence", "Cajas", "Unidades"] + (["Hallazgo"] if con_motivo else []), numericas=(4, 5))
+            for l in lineas:
+                vals = [l.get("lpn") or "—", l.get("sku"), l.get("lote"), str(l.get("vencimiento") or "")[:10],
+                        _n(l.get("cajas")), _n(l.get("unidades"))] + ([l.get("motivo") or ""] if con_motivo else [])
+                t.rows.append(ft.DataRow(cells=[ft.DataCell(ft.Text(str(v), size=12, color=UI["texto"])) for v in vals]))
+            if not lineas:
+                t.rows.append(ft.DataRow(cells=[ft.DataCell(ft.Text("VACÍA", size=12, color=UI["texto_2"]))]
+                                         + [ft.DataCell(ft.Text("")) for _ in range(5 + (1 if con_motivo else 0))]))
+            return t
+        bloques = [ft.Text("Sistema (foto del WMS)", size=13, weight=ft.FontWeight.W_700, color=UI["texto"]),
+                   tabla_lineas(d.get("sistema") or [])]
+        for c in d.get("conteos") or []:
+            bloques.append(ft.Text(
+                f"{c.get('conteo')} · ronda {c.get('ronda')} · {c.get('usuario') or ('pendiente: ' + str(c.get('asignado_a') or 'sin asignar'))}"
+                f" · {_hora(c.get('contado_en'))} · {c.get('estado')}", size=13, weight=ft.FontWeight.W_700,
+                color=COLOR_ESTADO.get(c.get("estado"), UI["texto"])))
+            if c.get("contado_en"):
+                bloques.append(tabla_lineas(c.get("lineas") or [], True))
+        self.page.show_dialog(ft.AlertDialog(
+            bgcolor=UI["card"], title=ft.Text(f"Ubicación {ubicacion}", size=18, weight=ft.FontWeight.W_700, color=UI["texto"]),
+            content=ft.Container(width=820, height=520, content=ft.Column(bloques, spacing=8, scroll=ft.ScrollMode.AUTO)),
+            actions=[ui_boton("Cerrar", None, self._cerrar_dialogo, "texto")], actions_alignment=ft.MainAxisAlignment.END))
+
+    # ==================================================================
+    # 3. conciliación y cierre
+    # ==================================================================
+    def _cargar_conciliacion(self):
+        self.conciliacion = {}
+        if self._ev_id:
+            try:
+                self.conciliacion = dict(self._rpc("wms_invgen_conciliacion", {"p_evento": self._ev_id}) or {})
+            except Exception as ex:
+                self._notificar(f"No se pudo calcular la conciliación: {_error(ex)}", "#B91C1C")
+        self._pintar_conciliacion()
+
+    def _pintar_conciliacion(self):
+        c = self.conciliacion or {}
+        k, ks = c.get("kpi") or {}, c.get("kpi_sku") or {}
+        ev = self.evento or {}
+        self.k_exact_ubic.value = _pct(k.get("exactitud_ubicaciones"))
+        self.d_exact_ubic.value = f"{_n(k.get('cerradas'))} de {_n(k.get('ubicaciones'))} ubicaciones cerradas"
+        self.k_exact_wms.value = _pct(ks.get("exactitud_wms"))
+        self.d_exact_wms.value = f"Dif. neta {_s(ks.get('dif_wms_neta'))} UN · absoluta {_n(ks.get('dif_wms_abs'))} UN"
+        self.k_exact_ns.value = _pct(ks.get("exactitud_ns")) if ev.get("foto_ns_en") else "—"
+        self.d_exact_ns.value = (f"Dif. neta {_s(ks.get('dif_ns_neta'))} UN · absoluta {_n(ks.get('dif_ns_abs'))} UN"
+                                 if ev.get("foto_ns_en") else "Falta la foto de NetSuite")
+        vn = ks.get("valor_ns_neto")
+        self.k_valor.value = (("-" if float(vn) < 0 else "+" if float(vn) > 0 else "") + "$" + _n(abs(float(vn)))) if vn is not None else "—"
+        self.d_valor.value = (f"Absoluta ${_n(ks.get('valor_ns_abs'))} (costo promedio NetSuite)"
+                              if ks.get("valor_ns_abs") is not None else "Sin costo de NetSuite")
+        self.btn_ajustar.disabled = ev.get("estado") != "CONTEO"
+        self.btn_cerrar.disabled = ev.get("estado") != "AJUSTADO"
+
+        filtro = self.dd_filtro_conc.value or "DIF"
+        filas = c.get("filas") or []
+        if filtro == "DIF":
+            filas = [f for f in filas if f.get("clasificacion") != "OK"]
+        elif filtro != "TODO":
+            filas = [f for f in filas if f.get("clasificacion") == filtro]
+        col_clas = {"OK": UI["exito"], "AJUSTAR SOLO WMS": UI["alerta"], "AJUSTAR SOLO NETSUITE": "#A78BFA",
+                    "AJUSTAR WMS Y NETSUITE": UI["peligro"]}
+        self.t_conc.rows = []
+        for f in filas[:1500]:
+            dw, dn = f.get("dif_wms") or 0, f.get("dif_ns")
+            self.t_conc.rows.append(ft.DataRow(cells=[ft.DataCell(ft.Text(str(v), size=12, color=col)) for v, col in [
+                (f.get("sku"), UI["texto"]), ((f.get("descripcion") or "")[:40], UI["texto_2"]), (f.get("lote"), UI["texto"]),
+                (_n(f.get("fisico")), UI["texto"]), (_n(f.get("wms")), UI["texto"]),
+                (_n(f.get("ns")) if f.get("ns") is not None else "—", UI["texto"]),
+                (_s(dw) if dw else "0", UI["peligro"] if dw else UI["texto_2"]),
+                ((_s(dn) if dn else "0") if dn is not None else "—", UI["peligro"] if dn else UI["texto_2"]),
+                (_s(f.get("valor_dif_ns")) if f.get("valor_dif_ns") else "—", UI["texto"]),
+                (f.get("clasificacion"), col_clas.get(f.get("clasificacion"), UI["texto"]))]]))
+        if not self.t_conc.rows:
+            self.t_conc.rows = [ft.DataRow(cells=[ft.DataCell(ft.Text("Sin filas para este filtro.", size=12, color=UI["texto_2"]))]
+                                           + [ft.DataCell(ft.Text("")) for _ in range(9)])]
+        self.t_ubic_dif.rows = []
+        for u in c.get("ubicaciones_dif") or []:
+            dif = int(u.get("fisico_un") or 0) - int(u.get("sistema_un") or 0)
+            self.t_ubic_dif.rows.append(ft.DataRow(
+                on_select_change=lambda e, x=u.get("ubicacion"): self._detalle_ubicacion(x),
+                cells=[ft.DataCell(ft.Text(str(v), size=12, color=col)) for v, col in [
+                    (u.get("ubicacion"), UI["texto"]), (str(u.get("tipo") or "").title(), UI["texto_2"]), (u.get("conteo"), UI["texto"]),
+                    (u.get("rondas"), UI["texto"]), (_n(u.get("sistema_un")), UI["texto"]), (_n(u.get("fisico_un")), UI["texto"]),
+                    (_s(dif), UI["peligro"] if dif else UI["texto_2"])]]))
+        self._update()
+
+    def _aplicar_ajustes(self, e=None):
+        c = (self.conciliacion or {}).get("kpi") or {}
+        n_dif = len((self.conciliacion or {}).get("ubicaciones_dif") or [])
+
+        def hacer():
+            try:
+                r = self._rpc("wms_invgen_aplicar_ajustes", {"p_evento": self._ev_id, "p_usuario": self._usuario()})
+                self._notificar(f"Ajustes aplicados: {_n(r.get('ubicaciones_ajustadas'))} ubicaciones · "
+                                f"{_n(r.get('movimientos_positivos'))} entradas y {_n(r.get('movimientos_negativos'))} salidas en el kardex.",
+                                "#047857")
+            except Exception as ex:
+                self._notificar(f"No se aplicaron los ajustes: {_error(ex)}", "#B91C1C")
+            self.refrescar()
+        self._confirmar("Aplicar ajustes al WMS",
+                        f"{n_dif} ubicaciones con diferencia confirmada quedarán exactamente como se contaron "
+                        f"(kardex AJUSTE_INV_GENERAL con el código {(self.evento or {}).get('codigo')}). "
+                        f"Requiere las {_n(c.get('ubicaciones'))} ubicaciones cerradas. No se puede deshacer.",
+                        hacer, "Aplicar ajustes", "peligro")
+
+    def _cerrar(self, e=None):
+        def hacer():
+            try:
+                self._rpc("wms_invgen_cerrar", {"p_evento": self._ev_id, "p_usuario": self._usuario()})
+                self._notificar("Inventario cerrado. Ya se puede reanudar la operación.", "#047857")
+            except Exception as ex:
+                self._notificar(f"No se pudo cerrar: {_error(ex)}", "#B91C1C")
+            self.refrescar()
+        self._confirmar("Cerrar inventario", "Confirme que el archivo de ajuste ya se cargó en NetSuite. "
+                        "Al cerrar, el inventario queda solo para consulta.", hacer, "Cerrar inventario")
+
+    def _filas_ajuste_ns(self):
+        ev = self.evento or {}
+        ubic_ns = (ev.get("ns_ubicaciones") or [""])[0] if ev.get("ns_ubicaciones") else ""
+        filas = []
+        for f in (self.conciliacion or {}).get("filas") or []:
+            dn = f.get("dif_ns")
+            if dn is None or int(round(float(dn))) == 0:
+                continue
+            filas.append({
+                "ID externo": f"{ev.get('codigo')}",
+                "Fecha": datetime.now().strftime("%d/%m/%Y"),
+                "Ubicación": ubic_ns,
+                "Artículo": f.get("sku"),
+                "Lote": "" if f.get("lote") == "S/L" else f.get("lote"),
+                "Vencimiento": str(f.get("vencimiento") or "")[:10],
+                "Ajustar cantidad en": int(round(float(dn))),
+                "Costo unitario": f.get("costo_unit") if f.get("costo_unit") is not None else "",
+                "Memo": f"Inventario general {ev.get('codigo')} - físico {int(f.get('fisico') or 0)} vs NetSuite {int(round(float(f.get('ns') or 0)))}",
+            })
+        return filas
+
+    def _csv_netsuite(self, e=None):
+        if not self._ev_id:
+            return
+        if not (self.evento or {}).get("foto_ns_en"):
+            self._notificar("Falta la foto de NetSuite: sin ella no se puede calcular el ajuste.", "#D97706")
+            return
+        if not self.conciliacion:
+            self._cargar_conciliacion()
+        filas = self._filas_ajuste_ns()
+        if not filas:
+            self._notificar("No hay diferencias con NetSuite: no se necesita ajuste.", "#047857")
+            return
+        os.makedirs("reportes_recepcion", exist_ok=True)
+        ruta = os.path.join("reportes_recepcion", f"Ajuste_NetSuite_{(self.evento or {}).get('codigo')}_{datetime.now():%Y%m%d_%H%M}.csv")
+        with open(ruta, "w", newline="", encoding="utf-8-sig") as fh:
+            w = csv.DictWriter(fh, fieldnames=list(filas[0].keys()))
+            w.writeheader()
+            w.writerows(filas)
+        self._notificar(f"Archivo de ajuste listo ({len(filas)} líneas). Cárguelo en NetSuite › Importar CSV › Ajuste de inventario.", "#047857")
+        descargar_o_abrir_archivo(self.page, ruta)
+
+    def _excel(self, e=None):
+        if not self._ev_id:
+            return
+        try:
+            if not self.conciliacion:
+                self._cargar_conciliacion()
+            ev = self.evento or {}
+            tb = dict(self._rpc("wms_invgen_tablero", {"p_evento": self._ev_id}) or {})
+            tareas = self._todo("wms_invgen_tareas", "id,ubicacion,tipo,pasillo,ronda,asignado_a,estado,resultado,contado_por,contado_en",
+                                evento_id=self._ev_id)
+            conteos = self._todo("wms_invgen_conteos", "tarea_id,ubicacion,lpn,sku,lote,vencimiento,cajas,sueltas,unidades,hallazgo,motivo,usuario,creado_en",
+                                 evento_id=self._ev_id)
+            foto_wms = self._todo("wms_invgen_foto_wms", "ubicacion,lpn,sku,lote,vencimiento,cajas,unidades", evento_id=self._ev_id)
+            foto_ns = self._todo("wms_invgen_foto_ns", "ubicacion_ns,sku,lote,vencimiento,cantidad,costo_unit", evento_id=self._ev_id)
+            ubic = self._todo("wms_invgen_ubicaciones", "ubicacion,tipo,pasillo,estado,tarea_final", evento_id=self._ev_id)
+            c = self.conciliacion or {}
+            k, ks, res = c.get("kpi") or {}, c.get("kpi_sku") or {}, tb.get("resumen") or {}
+            cnt = lambda i: f"CNT-{int(i):06d}" if i else ""
+            resumen = pd.DataFrame([
+                ("Inventario", ev.get("codigo")), ("Nombre", ev.get("nombre")), ("Bodega", ev.get("bodega")),
+                ("Estado", ev.get("estado")), ("Foto WMS", str(ev.get("foto_wms_en") or "")[:19]),
+                ("Foto NetSuite", str(ev.get("foto_ns_en") or "")[:19]),
+                ("Ubicaciones NetSuite", ", ".join(ev.get("ns_ubicaciones") or [])),
+                ("Ubicaciones", res.get("ubicaciones")), ("OK", res.get("ok")), ("Con diferencia confirmada", res.get("diferencia")),
+                ("Pendientes", res.get("pendientes")), ("En reconteo", res.get("en_reconteo")), ("Vacías confirmadas", res.get("vacias")),
+                ("Exactitud de ubicaciones (IRA)", k.get("exactitud_ubicaciones")),
+                ("Exactitud SKU-lote WMS", ks.get("exactitud_wms")), ("Exactitud SKU-lote NetSuite", ks.get("exactitud_ns")),
+                ("Unidades físico", ks.get("unidades_fisico")), ("Unidades WMS", ks.get("unidades_wms")),
+                ("Unidades NetSuite", ks.get("unidades_ns")), ("Dif. WMS neta (UN)", ks.get("dif_wms_neta")),
+                ("Dif. WMS absoluta (UN)", ks.get("dif_wms_abs")), ("Dif. NetSuite neta (UN)", ks.get("dif_ns_neta")),
+                ("Dif. NetSuite absoluta (UN)", ks.get("dif_ns_abs")), ("Dif. NetSuite valorizada neta ($)", ks.get("valor_ns_neto")),
+                ("Dif. NetSuite valorizada absoluta ($)", ks.get("valor_ns_abs")),
+                ("Generado", datetime.now().strftime("%d/%m/%Y %H:%M")), ("Generado por", self._usuario()),
+            ], columns=["Indicador", "Valor"])
+            conc = pd.DataFrame([{
+                "SKU": f.get("sku"), "Descripción": f.get("descripcion"), "Marca": f.get("marca"), "Lote": f.get("lote"),
+                "Vencimiento": str(f.get("vencimiento") or "")[:10], "Físico": f.get("fisico"), "WMS": f.get("wms"),
+                "NetSuite": f.get("ns"), "Dif. WMS": f.get("dif_wms"), "Dif. NetSuite": f.get("dif_ns"),
+                "Costo unit. NS": f.get("costo_unit"), "Valor dif. NS": f.get("valor_dif_ns"), "Clasificación": f.get("clasificacion"),
+            } for f in c.get("filas") or []])
+            usuarios = pd.DataFrame([{
+                "Usuario": u.get("usuario"), "Pasillos": u.get("pasillos"), "Asignadas": u.get("total"), "Contadas": u.get("contadas"),
+                "Faltan": u.get("pendientes"), "Con diferencia": u.get("con_diferencia"), "Vacías": u.get("vacias"),
+                "Primer conteo": str(u.get("primero") or "")[:19], "Último conteo": str(u.get("ultimo") or "")[:19],
+                "Ritmo (ubic/h)": u.get("ritmo_hora")} for u in tb.get("usuarios") or []])
+            t_por_id = {t["id"]: t for t in tareas}
+            df_conteos = pd.DataFrame([{
+                "ID conteo": cnt(x.get("tarea_id")), "Ronda": t_por_id.get(x.get("tarea_id"), {}).get("ronda"),
+                "Ubicación": x.get("ubicacion"), "LPN": x.get("lpn"), "SKU": x.get("sku"), "Lote": x.get("lote"),
+                "Vencimiento": x.get("vencimiento"), "Cajas": x.get("cajas"), "Sueltas": x.get("sueltas"), "Unidades": x.get("unidades"),
+                "Hallazgo": "SÍ" if x.get("hallazgo") else "", "Motivo": x.get("motivo"), "Usuario": x.get("usuario"),
+                "Hora": str(x.get("creado_en") or "")[:19]} for x in conteos])
+            df_tareas = pd.DataFrame([{
+                "ID conteo": cnt(t.get("id")), "Ubicación": t.get("ubicacion"), "Tipo": t.get("tipo"), "Pasillo": t.get("pasillo"),
+                "Ronda": t.get("ronda"), "Asignado a": t.get("asignado_a"), "Contado por": t.get("contado_por"),
+                "Hora": str(t.get("contado_en") or "")[:19], "Estado": t.get("estado"), "Resultado": t.get("resultado")}
+                for t in sorted(tareas, key=lambda x: (x.get("ubicacion") or "", x.get("ronda") or 0))])
+            df_ubic = pd.DataFrame([{"Ubicación": u.get("ubicacion"), "Tipo": u.get("tipo"), "Pasillo": u.get("pasillo"),
+                                     "Estado final": u.get("estado"), "ID conteo final": cnt(u.get("tarea_final"))}
+                                    for u in sorted(ubic, key=lambda x: x.get("ubicacion") or "")])
+            df_aj = pd.DataFrame(self._filas_ajuste_ns()) if ev.get("foto_ns_en") else pd.DataFrame()
+
+            os.makedirs("reportes_recepcion", exist_ok=True)
+            ruta = os.path.join("reportes_recepcion", f"Inventario_General_{ev.get('codigo')}_{datetime.now():%Y%m%d_%H%M}.xlsx")
+            from openpyxl.styles import Font, PatternFill, Alignment
+            from openpyxl.utils import get_column_letter
+            hojas = [("Resumen", resumen), ("Conciliación SKU-lote", conc), ("Por usuario", usuarios),
+                     ("Ubicaciones", df_ubic), ("Conteos (tareas)", df_tareas), ("Conteos (detalle)", df_conteos),
+                     ("Foto WMS", pd.DataFrame(foto_wms)), ("Foto NetSuite", pd.DataFrame(foto_ns)),
+                     ("Ajuste NetSuite", df_aj)]
+            with pd.ExcelWriter(ruta, engine="openpyxl") as xw:
+                for nombre, df in hojas:
+                    (df if not df.empty else pd.DataFrame({"Sin datos": []})).to_excel(xw, sheet_name=nombre[:31], index=False)
+                    ws = xw.sheets[nombre[:31]]
+                    for cel in ws[1]:
+                        cel.font = Font(name="Arial", bold=True, color="FFFFFF")
+                        cel.fill = PatternFill("solid", fgColor="1F3864")
+                        cel.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+                    for i, col in enumerate(ws.columns, start=1):
+                        largo = max((len(str(x.value)) for x in list(col)[:300] if x.value is not None), default=8)
+                        ws.column_dimensions[get_column_letter(i)].width = min(max(10, largo + 2), 45)
+                    ws.freeze_panes = "A2"
+                    if nombre == "Resumen":
+                        for fila in ws.iter_rows(min_row=2):
+                            if isinstance(fila[1].value, float) and fila[0].value and "Exactitud" in fila[0].value:
+                                fila[1].number_format = "0.0%"
+            self._notificar(f"Excel generado: {os.path.basename(ruta)}", "#047857")
+            descargar_o_abrir_archivo(self.page, ruta)
+        except Exception as ex:
+            self._notificar(f"Error generando el Excel: {_error(ex)}", "#B91C1C")

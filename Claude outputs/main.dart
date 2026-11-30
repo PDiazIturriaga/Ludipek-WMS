@@ -186,7 +186,7 @@ const bool kDescontarStockAlPickear = true;
 
 /// Versión de esta app (AAAA.MM.DD). Debe ser >= wms_config.version_minima_rf (script 12);
 /// si no, la app pide recargar para que nadie trabaje con una versión antigua.
-const String kVersionApp = '2026.11.30.4';
+const String kVersionApp = '2026.11.30.5';
 
 /// Devuelve la versión mínima exigida por el servidor, o null si no se pudo consultar.
 Future<String?> versionMinimaServidor() async {
@@ -2148,6 +2148,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
     12: ['RF_PICKING'],
     13: ['RF_PICKING'],
     15: ['RF_INVENTARIO'],
+    16: ['RF_INVENTARIO'],
   };
 
   bool _tienePermisoModulo(int idx) {
@@ -2192,6 +2193,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
     13: 'APP_CARGA_CAMION',
     14: 'APP_DESPACHO_EXPORT',
     15: 'APP_OCUPACION',
+    16: 'APP_INVENTARIO_GENERAL',
   };
 
   /// Cada orden se pickea en su módulo: OT (traslado) en Picking OT (12), -FA en Picking farmacia (5)
@@ -2241,6 +2243,8 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
       _cargarUbicacionesVacias();
     } else if (idx == 15) {
       _cargarOcupacion();
+    } else if (idx == 16) {
+      _cargarInvgen();
     } else if (idx == 10) {
       _cargarTrasladosCcp();
     } else if (idx == 13) {
@@ -2322,7 +2326,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
   String _nombreModuloActual() {
     const nombres = {0: 'RECEPCION', 1: 'ALMACENAMIENTO', 2: 'REABASTECIMIENTO', 3: 'STOCK_CONTEO', 4: 'MAESTRA',
                      5: 'PICKING_FARMACIA', 6: 'VACIAS', 7: 'CICLICO_SKU', 8: 'PACKING', 9: 'PICKING', 10: 'TRASLADOS_CCP',
-                     11: 'CONSULTA_STOCK', 12: 'PICKING_OT', 13: 'CARGA_CAMION', 14: 'DESPACHO_EXPORT', 15: 'OCUPACION'};
+                     11: 'CONSULTA_STOCK', 12: 'PICKING_OT', 13: 'CARGA_CAMION', 14: 'DESPACHO_EXPORT', 15: 'OCUPACION', 16: 'INVENTARIO_GENERAL'};
     return _mostrarMenuCentral ? 'MENU' : (nombres[_tabActual] ?? 'MODULO_$_tabActual');
   }
 
@@ -3770,6 +3774,727 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
               icon: const Icon(Icons.assignment_turned_in_rounded),
               label: const Text('CERRAR MEDICIÓN DE LA SEMANA', style: TextStyle(fontWeight: FontWeight.bold)),
             ),
+          ),
+      ],
+    );
+  }
+
+  // ===================================================================
+  // MÓDULO 16: INVENTARIO GENERAL (conteo total por pasillo asignado, conteo ciego)
+  // Altura: escanear LPN + cajas · Picking: escanear producto + lote + cajas · o VACÍA.
+  // Cualquier diferencia la reconteo OTRO usuario (lo decide el servidor).
+  // ===================================================================
+  Map<String, dynamic>? _invgenEvento;
+  List<Map<String, dynamic>> _invgenTareas = [];
+  bool _cargandoInvgen = false;
+  bool _guardandoInvgen = false;
+  bool _invgenVerHechas = false;
+  String _invgenFiltroTipo = 'TODAS';
+  Map<String, dynamic>? _invgenTarea;              // tarea que se está contando
+  bool _invgenUbicacionValidada = false;
+  final Map<int, List<Map<String, dynamic>>> _invgenBorradores = {};   // líneas por tarea (no se pierden al salir)
+  final TextEditingController _txtInvgenUbic = TextEditingController();
+  final TextEditingController _txtInvgenCodigo = TextEditingController();
+
+  static const List<String> _invgenMotivosHallazgo = [
+    'Pallet/producto sin ubicar en el WMS',
+    'Estaba registrado en otra ubicación',
+    'LPN sin etiqueta o ilegible',
+    'Producto mezclado en el pallet',
+    'Otro',
+  ];
+
+  Future<void> _cargarInvgen() async {
+    if (_cargandoInvgen) return;
+    setState(() => _cargandoInvgen = true);
+    try {
+      final res = await rpcLectura('wms_invgen_mis_tareas', {'p_bodega': bodegaActiva, 'p_usuario': _usuarioRf()});
+      if (!mounted) return;
+      final m = Map<String, dynamic>.from(res as Map);
+      setState(() {
+        _invgenEvento = m['evento'] == null ? null : Map<String, dynamic>.from(m['evento'] as Map);
+        _invgenTareas = List<Map<String, dynamic>>.from((m['tareas'] as List? ?? const []).map((e) => Map<String, dynamic>.from(e as Map)));
+        if (_invgenTarea != null) {
+          final id = _invgenTarea!['id'];
+          final sigue = _invgenTareas.where((t) => t['id'] == id && t['estado'] == 'PENDIENTE');
+          if (sigue.isEmpty) _invgenTarea = null;
+        }
+      });
+    } catch (e, st) {
+      registrarErrorApp('INVENTARIO_GENERAL', e, st);
+      _notificar('No se pudo cargar el inventario general: ${_mensajeError(e)}', color: const Color(0xFFB91C1C));
+    } finally {
+      if (mounted) setState(() => _cargandoInvgen = false);
+    }
+  }
+
+  String _invgenNombreTipo(String t) => t == 'ALTURA' ? 'Altura' : (t == 'PICKING' ? 'Picking' : 'Otras');
+
+  void _abrirTareaInvgen(Map<String, dynamic> t, {bool validada = false}) {
+    if (t['estado'] != 'PENDIENTE') {
+      _notificar('${t['conteo']} ya fue contado.', color: Colors.orange);
+      return;
+    }
+    setState(() {
+      _invgenTarea = t;
+      _invgenUbicacionValidada = validada;
+      _invgenBorradores.putIfAbsent((t['id'] as num).toInt(), () => []);
+      _txtInvgenUbic.clear();
+      _txtInvgenCodigo.clear();
+    });
+  }
+
+  /// Escanear una ubicación desde la lista: abre su conteo ya validado.
+  void _invgenBuscarUbicacionEscaneada(String raw) {
+    final u = _normalizarRackOCodigo(raw);
+    if (u.isEmpty) return;
+    final t = _invgenTareas.where((x) => x['ubicacion'] == u && x['estado'] == 'PENDIENTE').toList();
+    if (t.isEmpty) {
+      final hecha = _invgenTareas.any((x) => x['ubicacion'] == u);
+      _notificar(hecha ? '$u ya fue contada por usted.' : '$u no está asignada a usted en este inventario.',
+          color: Colors.orange);
+      return;
+    }
+    t.sort((a, b) => ((b['ronda'] as num?) ?? 1).compareTo((a['ronda'] as num?) ?? 1));
+    _abrirTareaInvgen(t.first, validada: true);
+  }
+
+  void _invgenValidarUbicacion(String raw) {
+    final u = _normalizarRackOCodigo(raw);
+    if (u.isEmpty || _invgenTarea == null) return;
+    if (u == _invgenTarea!['ubicacion']) {
+      setState(() {
+        _invgenUbicacionValidada = true;
+        _txtInvgenUbic.clear();
+      });
+    } else {
+      _notificar('Escaneó $u, pero el conteo es de ${_invgenTarea!['ubicacion']}.', color: const Color(0xFFB91C1C));
+    }
+  }
+
+  List<Map<String, dynamic>> get _invgenLineas =>
+      _invgenTarea == null ? [] : (_invgenBorradores[(_invgenTarea!['id'] as num).toInt()] ?? []);
+
+  /// Diálogo de cantidad: cajas + unidades sueltas (y lote / vencimiento / SKU cuando hace falta).
+  Future<Map<String, dynamic>?> _invgenDialogoLinea({
+    required String titulo,
+    String? lpn,
+    String? sku,
+    String? descripcion,
+    int multiplo = 1,
+    String? lote,
+    String? vencimiento,
+    List<Map<String, dynamic>> lotesConocidos = const [],
+    bool editarProducto = false,
+    bool pedirMotivo = false,
+  }) async {
+    final txtSku = TextEditingController(text: sku ?? '');
+    final txtLote = TextEditingController(text: lote ?? '');
+    final txtVenc = TextEditingController(text: vencimiento ?? '');
+    final txtCajas = TextEditingController();
+    final txtSueltas = TextEditingController();
+    final txtDetalle = TextEditingController();
+    String? motivo;
+    int mult = multiplo < 1 ? 1 : multiplo;
+    String? descr = descripcion;
+    return showDialog<Map<String, dynamic>>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setD) {
+        final cajas = int.tryParse(txtCajas.text.trim()) ?? 0;
+        final sueltas = int.tryParse(txtSueltas.text.trim()) ?? 0;
+        final total = cajas * mult + sueltas;
+        return AlertDialog(
+          title: Text(titulo, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w900)),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              if (lpn != null) Text('LPN: $lpn', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+              if (editarProducto)
+                Row(children: [
+                  Expanded(
+                    child: TextField(
+                      controller: txtSku,
+                      textCapitalization: TextCapitalization.characters,
+                      inputFormatters: [UpperCaseTextFormatter()],
+                      decoration: const InputDecoration(labelText: 'SKU o código de barras *', isDense: true),
+                      onSubmitted: (v) async {
+                        final r = await _resolverSkuDesdeCodigoOGtin(v);
+                        if (r['encontrado'] == true) {
+                          setD(() {
+                            txtSku.text = r['sku'].toString();
+                            mult = (r['multiplo'] as num?)?.toInt() ?? 1;
+                            descr = r['descripcion']?.toString();
+                          });
+                        }
+                      },
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.qr_code_scanner_rounded),
+                    onPressed: () async {
+                      await _escanearParaCampo(txtSku, 'Escanear producto');
+                      final r = await _resolverSkuDesdeCodigoOGtin(txtSku.text);
+                      if (r['encontrado'] == true) {
+                        setD(() {
+                          txtSku.text = r['sku'].toString();
+                          mult = (r['multiplo'] as num?)?.toInt() ?? 1;
+                          descr = r['descripcion']?.toString();
+                        });
+                      }
+                    },
+                  ),
+                ])
+              else
+                Text('SKU: ${sku ?? ''}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+              if (descr != null && descr!.isNotEmpty)
+                Text(descr!, style: const TextStyle(fontSize: 11, color: Color(0xFF475569))),
+              Text('Caja = $mult UN', style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+              const SizedBox(height: 8),
+              if (lotesConocidos.isNotEmpty)
+                Wrap(spacing: 6, runSpacing: 4, children: lotesConocidos.map((l) {
+                  final lt = (l['lote'] ?? '').toString();
+                  return ActionChip(
+                    label: Text(lt, style: const TextStyle(fontSize: 11)),
+                    onPressed: () => setD(() {
+                      txtLote.text = lt;
+                      final v = (l['vencimiento'] ?? '').toString();
+                      if (v.isNotEmpty) txtVenc.text = v;
+                    }),
+                  );
+                }).toList()),
+              TextField(
+                controller: txtLote,
+                textCapitalization: TextCapitalization.characters,
+                inputFormatters: [UpperCaseTextFormatter()],
+                decoration: const InputDecoration(labelText: 'Lote (vacío = S/L)', isDense: true),
+              ),
+              TextField(
+                controller: txtVenc,
+                decoration: const InputDecoration(labelText: 'Vencimiento (dd-mm-aaaa)', isDense: true),
+              ),
+              const SizedBox(height: 8),
+              Row(children: [
+                Expanded(
+                  child: TextField(
+                    controller: txtCajas,
+                    autofocus: !editarProducto,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(labelText: 'Cajas', isDense: true),
+                    onChanged: (_) => setD(() {}),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: txtSueltas,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(labelText: 'Unidades sueltas', isDense: true),
+                    onChanged: (_) => setD(() {}),
+                  ),
+                ),
+              ]),
+              const SizedBox(height: 6),
+              Text('Total: $total UN', style: const TextStyle(fontWeight: FontWeight.w900, color: Color(0xFF1D4ED8))),
+              if (pedirMotivo) ...[
+                const SizedBox(height: 10),
+                const Text('No estaba aquí según el WMS: indique el motivo.',
+                    style: TextStyle(fontSize: 11, color: Color(0xFFB91C1C), fontWeight: FontWeight.bold)),
+                DropdownButtonFormField<String>(
+                  value: motivo,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Motivo *', isDense: true),
+                  items: _invgenMotivosHallazgo.map((m) => DropdownMenuItem(value: m, child: Text(m, style: const TextStyle(fontSize: 12)))).toList(),
+                  onChanged: (v) => setD(() => motivo = v),
+                ),
+                if (motivo == 'Otro')
+                  TextField(
+                    controller: txtDetalle,
+                    textCapitalization: TextCapitalization.characters,
+                    inputFormatters: [UpperCaseTextFormatter()],
+                    decoration: const InputDecoration(labelText: 'Detalle *', isDense: true),
+                  ),
+              ],
+            ]),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('CANCELAR')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF1D4ED8), foregroundColor: Colors.white),
+              onPressed: () {
+                if (txtSku.text.trim().isEmpty) {
+                  _notificar('Indique el SKU.', color: Colors.orange);
+                  return;
+                }
+                if (total <= 0) {
+                  _notificar('Ingrese cajas o unidades.', color: Colors.orange);
+                  return;
+                }
+                if (pedirMotivo && (motivo == null || (motivo == 'Otro' && txtDetalle.text.trim().isEmpty))) {
+                  _notificar('El motivo es obligatorio.', color: Colors.orange);
+                  return;
+                }
+                Navigator.pop(ctx, {
+                  'lpn': lpn,
+                  'sku': txtSku.text.trim().toUpperCase(),
+                  'descripcion': descr,
+                  'lote': txtLote.text.trim().isEmpty ? 'S/L' : txtLote.text.trim().toUpperCase(),
+                  'vencimiento': txtVenc.text.trim(),
+                  'cajas': cajas,
+                  'sueltas': sueltas,
+                  'unidades': total,
+                  'motivo': pedirMotivo ? (motivo == 'Otro' ? 'OTRO · ${txtDetalle.text.trim()}' : motivo) : null,
+                });
+              },
+              child: const Text('AGREGAR'),
+            ),
+          ],
+        );
+      }),
+    );
+  }
+
+  /// Altura / Otras: se escanea el LPN del pallet y se confirman las cajas.
+  Future<void> _invgenAgregarLpn(String raw) async {
+    final t = _invgenTarea;
+    if (t == null) return;
+    final lpn = raw.trim().toUpperCase();
+    if (lpn.isEmpty) return;
+    if (_invgenLineas.any((l) => (l['lpn'] ?? '') == lpn)) {
+      _notificar('$lpn ya está en este conteo.', color: Colors.orange);
+      return;
+    }
+    try {
+      final info = Map<String, dynamic>.from(await rpcLectura('wms_invgen_lpn_info',
+          {'p_evento': _invgenEvento?['id'], 'p_lpn': lpn, 'p_ubicacion': t['ubicacion']}) as Map);
+      final conocido = info['conocido'] == true;
+      final venc = (info['vencimiento'] ?? '').toString();
+      final linea = await _invgenDialogoLinea(
+        titulo: conocido ? 'Contar pallet' : 'LPN no registrado en el WMS',
+        lpn: lpn,
+        sku: info['sku']?.toString(),
+        descripcion: info['descripcion']?.toString(),
+        multiplo: (info['multiplo'] as num?)?.toInt() ?? 1,
+        lote: info['lote']?.toString(),
+        vencimiento: venc.length >= 10 ? '${venc.substring(8, 10)}-${venc.substring(5, 7)}-${venc.substring(0, 4)}' : venc,
+        editarProducto: !conocido,
+        pedirMotivo: info['en_ubicacion'] != true,
+      );
+      if (linea != null) setState(() => _invgenLineas.add(linea));
+    } catch (e, st) {
+      registrarErrorApp('INVENTARIO_GENERAL', e, st);
+      _notificar('No se pudo leer el LPN: ${_mensajeError(e)}', color: const Color(0xFFB91C1C));
+    } finally {
+      _txtInvgenCodigo.clear();
+    }
+  }
+
+  /// Picking (y pallets sin LPN): se escanea el producto y se ingresa lote + cajas.
+  Future<void> _invgenAgregarProducto(String raw, {bool sinLpn = false}) async {
+    final t = _invgenTarea;
+    if (t == null) return;
+    String? sku;
+    String? descr;
+    int mult = 1;
+    if (raw.trim().isNotEmpty) {
+      final r = await _resolverSkuDesdeCodigoOGtin(raw);
+      if (r['encontrado'] != true) {
+        _notificar('No se encontró el producto ${raw.trim()} en la maestra.', color: const Color(0xFFB91C1C));
+        _txtInvgenCodigo.clear();
+        return;
+      }
+      sku = r['sku'].toString();
+      descr = r['descripcion']?.toString();
+      mult = (r['multiplo'] as num?)?.toInt() ?? 1;
+    }
+    try {
+      List<Map<String, dynamic>> lotes = [];
+      bool enUbic = false;
+      if (sku != null) {
+        final info = Map<String, dynamic>.from(await rpcLectura('wms_invgen_lotes_sku',
+            {'p_evento': _invgenEvento?['id'], 'p_sku': sku, 'p_ubicacion': t['ubicacion']}) as Map);
+        lotes = List<Map<String, dynamic>>.from((info['lotes'] as List? ?? const []).map((e) {
+          final m = Map<String, dynamic>.from(e as Map);
+          final v = (m['vencimiento'] ?? '').toString();
+          if (v.length >= 10) m['vencimiento'] = '${v.substring(8, 10)}-${v.substring(5, 7)}-${v.substring(0, 4)}';
+          return m;
+        }));
+        enUbic = info['en_ubicacion'] == true;
+      }
+      final linea = await _invgenDialogoLinea(
+        titulo: sinLpn ? 'Pallet / producto sin LPN' : 'Contar producto',
+        sku: sku,
+        descripcion: descr,
+        multiplo: mult,
+        lotesConocidos: lotes,
+        lote: lotes.length == 1 ? lotes.first['lote']?.toString() : null,
+        vencimiento: lotes.length == 1 ? lotes.first['vencimiento']?.toString() : null,
+        editarProducto: sku == null,
+        pedirMotivo: sku == null || !enUbic,
+      );
+      if (linea != null) setState(() => _invgenLineas.add(linea));
+    } catch (e, st) {
+      registrarErrorApp('INVENTARIO_GENERAL', e, st);
+      _notificar('No se pudo leer el producto: ${_mensajeError(e)}', color: const Color(0xFFB91C1C));
+    } finally {
+      _txtInvgenCodigo.clear();
+    }
+  }
+
+  Future<void> _invgenProcesarCodigo(String raw) async {
+    final t = _invgenTarea;
+    if (t == null || raw.trim().isEmpty) return;
+    final c = raw.trim().toUpperCase();
+    if (t['tipo'] != 'PICKING' && (c.startsWith('LPN') || c.startsWith('SSCC'))) {
+      await _invgenAgregarLpn(c);
+    } else if (t['tipo'] != 'PICKING') {
+      // En altura se espera un LPN: si escanean un producto, se cuenta como pallet sin LPN
+      await _invgenAgregarProducto(c, sinLpn: true);
+    } else {
+      await _invgenAgregarProducto(c);
+    }
+  }
+
+  Future<void> _invgenGuardar({required bool vacia}) async {
+    final t = _invgenTarea;
+    if (t == null || _guardandoInvgen) return;
+    if (!_invgenUbicacionValidada) {
+      _notificar('Primero escanee la ubicación ${t['ubicacion']}.', color: Colors.orange);
+      return;
+    }
+    final lineas = _invgenLineas;
+    if (!vacia && lineas.isEmpty) {
+      _notificar('Agregue lo contado o marque la ubicación como VACÍA.', color: Colors.orange);
+      return;
+    }
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(vacia ? '${t['ubicacion']} VACÍA' : 'Guardar conteo ${t['conteo']}'),
+        content: Text(vacia
+            ? 'Confirma que la ubicación ${t['ubicacion']} está físicamente vacía.'
+            : '${lineas.length} línea(s), ${lineas.fold<int>(0, (s, l) => s + ((l['unidades'] as num?) ?? 0).toInt())} UN en total. '
+                'Una vez guardado no se puede modificar.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('REVISAR')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF047857), foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('CONFIRMAR'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    setState(() => _guardandoInvgen = true);
+    try {
+      final res = Map<String, dynamic>.from(await supabase.rpc('wms_invgen_registrar', params: {
+        'p_tarea': t['id'],
+        'p_lineas': vacia
+            ? []
+            : lineas.map((l) => {
+                  'lpn': l['lpn'], 'sku': l['sku'], 'lote': l['lote'], 'vencimiento': l['vencimiento'],
+                  'cajas': l['cajas'], 'sueltas': l['sueltas'], 'motivo': l['motivo'],
+                }).toList(),
+        'p_vacia': vacia,
+        'p_usuario': _usuarioRf(),
+      }) as Map);
+      _invgenBorradores.remove((t['id'] as num).toInt());
+      final recuento = res['estado'] == 'RECONTEO';
+      _notificar(
+          recuento
+              ? '${res['conteo']} guardado. ${t['ubicacion']} será recontada por otro usuario.'
+              : '${res['conteo']} guardado: ${t['ubicacion']} lista.',
+          color: const Color(0xFF047857));
+      setState(() => _invgenTarea = null);
+      await _cargarInvgen();
+    } catch (e, st) {
+      registrarErrorApp('INVENTARIO_GENERAL', e, st);
+      _notificar('No se guardó: ${_mensajeError(e)}', color: const Color(0xFFB91C1C));
+    } finally {
+      if (mounted) setState(() => _guardandoInvgen = false);
+    }
+  }
+
+  Widget _construirVistaInventarioGeneral() {
+    if (_invgenTarea != null) return _construirConteoInvgen();
+    final total = _invgenTareas.length;
+    final hechas = _invgenTareas.where((t) => t['estado'] != 'PENDIENTE').length;
+    final reconteos = _invgenTareas.where((t) => t['estado'] == 'PENDIENTE' && ((t['ronda'] as num?) ?? 1) > 1).length;
+    final lista = _invgenTareas
+        .where((t) => _invgenVerHechas ? t['estado'] != 'PENDIENTE' : t['estado'] == 'PENDIENTE')
+        .where((t) => _invgenFiltroTipo == 'TODAS' || t['tipo'] == _invgenFiltroTipo)
+        .toList();
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 86),
+      children: [
+        _TarjetaMovil(
+          borderColor: const Color(0xFFA5B4FC),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  const Text('INVENTARIO GENERAL', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF3730A3))),
+                  Text(_invgenEvento == null ? 'Sin inventario en conteo' : '${_invgenEvento!['codigo']}${_invgenEvento!['nombre'] != null ? ' · ${_invgenEvento!['nombre']}' : ''}',
+                      style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600)),
+                ]),
+              ),
+              IconButton(tooltip: 'Actualizar', icon: const Icon(Icons.sync, size: 20), onPressed: _cargarInvgen),
+            ]),
+            if (_invgenEvento != null) ...[
+              const SizedBox(height: 8),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(6),
+                child: LinearProgressIndicator(
+                  value: total == 0 ? 0 : hechas / total, minHeight: 10,
+                  backgroundColor: const Color(0xFFE0E7FF), color: const Color(0xFF4F46E5)),
+              ),
+              const SizedBox(height: 4),
+              Text('Contadas $hechas de $total · faltan ${total - hechas}${reconteos > 0 ? ' · $reconteos reconteo(s)' : ''}',
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _txtInvgenUbic,
+                textCapitalization: TextCapitalization.characters,
+                inputFormatters: [UpperCaseTextFormatter()],
+                decoration: InputDecoration(
+                  labelText: 'Escanear ubicación para contarla',
+                  prefixIcon: const Icon(Icons.qr_code_scanner_rounded),
+                  suffixIcon: IconButton(
+                    icon: const Icon(Icons.camera_alt_outlined),
+                    onPressed: () async {
+                      await _escanearParaCampo(_txtInvgenUbic, 'Escanear ubicación');
+                      _invgenBuscarUbicacionEscaneada(_txtInvgenUbic.text);
+                      _txtInvgenUbic.clear();
+                    },
+                  ),
+                ),
+                onSubmitted: (v) {
+                  _invgenBuscarUbicacionEscaneada(v);
+                  _txtInvgenUbic.clear();
+                },
+              ),
+              const SizedBox(height: 8),
+              Wrap(spacing: 6, children: [
+                for (final f in ['TODAS', 'ALTURA', 'PICKING', 'OTRAS'])
+                  ChoiceChip(
+                    label: Text(f == 'TODAS' ? 'Todas' : _invgenNombreTipo(f), style: const TextStyle(fontSize: 11)),
+                    selected: _invgenFiltroTipo == f,
+                    onSelected: (_) => setState(() => _invgenFiltroTipo = f),
+                  ),
+                FilterChip(
+                  label: const Text('Ver contadas', style: TextStyle(fontSize: 11)),
+                  selected: _invgenVerHechas,
+                  onSelected: (v) => setState(() => _invgenVerHechas = v),
+                ),
+              ]),
+            ],
+          ]),
+        ),
+        const SizedBox(height: 10),
+        if (_cargandoInvgen) const Padding(padding: EdgeInsets.all(20), child: Center(child: CircularProgressIndicator())),
+        if (!_cargandoInvgen && _invgenEvento == null)
+          const _TarjetaMovil(
+            child: Text('No hay un inventario general en conteo en esta bodega. Se inicia desde el PC (Inventario general › Fotografiar WMS).',
+                style: TextStyle(color: Color(0xFF475569))),
+          ),
+        if (!_cargandoInvgen && _invgenEvento != null && lista.isEmpty)
+          _TarjetaMovil(
+            child: Text(_invgenVerHechas ? 'Aún no ha contado ubicaciones.' : '¡Terminó! No le quedan ubicaciones por contar.',
+                style: const TextStyle(color: Color(0xFF475569))),
+          ),
+        if (!_cargandoInvgen && lista.isNotEmpty)
+          ...lista.map((t) {
+            final ronda = ((t['ronda'] as num?) ?? 1).toInt();
+            final pend = t['estado'] == 'PENDIENTE';
+            final enCurso = (_invgenBorradores[(t['id'] as num).toInt()] ?? const []).isNotEmpty;
+            return Card(
+              margin: const EdgeInsets.only(bottom: 6),
+              color: !pend ? const Color(0xFFF0FDF4) : (ronda > 1 ? const Color(0xFFFFF7ED) : Colors.white),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(8),
+                side: BorderSide(color: !pend ? const Color(0xFF86EFAC) : (ronda > 1 ? const Color(0xFFFB923C) : const Color(0xFFCBD5E1))),
+              ),
+              child: ListTile(
+                dense: true,
+                onTap: pend ? () => _abrirTareaInvgen(t) : null,
+                leading: Icon(
+                  !pend ? Icons.check_circle_rounded : (t['tipo'] == 'PICKING' ? Icons.shopping_basket_outlined : Icons.view_in_ar_outlined),
+                  color: !pend ? const Color(0xFF16A34A) : const Color(0xFF4F46E5)),
+                title: Text('${t['ubicacion']}', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14)),
+                subtitle: Text(
+                  '${t['conteo']} · ${_invgenNombreTipo((t['tipo'] ?? '').toString())}'
+                  '${ronda > 1 ? ' · RECONTEO $ronda' : ''}'
+                  '${!pend ? (t['resultado'] == 'VACIA' ? ' · VACÍA' : ' · contada') : ''}'
+                  '${enCurso ? ' · en curso' : ''}',
+                  style: TextStyle(fontSize: 11, color: ronda > 1 && pend ? const Color(0xFFC2410C) : const Color(0xFF475569),
+                      fontWeight: ronda > 1 ? FontWeight.bold : FontWeight.normal),
+                ),
+                trailing: pend ? const Icon(Icons.chevron_right_rounded) : null,
+              ),
+            );
+          }),
+      ],
+    );
+  }
+
+  Widget _construirConteoInvgen() {
+    final t = _invgenTarea!;
+    final esPicking = t['tipo'] == 'PICKING';
+    final ronda = ((t['ronda'] as num?) ?? 1).toInt();
+    final lineas = _invgenLineas;
+    final totalUn = lineas.fold<int>(0, (s, l) => s + ((l['unidades'] as num?) ?? 0).toInt());
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 86),
+      children: [
+        _TarjetaMovil(
+          borderColor: const Color(0xFFA5B4FC),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              IconButton(
+                tooltip: 'Volver a la lista (lo ingresado queda guardado aquí)',
+                icon: const Icon(Icons.arrow_back_rounded),
+                onPressed: () => setState(() => _invgenTarea = null),
+              ),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('${t['ubicacion']}', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 20, color: Color(0xFF1E1B4B))),
+                  Text('${t['conteo']} · ${_invgenNombreTipo((t['tipo'] ?? '').toString())}${ronda > 1 ? ' · RECONTEO $ronda' : ''}',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700,
+                          color: ronda > 1 ? const Color(0xFFC2410C) : const Color(0xFF64748B))),
+                ]),
+              ),
+            ]),
+            const SizedBox(height: 8),
+            if (!_invgenUbicacionValidada) ...[
+              const Text('1. Escanee la etiqueta de la ubicación para confirmar que está en el lugar correcto.',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFFB45309))),
+              TextField(
+                controller: _txtInvgenUbic,
+                autofocus: true,
+                textCapitalization: TextCapitalization.characters,
+                inputFormatters: [UpperCaseTextFormatter()],
+                decoration: InputDecoration(
+                  labelText: 'Ubicación',
+                  prefixIcon: const Icon(Icons.location_on_outlined),
+                  suffixIcon: IconButton(
+                    icon: const Icon(Icons.camera_alt_outlined),
+                    onPressed: () async {
+                      await _escanearParaCampo(_txtInvgenUbic, 'Escanear ubicación');
+                      _invgenValidarUbicacion(_txtInvgenUbic.text);
+                    },
+                  ),
+                ),
+                onSubmitted: _invgenValidarUbicacion,
+              ),
+            ] else ...[
+              const Row(children: [
+                Icon(Icons.verified_rounded, color: Color(0xFF16A34A), size: 18),
+                SizedBox(width: 6),
+                Text('Ubicación confirmada', style: TextStyle(color: Color(0xFF16A34A), fontWeight: FontWeight.bold, fontSize: 12)),
+              ]),
+              const SizedBox(height: 6),
+              Text(esPicking
+                  ? '2. Escanee cada producto y anote lote y cantidad. Si no hay nada, marque VACÍA.'
+                  : '2. Escanee el LPN de cada pallet y confirme las cajas. Pallet sin LPN: escanee el producto.',
+                  style: const TextStyle(fontSize: 12, color: Color(0xFF334155))),
+              TextField(
+                controller: _txtInvgenCodigo,
+                textCapitalization: TextCapitalization.characters,
+                inputFormatters: [UpperCaseTextFormatter()],
+                decoration: InputDecoration(
+                  labelText: esPicking ? 'Escanear producto (EAN / SKU)' : 'Escanear LPN',
+                  prefixIcon: const Icon(Icons.qr_code_scanner_rounded),
+                  suffixIcon: IconButton(
+                    icon: const Icon(Icons.camera_alt_outlined),
+                    onPressed: () async {
+                      await _escanearParaCampo(_txtInvgenCodigo, esPicking ? 'Escanear producto' : 'Escanear LPN');
+                      await _invgenProcesarCodigo(_txtInvgenCodigo.text);
+                    },
+                  ),
+                ),
+                onSubmitted: _invgenProcesarCodigo,
+              ),
+              if (!esPicking)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: () => _invgenAgregarProducto('', sinLpn: true),
+                    icon: const Icon(Icons.add_box_outlined, size: 18),
+                    label: const Text('Pallet sin etiqueta LPN (ingresar SKU)', style: TextStyle(fontSize: 12)),
+                  ),
+                ),
+            ],
+          ]),
+        ),
+        const SizedBox(height: 10),
+        if (_invgenUbicacionValidada)
+          _TarjetaMovil(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('CONTADO EN ${t['ubicacion']}: ${lineas.length} línea(s) · $totalUn UN',
+                  style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12)),
+              const SizedBox(height: 6),
+              if (lineas.isEmpty)
+                const Text('Nada ingresado todavía.', style: TextStyle(color: Colors.grey, fontSize: 12)),
+              ...lineas.asMap().entries.map((en) {
+                final l = en.value;
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 6),
+                  padding: const EdgeInsets.fromLTRB(10, 6, 0, 6),
+                  decoration: BoxDecoration(
+                    color: l['motivo'] != null ? const Color(0xFFFEF2F2) : const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: l['motivo'] != null ? const Color(0xFFFCA5A5) : const Color(0xFFE2E8F0)),
+                  ),
+                  child: Row(children: [
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text('${l['lpn'] != null ? '${l['lpn']} · ' : ''}${l['sku']}',
+                            style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12.5)),
+                        Text('Lote ${l['lote']}${(l['vencimiento'] ?? '').toString().isNotEmpty ? ' · Vence ${l['vencimiento']}' : ''}',
+                            style: const TextStyle(fontSize: 11)),
+                        Text('${l['cajas']} cajas + ${l['sueltas']} sueltas = ${l['unidades']} UN',
+                            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFF1D4ED8))),
+                        if (l['motivo'] != null)
+                          Text('Hallazgo: ${l['motivo']}', style: const TextStyle(fontSize: 10.5, color: Color(0xFFB91C1C))),
+                      ]),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.delete_outline_rounded, color: Color(0xFFB91C1C), size: 20),
+                      onPressed: () => setState(() => lineas.removeAt(en.key)),
+                    ),
+                  ]),
+                );
+              }),
+              const SizedBox(height: 10),
+              Row(children: [
+                Expanded(
+                  child: SizedBox(
+                    height: 48,
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFF475569)),
+                      onPressed: _guardandoInvgen || lineas.isNotEmpty ? null : () => _invgenGuardar(vacia: true),
+                      icon: const Icon(Icons.check_box_outline_blank_rounded),
+                      label: const Text('VACÍA', style: TextStyle(fontWeight: FontWeight.bold)),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  flex: 2,
+                  child: SizedBox(
+                    height: 48,
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF047857), foregroundColor: Colors.white),
+                      onPressed: _guardandoInvgen || lineas.isEmpty ? null : () => _invgenGuardar(vacia: false),
+                      icon: _guardandoInvgen
+                          ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                          : const Icon(Icons.save_rounded),
+                      label: const Text('GUARDAR CONTEO', style: TextStyle(fontWeight: FontWeight.bold)),
+                    ),
+                  ),
+                ),
+              ]),
+            ]),
           ),
       ],
     );
@@ -12349,6 +13074,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
       {'indice': 8, 'titulo': 'AUDITORÍA PACKING Y LPN', 'subtitulo': 'Revisar Unidades/Lote/Venc y consolidar dentro de un LPN', 'icono': Icons.inventory_rounded, 'color': const Color(0xFF0F766E), 'fondo': const Color(0xFFF0FDFA)},
       {'indice': 7, 'titulo': 'CÍCLICO DIRIGIDO POR SKU', 'subtitulo': 'Auditar todas las ubicaciones de un SKU (1 click OK / 2 click Incidencia)', 'icono': Icons.track_changes_rounded, 'color': const Color(0xFF6D28D9), 'fondo': const Color(0xFFF5F3FF)},
       {'indice': 6, 'titulo': 'UBICACIONES VACÍAS', 'subtitulo': 'Auditoría de espacios libres y registro de hallazgos', 'icono': Icons.check_box_outline_blank_rounded, 'color': const Color(0xFF64748B), 'fondo': const Color(0xFFF1F5F9)},
+      {'indice': 16, 'titulo': 'INVENTARIO GENERAL', 'subtitulo': 'Conteo total de su pasillo asignado (altura y picking)', 'icono': Icons.inventory_rounded, 'color': const Color(0xFF4338CA), 'fondo': const Color(0xFFE0E7FF)},
       {'indice': 15, 'titulo': 'OCUPACIÓN DE BODEGA', 'subtitulo': '% de uso por ubicación y marca + pallets en piso (PIA, CD2)', 'icono': Icons.stacked_bar_chart_rounded, 'color': const Color(0xFF1E40AF), 'fondo': const Color(0xFFDBEAFE)},
     ];
 
@@ -14107,6 +14833,12 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
             onTap: () => _abrirModulo(14, desdeDrawer: true),
           ),
           ListTile(
+            leading: const Icon(Icons.inventory_rounded, color: Color(0xFF4338CA)),
+            title: const Text('Inventario general', style: TextStyle(fontWeight: FontWeight.bold)),
+            selected: _tabActual == 16,
+            onTap: () => _abrirModulo(16, desdeDrawer: true),
+          ),
+          ListTile(
             leading: const Icon(Icons.stacked_bar_chart_rounded, color: Color(0xFF1E40AF)),
             title: const Text('Ocupación de bodega', style: TextStyle(fontWeight: FontWeight.bold)),
             selected: _tabActual == 15,
@@ -14194,6 +14926,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
       case 13: return _construirVistaCargaCamion();
       case 14: return _construirVistaDespacho();
       case 15: return _construirVistaOcupacion();
+      case 16: return _construirVistaInventarioGeneral();
       default: return _construirMenuCentral();
     }
   }
@@ -14225,6 +14958,11 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
         // Despacho exportación: del despacho abierto vuelve a la lista
         if (!_mostrarMenuCentral && _tabActual == 14 && _despachoActivo != null) {
           _volverListaDespachos();
+          return false;
+        }
+        // Inventario general: del conteo abierto vuelve a la lista (lo ingresado queda en borrador)
+        if (!_mostrarMenuCentral && _tabActual == 16 && _invgenTarea != null) {
+          setState(() => _invgenTarea = null);
           return false;
         }
         // 2. Si está dentro de cualquier módulo, regresar al Menú Principal sin perder datos

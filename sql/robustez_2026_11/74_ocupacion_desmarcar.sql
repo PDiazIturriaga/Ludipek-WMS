@@ -29,14 +29,21 @@ end $$;
 create or replace function public.wms_ocupacion_limpiar(p_medicion_id bigint, p_usuario text default null)
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare
-  v_usr text := upper(btrim(coalesce(p_usuario, '')));
+  v_usr text := upper(btrim(coalesce(public.wms_usuario_efectivo(p_usuario), '')));   -- con sesión: el usuario de la sesión
   v_rol text;
   n int;
 begin
   if v_usr <> 'PC' and v_usr <> '' then
-    select upper(coalesce(rol, '')) into v_rol from wms_usuarios where upper(usuario) = v_usr limit 1;
-    if coalesce(v_rol, '') not like '%ADMIN%' and coalesce(v_rol, '') not like '%SUPERVISOR%' then
-      raise exception 'WMS: solo un administrador o supervisor puede limpiar la medición';
+    -- Se busca el usuario sin importar mayúsculas ni espacios (también por nombre o correo)
+    -- y basta con que uno de sus registros tenga rol o perfil de administrador o supervisor.
+    select string_agg(distinct upper(btrim(coalesce(u.rol, ''))) || coalesce(' / ' || upper(u.perfil), ''), ', ')
+      into v_rol
+      from wms_usuarios u
+     where upper(btrim(u.usuario)) = v_usr or upper(btrim(coalesce(u.nombre_completo, ''))) = v_usr
+        or upper(split_part(btrim(u.usuario), '@', 1)) = split_part(v_usr, '@', 1);
+    if coalesce(v_rol, '') !~ '(ADMIN|SUPERVISOR|JEFE)' then
+      raise exception 'WMS: solo un administrador o supervisor puede limpiar la medición (usuario %, rol %)',
+        v_usr, coalesce(nullif(v_rol, ''), 'no encontrado');
     end if;
   end if;
   if not exists (select 1 from wms_ocupacion_mediciones where id = p_medicion_id and estado = 'ABIERTA' and origen = 'WMS') then

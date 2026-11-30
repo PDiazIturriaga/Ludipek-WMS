@@ -9,7 +9,7 @@ import traceback
 import flet as ft
 from datetime import datetime
 from dependencias import *
-from modulos import m0_dashboard, m1_recepcion, m2_putaway, m3_picking, m4_inventario, m5_maestra, m6_impresion, m7_ruteo_facturacion, m8_recepcion_ccp, m9_desarrollador, m10_cargas, m11_despachos
+from modulos import m0_dashboard, m1_recepcion, m2_putaway, m3_picking, m4_inventario, m5_maestra, m6_impresion, m7_ruteo_facturacion, m8_recepcion_ccp, m9_desarrollador, m10_cargas, m11_despachos, m12_inventario_general
 os.environ["TZ"] = "America/Santiago"
 if hasattr(time, "tzset"):
     time.tzset()
@@ -1162,6 +1162,7 @@ def main(page: ft.Page):
         ruteo = m7_ruteo_facturacion.RuteoFacturacionModulo(page, tarjetas_adaptables, kpis_adaptables)
         cargas = m10_cargas.CargasCamionModulo(page, tarjetas_adaptables, kpis_adaptables)
         despachos = m11_despachos.DespachosModulo(page, tarjetas_adaptables, kpis_adaptables)
+        invgen = m12_inventario_general.InventarioGeneralModulo(page, tarjetas_adaptables, kpis_adaptables)
         bodega_sesion_normalizada = str(getattr(page, "bodega_actual", "") or "").upper().replace("Ó", "O")
         es_bodega_concepcion = "CONCEPCION" in bodega_sesion_normalizada
         recep_ccp = (
@@ -1325,6 +1326,22 @@ def main(page: ft.Page):
             )
         )
 
+        # Inventario general (script 75): toma total por pasillo, aparte del módulo Inventario
+        vistas_mapa.append(
+            (
+                "Inventario\ngeneral",
+                _ico("INVENTORY_ROUNDED", "INVENTORY_2_OUTLINED"),
+                invgen.vista,
+                invgen.refrescar,
+                invgen.sel_sub,
+                [
+                    ("1. Preparación y asignación", _ico("ASSIGNMENT_IND_ROUNDED", "CHECKLIST_ROUNDED")),
+                    ("2. Avance en vivo", _ico("MONITOR_HEART_OUTLINED", "TIMELINE_ROUNDED", "SHOW_CHART_ROUNDED")),
+                    ("3. Conciliación y cierre", _ico("COMPARE_ARROWS_ROUNDED", "TASK_ALT_ROUNDED")),
+                ],
+            )
+        )
+
         if es_bodega_concepcion and recep_ccp is not None:
             vistas_mapa.append(
                 (
@@ -1396,11 +1413,12 @@ def main(page: ft.Page):
             "Etiquetas (Impresión)": "Etiquetas",
             "Cargas de camión (OT / OV)": "Cargas de camión",
             "Despachos de exportación": "Exportación",
+            "Inventario general": "Inventario general",
             "Recepción Traslados (Concepción)": "Traslados Concepción",
         }
         GRUPOS_RAIL = [
             ("Operación", {"PC_RECEPCION", "PC_RECEPCION_CCP", "PC_ALMACENAMIENTO", "PC_OLAS", "PC_INVENTARIO",
-                           "PC_CARGAS", "PC_DESPACHOS"}),
+                           "PC_INVENTARIO_GENERAL", "PC_CARGAS", "PC_DESPACHOS"}),
             ("Gestión", {"PC_DASHBOARD", "PC_RUTEO", "PC_IMPRESION"}),
             ("Administración", {"PC_ADMIN_MAESTRA", "PC_DESARROLLADOR"}),
         ]
@@ -1552,6 +1570,7 @@ def main(page: ft.Page):
             "PC_IMPRESION",
             "PC_CARGAS",
             "PC_DESPACHOS",
+            "PC_INVENTARIO_GENERAL",
         ]
         if es_bodega_concepcion:
             codigos_mod.append("PC_RECEPCION_CCP")
@@ -1655,6 +1674,7 @@ def main(page: ft.Page):
             "Etiquetas e impresión",
             "Camiones y ajustes de OT",
             "Exportación: LPN y packing list",
+            "Toma total por pasillo y conciliación",
             "Recepción de traslados en CCP",
         ]
         if dev is not None:
