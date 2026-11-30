@@ -551,10 +551,35 @@ class InventarioGeneralModulo:
         totales = {}
         for f in filas:
             totales[f["ubicacion_ns"]] = totales.get(f["ubicacion_ns"], 0) + f["cantidad"]
-        clave = "CONCEP" if "CONCEP" in self._bodega().upper() else "SANTIAGO"
-        sugeridas = [u for u in totales if clave in u.upper()] or list(totales)
-        checks = {u: ft.Checkbox(label=f"{u or '(sin ubicación)'} · {_n(t)} UN", value=u in sugeridas) for u, t in
-                  sorted(totales.items(), key=lambda kv: -kv[1])}
+        # Sugerencia: Concepción -> "BODEGA CONCEPCION"; Santiago -> "SANTIAGO" o "BODEGA PRINCIPAL" (sin sub-bodegas "X : Y").
+        # Si no calza ninguna, no se marca nada y el usuario elige.
+        if "CONCEP" in self._bodega().upper():
+            sugeridas = [u for u in totales if "CONCEP" in u.upper()]
+        else:
+            sugeridas = [u for u in totales if "SANTIAGO" in u.upper()] or \
+                        [u for u in totales if u.strip().upper() == "BODEGA PRINCIPAL"]
+        checks = {}
+        filas_chk = []
+        for u, t in sorted(totales.items(), key=lambda kv: -kv[1]):
+            chk = ft.Checkbox(value=u in sugeridas, active_color=UI["acento"], check_color="#FFFFFF")
+            checks[u] = chk
+
+            def alternar(e, chk=chk):
+                chk.value = not chk.value
+                self._update()
+            filas_chk.append(ft.Container(
+                padding=ft.Padding.symmetric(horizontal=8, vertical=2), border_radius=6, ink=True, on_click=alternar,
+                bgcolor=UI["card_alt"],
+                content=ft.Row([
+                    chk,
+                    ft.Text(u or "(sin ubicación)", size=13, weight=ft.FontWeight.W_600, color=UI["texto"], expand=True),
+                    ft.Text(f"{_n(t)} UN", size=12.5, color=UI["texto_2"]),
+                ], spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER)))
+
+        def marcar_todas(valor):
+            for c in checks.values():
+                c.value = valor
+            self._update()
 
         def guardar(ev):
             elegidas = [u for u, c in checks.items() if c.value]
@@ -574,7 +599,9 @@ class InventarioGeneralModulo:
             bgcolor=UI["card"], title=ft.Text("Ubicaciones de NetSuite de esta bodega", size=18, weight=ft.FontWeight.W_700, color=UI["texto"]),
             content=ft.Container(width=520, height=360, content=ft.Column(
                 [ft.Text("Marque las ubicaciones de NetSuite que corresponden a la bodega que se inventaría.", size=12, color=UI["texto_2"])]
-                + list(checks.values()), spacing=6, scroll=ft.ScrollMode.AUTO)),
+                + [ft.Row([ui_boton("Marcar todas", None, lambda e: marcar_todas(True), "texto"),
+                           ui_boton("Ninguna", None, lambda e: marcar_todas(False), "texto")], spacing=4)]
+                + filas_chk, spacing=6, scroll=ft.ScrollMode.AUTO)),
             actions=[ui_boton("Cancelar", None, self._cerrar_dialogo, "texto"), ui_boton("Guardar foto", ft.Icons.SAVE_ROUNDED, guardar)],
             actions_alignment=ft.MainAxisAlignment.END))
 
