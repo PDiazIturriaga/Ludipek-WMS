@@ -129,6 +129,12 @@ def crear_en_maestra(supabase, items: list, marca: str = None) -> int:
                 raise
         creados += 1
         faltan.discard(it["sku"])
+    if creados:
+        try:
+            from dependencias import invalidar_maestra_cacheada
+            invalidar_maestra_cacheada()
+        except Exception:
+            pass
     return creados
 
 

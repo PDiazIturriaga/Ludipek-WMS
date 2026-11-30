@@ -323,7 +323,7 @@ class InventarioModulo:
                 # 1. Cargar Maestra de SKUs (Global para ambas bodegas)
                 nueva_info = {}
                 mapa_ean_a_sku.clear()
-                for m in leer_paginado("maestra_sku", 4000, filtrar_bodega=False):
+                for m in maestra_cacheada():          # en memoria 5 min; antes se leía entera (con tope de 4.000)
                     s_k = str(m.get("sku") or "").strip().upper()
                     if s_k:
                         nueva_maestra[s_k] = str(m.get("descripcion") or "")
@@ -336,8 +336,21 @@ class InventarioModulo:
                             mapa_ean_a_sku[ean] = s_k
                 mapa_info_maestra = nueva_info
 
-                # 2. Cargar registro_recepcion filtrado por la bodega activa
-                filas_rec = leer_paginado("registro_recepcion", 4000, filtrar_bodega=True)
+                # 2. Recepción de lo que hoy está en stock o en el andén (script 77, una consulta).
+                #    Antes: todo el historial (tope 4.000) y TODO lo recibido que no estaba en rack se sumaba como
+                #    "andén", aunque ya se hubiera almacenado y consumido: inflaba el stock del WMS.
+                lpns_anden = None
+                try:
+                    info_rec = supabase.rpc("wms_info_recepcion_stock", {"p_bodega": bodega_act}).execute().data or {}
+                    filas_rec = list(info_rec.get("rec") or [])
+                    lpns_anden = {str(x or "").strip().upper() for x in (info_rec.get("anden") or [])}
+                except Exception:
+                    filas_rec = leer_paginado("registro_recepcion", 100000, filtrar_bodega=True)
+                    try:
+                        lpns_anden = {str(x.get("lpn") or "").strip().upper()
+                                      for x in (supabase.rpc("wms_lpns_en_anden", {"p_bodega": bodega_act}).execute().data or [])}
+                    except Exception:
+                        lpns_anden = None
                 mapa_rec_lpn = {}
                 for r in filas_rec:
                     lpn_k = str(r.get("lpn") or "").strip().upper()
@@ -348,7 +361,7 @@ class InventarioModulo:
                 ubicados_vistos = set()
                 lpns_en_racks = set()
 
-                filas_u = leer_paginado("bodega_inventario_ubicacion", 4000, filtrar_bodega=True)
+                filas_u = leer_paginado("bodega_inventario_ubicacion", 100000, filtrar_bodega=True)
                 for r in filas_u:
                     ubi_r = str(r.get("codigo_ubicacion") or r.get("ubicacion") or r.get("posicion") or "").strip().upper()
                     lpn_r = str(r.get("lpn") or r.get("codigo_lpn") or r.get("pallet") or "").strip().upper()
@@ -410,6 +423,8 @@ class InventarioModulo:
                     lpn_r = str(r.get("lpn") or "").strip().upper()
                     if not lpn_r or lpn_r in lpns_en_racks or lpn_r in lpns_anden_vistos:
                         continue
+                    if lpns_anden is not None and lpn_r not in lpns_anden:
+                        continue          # ya almacenado / consumido / despachado: no está en el andén
                     lpns_anden_vistos.add(lpn_r)
                     sku_r = str(r.get("sku") or "").strip().upper()
                     if not sku_r or sku_r in ("NONE", "NULL", "-"):

@@ -890,8 +890,33 @@ class DesarrolladorModulo:
             "ahora siempre a mano. Revíselo al menos una vez al mes.",
             ft.Column([_filtros([("REVISAR", "Por revisar"), ("TODOS", "Todas")], self.filtro_salud, elegir),
                        ui_tabla(tabla_c, 520) if filas_c else _vacio("Todo en orden. ✔")], spacing=10), col={"xs": 12})
+        # --- Velocidad de las pantallas (medida en este servidor desde que partió)
+        por_pant = {}
+        for r in list(getattr(_dep, "TIEMPOS_PANTALLAS", [])):
+            d = por_pant.setdefault(r["pantalla"], {"n": 0, "seg": [], "cons": []})
+            d["n"] += 1
+            d["seg"].append(r["segundos"])
+            d["cons"].append(r["consultas"])
+        filas_v = []
+        for pant, d in sorted(por_pant.items(), key=lambda kv: -sorted(kv[1]["seg"])[len(kv[1]["seg"]) // 2])[:25]:
+            seg = sorted(d["seg"])
+            med = seg[len(seg) // 2]
+            color = ESTADO["critico"] if med >= 5 else (ESTADO["advertencia"] if med >= 2 else ESTADO["bueno"])
+            filas_v.append(ft.DataRow(cells=[
+                ft.DataCell(_t(pant, color=INK)), ft.DataCell(_t(str(d["n"]), color=INK_2)),
+                ft.DataCell(_t(f"{med:.1f} s", ft.FontWeight.W_600, color=color)),
+                ft.DataCell(_t(f"{seg[-1]:.1f} s", color=INK_2)),
+                ft.DataCell(_t(f"{sum(d['cons']) / len(d['cons']):.0f}", color=INK_2))]))
+        card_vel = _tarjeta(
+            "Velocidad de las pantallas",
+            "Tiempo en cargar cada pantalla en este servidor desde que partió (se reinicia con cada despliegue). "
+            "Verde < 2 s · amarillo < 5 s · rojo ≥ 5 s. También queda en los registros de Render como [TIEMPO].",
+            ui_tabla(ft.DataTable(columns=[_col("Pantalla"), _col("Veces", True), _col("Mediana", True), _col("Máximo", True),
+                                           _col("Consultas", True)], rows=filas_v), 360)
+            if filas_v else _vacio("Aún no hay mediciones: navegue por los módulos y vuelva aquí."), col={"xs": 12})
         return [ft.ResponsiveRow([card_pc, card_ver], spacing=12, run_spacing=12),
-                ft.ResponsiveRow([card_ses], spacing=12), ft.ResponsiveRow([card_dx], spacing=12)]
+                ft.ResponsiveRow([card_ses], spacing=12), ft.ResponsiveRow([card_vel], spacing=12),
+                ft.ResponsiveRow([card_dx], spacing=12)]
 
     def _confirmar(self, titulo, texto, accion):
         page = self.page

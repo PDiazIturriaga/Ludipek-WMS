@@ -1153,19 +1153,43 @@ def main(page: ft.Page):
 
         idx_ini_tablas = len(TABLAS_SCROLL_ADAPTABLES)
 
+        _t_armado, _c_armado, _tiempos_mod = time.perf_counter(), contar_consultas(), []
         dash = m0_dashboard.DashboardModulo(page, tarjetas_adaptables, kpis_adaptables, wrapper_activar)
+        _tiempos_mod.append(('dash', time.perf_counter()))
         recep = m1_recepcion.RecepcionModulo(page, tarjetas_adaptables, kpis_adaptables, get_indice_activo)
+        _tiempos_mod.append(('recep', time.perf_counter()))
         puta = m2_putaway.PutawayModulo(page, tarjetas_adaptables, kpis_adaptables)
+        _tiempos_mod.append(('puta', time.perf_counter()))
         pick = m3_picking.PickingModulo(page, tarjetas_adaptables, kpis_adaptables)
+        _tiempos_mod.append(('pick', time.perf_counter()))
         mon_cola = MonitorUsuariosColaModulo(page, tarjetas_adaptables, kpis_adaptables)
+        _tiempos_mod.append(('mon_cola', time.perf_counter()))
         inv = m4_inventario.InventarioModulo(page, tarjetas_adaptables, kpis_adaptables)
+        _tiempos_mod.append(('inv', time.perf_counter()))
         mae = m5_maestra.MaestraModulo(page, tarjetas_adaptables, kpis_adaptables)
+        _tiempos_mod.append(('mae', time.perf_counter()))
         imp = m6_impresion.ImpresionModulo(page, tarjetas_adaptables, kpis_adaptables)
+        _tiempos_mod.append(('imp', time.perf_counter()))
         ruteo = m7_ruteo_facturacion.RuteoFacturacionModulo(page, tarjetas_adaptables, kpis_adaptables)
+        _tiempos_mod.append(('ruteo', time.perf_counter()))
         cargas = m10_cargas.CargasCamionModulo(page, tarjetas_adaptables, kpis_adaptables)
+        _tiempos_mod.append(('cargas', time.perf_counter()))
         despachos = m11_despachos.DespachosModulo(page, tarjetas_adaptables, kpis_adaptables)
+        _tiempos_mod.append(('despachos', time.perf_counter()))
         invgen = m12_inventario_general.InventarioGeneralModulo(page, tarjetas_adaptables, kpis_adaptables)
+        _tiempos_mod.append(('invgen', time.perf_counter()))
         calidad_aql = m13_calidad_aql.CalidadAqlModulo(page, tarjetas_adaptables, kpis_adaptables)
+        _tiempos_mod.append(('calidad_aql', time.perf_counter()))
+        try:   # cuánto tarda armar los módulos al iniciar sesión (registros de Render)
+            _previo, _det = _t_armado, []
+            for _nom, _t in _tiempos_mod:
+                _det.append(f"{_nom} {(_t - _previo):.1f}s")
+                _previo = _t
+            registrar_tiempo_pantalla("Inicio de sesión", "armado de módulos", time.perf_counter() - _t_armado,
+                                      contar_consultas() - _c_armado)
+            print("[TIEMPO] detalle armado: " + " · ".join(_det))
+        except Exception:
+            pass
         bodega_sesion_normalizada = str(getattr(page, "bodega_actual", "") or "").upper().replace("Ó", "O")
         es_bodega_concepcion = "CONCEPCION" in bodega_sesion_normalizada
         recep_ccp = (
@@ -1553,9 +1577,12 @@ def main(page: ft.Page):
             except Exception:
                 capa = None
             fn = vistas_mapa[m][4]
+            t0, c0 = time.perf_counter(), contar_consultas()
             try:
                 if fn:
                     fn(s)
+                registrar_tiempo_pantalla(nombre_corto(m), texto_sub(vistas_mapa[m][5][s][0]),
+                                          time.perf_counter() - t0, contar_consultas() - c0)
             finally:
                 if capa is not None:
                     try:
@@ -1688,10 +1715,17 @@ def main(page: ft.Page):
             )
             accion_recarga = vistas_mapa[idx_sel][3]
             fn_sub = vistas_mapa[idx_sel][4]
+            t0, c0 = time.perf_counter(), contar_consultas()
             if fn_sub:
                 fn_sub(sub_idx)
-            if accion_recarga:
+            # Si la sub-pestaña ya consultó la base, no se vuelve a cargar todo (antes Olas, Monitor, Ruteo,
+            # Despachos, Maestra y otros leían dos veces los mismos datos al abrirlos).
+            cod_mod = codigos_mod[idx_sel] if idx_sel < len(codigos_mod) else ""
+            ya_cargo = (contar_consultas() > c0 and cod_mod != "PC_RECEPCION") or cod_mod == "PC_ADMIN_MAESTRA"
+            if accion_recarga and not ya_cargo:
                 accion_recarga()
+            registrar_tiempo_pantalla(nombre_corto(idx_sel), texto_sub(vistas_mapa[idx_sel][5][sub_idx][0]),
+                                      time.perf_counter() - t0, contar_consultas() - c0)
             page.bgcolor = "#1B2122"
             btn_home.visible = True
             area_principal.content = ft.Column([barra_modulo, contenedor_vista_activa], spacing=0, expand=True)

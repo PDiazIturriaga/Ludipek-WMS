@@ -380,7 +380,7 @@ class PutawayModulo:
                 print(f"[WARN] Ubicaciones de {bodega_act}: {ex_u}")
                 ubicaciones_bodega = []
             try:
-                filas_mae = cargar_tabla_paginada("maestra_sku", 4000, filtrar_bodega=False)
+                filas_mae = maestra_cacheada()          # en memoria 5 min (antes se leía entera en cada apertura)
                 mapa_descripciones_sku = {}
                 mapa_multiplos_sku = {}
                 for m in filas_mae:
@@ -401,13 +401,23 @@ class PutawayModulo:
                     "bodega", obtener_bodega_activa(self.page)).execute().data or []
                 mapa_picking_fijo = {str(f.get("sku") or "").upper(): str(f.get("ubicacion") or "").upper() for f in filas_pf}
             except Exception:
-                mapa_picking_fijo = {}
-                mapa_multiplos_sku = {}
+                mapa_picking_fijo = {}       # (antes además borraba los múltiplos de caja recién leídos)
 
             mapa_rec_por_lpn = {}
             filas_recepcion = []
+            lpns_anden_rpc = None
             try:
-                filas_recepcion = cargar_tabla_paginada("registro_recepcion", 4000, filtrar_bodega=True)
+                # Script 77: una sola consulta con la recepción de lo que hoy está en stock o en el andén.
+                # Antes se descargaba todo el historial de recepciones (cortado en 4.000 filas).
+                info_rec = supabase.rpc("wms_info_recepcion_stock", {"p_bodega": bodega_act}).execute().data or {}
+                filas_recepcion = list(info_rec.get("rec") or [])
+                lpns_anden_rpc = {str(x or "").strip().upper() for x in (info_rec.get("anden") or [])}
+            except Exception:
+                filas_recepcion = []
+                lpns_anden_rpc = None
+            try:
+                if lpns_anden_rpc is None:
+                    filas_recepcion = cargar_tabla_paginada("registro_recepcion", 100000, filtrar_bodega=True)
                 for r in filas_recepcion:
                     lpn_k = str(r.get("lpn") or "").strip().upper()
                     if lpn_k:
@@ -423,7 +433,7 @@ class PutawayModulo:
                 if nom_tabla != "bodega_inventario_ubicacion" and ubicados_map:
                     continue
                 try:
-                    filas_u = cargar_tabla_paginada(nom_tabla, 4000, filtrar_bodega=True)
+                    filas_u = cargar_tabla_paginada(nom_tabla, 100000, filtrar_bodega=True)
                     for row_u in filas_u:
                         ubi_cod = str(
                             row_u.get("ubicacion")
@@ -508,12 +518,13 @@ class PutawayModulo:
 
             # Pendientes de ubicar según el servidor (excluye recepciones cerradas/dadas de baja
             # y pallets ya almacenados que después se consumieron). Sin el script 21: regla local.
-            lpns_anden_srv = None
-            try:
-                lpns_anden_srv = {str(x.get("lpn") or "").strip().upper()
-                                  for x in (supabase.rpc("wms_lpns_en_anden", {"p_bodega": bodega_act}).execute().data or [])}
-            except Exception:
-                lpns_anden_srv = None
+            lpns_anden_srv = lpns_anden_rpc
+            if lpns_anden_srv is None:
+                try:
+                    lpns_anden_srv = {str(x.get("lpn") or "").strip().upper()
+                                      for x in (supabase.rpc("wms_lpns_en_anden", {"p_bodega": bodega_act}).execute().data or [])}
+                except Exception:
+                    lpns_anden_srv = None
 
             anden_temp = []
             vistos_anden = set()

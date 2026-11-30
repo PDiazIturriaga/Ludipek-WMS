@@ -190,11 +190,49 @@ class _SupabaseSegunUsuario:
                 return vigentes[0]
         return _cliente_base
 
+    # Cada consulta suma 1 al contador del hilo: sirve para medir cuántas consultas hace cada pantalla
+    # y para no cargar dos veces lo mismo al abrir un módulo (main.py › activar_modulo_principal).
+    def rpc(self, *args, **kwargs):
+        _sumar_consulta()
+        return self._actual().rpc(*args, **kwargs)
+
+    def table(self, *args, **kwargs):
+        _sumar_consulta()
+        return self._actual().table(*args, **kwargs)
+
     def __getattr__(self, nombre):
         return getattr(self._actual(), nombre)
 
 
+import threading as _th_contador
+_contador_hilo = _th_contador.local()
+
+
+def _sumar_consulta():
+    _contador_hilo.n = getattr(_contador_hilo, "n", 0) + 1
+
+
+def contar_consultas() -> int:
+    """Consultas a Supabase hechas por este hilo desde que partió el programa."""
+    return getattr(_contador_hilo, "n", 0)
+
+
 supabase: Client = _SupabaseSegunUsuario()
+
+
+# Tiempos de carga de cada pantalla del PC (desde que partió el servidor). Se ven en
+# Desarrollador › Salud del sistema y en los registros de Render ([TIEMPO] ...).
+from collections import deque as _deque
+TIEMPOS_PANTALLAS = _deque(maxlen=1000)
+
+
+def registrar_tiempo_pantalla(modulo: str, sub: str, segundos: float, consultas: int):
+    try:
+        TIEMPOS_PANTALLAS.append({"fecha": datetime.now(), "pantalla": f"{modulo} › {sub}",
+                                  "segundos": round(float(segundos), 2), "consultas": int(consultas)})
+        print(f"[TIEMPO] {modulo} › {sub}: {segundos:.1f} s · {consultas} consultas")
+    except Exception:
+        pass
 
 
 # =====================================================================
@@ -392,6 +430,25 @@ def coincide_bodega(fila: dict, bodega_objetivo: str) -> bool:
     if not bod_fila or bod_fila.upper() in ("NONE", "NULL"):
         return bod_obj.upper() == "BODEGA SANTIAGO"
     return bod_fila.upper() == bod_obj.upper()
+
+
+_cache_maestra = {"t": 0.0, "filas": None}
+
+
+def maestra_cacheada(segundos: int = 300, forzar: bool = False) -> list:
+    """Maestra de SKU completa (todas las filas, sin el tope de 4.000), guardada en memoria unos minutos.
+    Almacenamiento, Inventario y otras pantallas la leían entera cada vez que se abrían."""
+    import time as _t
+    c = _cache_maestra
+    if not forzar and c["filas"] is not None and _t.time() - c["t"] < segundos:
+        return c["filas"]
+    filas = leer_tabla_paginada(lambda: supabase.table("maestra_sku").select("*").order("sku").order("codigo_barras"))
+    c["filas"], c["t"] = filas, _t.time()
+    return filas
+
+
+def invalidar_maestra_cacheada():
+    _cache_maestra["filas"] = None
 
 
 def leer_tabla_paginada(construir_consulta, paso: int = 1000, max_filas: int = 100000) -> list:

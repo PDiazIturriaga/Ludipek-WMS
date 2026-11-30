@@ -992,6 +992,11 @@ class MaestraModulo:
                 return
 
             if guardado_ok:
+                try:
+                    from dependencias import invalidar_maestra_cacheada
+                    invalidar_maestra_cacheada()
+                except Exception:
+                    pass
                 notificar(f"Ficha Maestra de SKU [{sku_c}] guardada y sincronizada.", "#047857")
                 limpiar_formulario_sku()
                 cargar_maestra_skus()

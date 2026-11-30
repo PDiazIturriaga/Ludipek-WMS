@@ -4411,25 +4411,27 @@ class RecepcionModulo:
             if not accion:
                 return
 
+            # Las acciones pesadas (NetSuite, PDF, correo) van en un hilo aparte: este manejador es asíncrono
+            # y antes bloqueaba el programa completo (todos los usuarios) mientras duraban.
             if accion == "SINCRONIZAR":
-                auditar_asn_seleccionado()
+                await asyncio.to_thread(auditar_asn_seleccionado)
                 notificar("Recepción sincronizada.", ACCENT_TEAL)
             elif accion == "DESCARGAR_PO":
-                descargar_po_netsuite_inbound()
+                await asyncio.to_thread(descargar_po_netsuite_inbound)
             elif accion in ("PACKING", "PACKING_IA"):
                 await seleccionar_y_procesar_packing_ia()
             elif accion in ("COA", "COA_IA"):
                 await anexar_certificado_coa_ia()
             elif accion == "IMPRIMIR_TODOS_LPN":
-                imprimir_todos_los_lpns_po_activa()
+                await asyncio.to_thread(imprimir_todos_los_lpns_po_activa)
             elif accion == "ACTA_PDF":
-                click_exportar_pdf_recepcion()
+                await asyncio.to_thread(click_exportar_pdf_recepcion)
             elif accion == "EXCEL":
-                click_exportar_excel_recepcion()
+                await asyncio.to_thread(click_exportar_excel_recepcion)
             elif accion == "CSV_NETSUITE":
-                exportar_csv_recepcion_netsuite()
+                await asyncio.to_thread(exportar_csv_recepcion_netsuite)
             elif accion == "CERRAR_PO":
-                cerrar_conciliacion_asn()
+                await asyncio.to_thread(cerrar_conciliacion_asn)
 
             dd_accion_po.value = None
             page.update()
@@ -4441,7 +4443,7 @@ class RecepcionModulo:
             while auto_sync_inbound_activo:
                 await asyncio.sleep(8)
                 if auto_sync_inbound_activo and self.get_indice_activo() == 1:
-                    auditar_asn_seleccionado()
+                    await asyncio.to_thread(auditar_asn_seleccionado)   # sin bloquear el programa cada 8 s
 
         def toggle_auto_sync_inbound(e):
             nonlocal auto_sync_inbound_activo
