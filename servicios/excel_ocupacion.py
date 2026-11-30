@@ -132,7 +132,7 @@ def _hoja_datos_semanas(wb, anio, racks, semanas_detalle, historial):
 
 def _hoja_ubicaciones(wb, resumen, racks, zonas, marcas_orden):
     ws = wb.create_sheet("Ubicaciones")
-    for col, ancho in zip("ABCDEFGHIJKLMNOPQR", [6, 12, 9, 15, 3, 11, 10, 11, 10, 9, 11, 16, 3, 16, 8, 8, 9, 10]):
+    for col, ancho in zip("ABCDEFGHIJKLMNOPQRS", [6, 12, 9, 15, 3, 11, 10, 11, 10, 9, 11, 16, 8, 3, 16, 8, 8, 9, 10]):
         ws.column_dimensions[col].width = ancho
     fch = _a_fecha(resumen.get("fecha"))
     n = len(racks)
@@ -169,7 +169,7 @@ def _hoja_ubicaciones(wb, resumen, racks, zonas, marcas_orden):
     for col, txt in zip((10, 11, 12), ("Total Ubic", "Ocupada", "Disponible")):
         _hdr(ws, 1, col, txt)
     _cel(ws, 2, 9, "PISO", negrita=True)
-    for col, txt in zip((9, 10, 11, 12), ("Zona", "Pallets", "Capacidad", "Marca")):
+    for col, txt in zip((9, 10, 11, 12, 13), ("Zona", "Pallets", "Capacidad", "Marca", "% Uso")):
         _hdr(ws, 5, col, txt)
     f = 6
     filas_piso, filas_pasillo, filas_cap = [], [], []
@@ -181,6 +181,7 @@ def _hoja_ubicaciones(wb, resumen, racks, zonas, marcas_orden):
             _cel(ws, f, 10, int(ln.get("pallets") or 0), "#,##0")
             _cel(ws, f, 11, int(z.get("capacidad") or 0) if primera else None, "#,##0")
             _cel(ws, f, 12, ln.get("familia") or "")
+            _cel(ws, f, 13, float(ln.get("pct") if ln.get("pct") is not None else 1), "0%")
             (filas_pasillo if z.get("tipo") == "PASILLO" else filas_piso).append(f)
             if primera and z.get("tipo") != "PASILLO":
                 filas_cap.append(f)
@@ -188,16 +189,20 @@ def _hoja_ubicaciones(wb, resumen, racks, zonas, marcas_orden):
             f += 1
     f_fin_piso = max(f - 1, 6)
     rng_zona_j, rng_zona_l, rng_zona_i = f"$J$6:$J${f_fin_piso}", f"$L$6:$L${f_fin_piso}", f"$I$6:$I${f_fin_piso}"
+    rng_zona_m = f"$M$6:$M${f_fin_piso}"
+    # pallets ocupados del piso = pallets × % de uso (igual que el WMS)
+    ocup_piso = f'ROUND(SUMPRODUCT(({rng_zona_i}<>"PASILLO")*{rng_zona_j}*{rng_zona_m}),0)'
+    ocup_pasillo = f'ROUND(SUMPRODUCT(({rng_zona_i}="PASILLO")*{rng_zona_j}*{rng_zona_m}),0)'
     _cel(ws, 2, 10, f"=SUMIFS($K$6:$K${f_fin_piso},{rng_zona_i},\"<>PASILLO\")", "#,##0")
-    _cel(ws, 2, 11, f"=SUMIFS({rng_zona_j},{rng_zona_i},\"<>PASILLO\")", "#,##0")
+    _cel(ws, 2, 11, f"={ocup_piso}", "#,##0")
     _cel(ws, 2, 12, "=+J2-K2", "#,##0")
     _cel(ws, 3, 11, "=IF(J2=0,0,K2/J2)", "0.0%")
     _cel(ws, 3, 12, "=IF(J2=0,0,L2/J2)", "0%")
-    _cel(ws, f_fin_piso + 1, 9, "Total piso", negrita=True, relleno=RELLENO_TOTAL)
+    _cel(ws, f_fin_piso + 1, 9, "Total piso (pallets × %)", negrita=True, relleno=RELLENO_TOTAL)
     _cel(ws, f_fin_piso + 1, 10, "=K2", "#,##0", negrita=True, relleno=RELLENO_TOTAL)
     _cel(ws, f_fin_piso + 1, 11, "=J2", "#,##0", negrita=True, relleno=RELLENO_TOTAL)
     _cel(ws, f_fin_piso + 2, 9, "Pasillo", negrita=True)
-    _cel(ws, f_fin_piso + 2, 10, f"=SUMIFS({rng_zona_j},{rng_zona_i},\"PASILLO\")", "#,##0", negrita=True)
+    _cel(ws, f_fin_piso + 2, 10, f"={ocup_pasillo}", "#,##0", negrita=True)
 
     # --- Total CD (F5:G7) ---
     _cel(ws, 5, 6, "Total", negrita=True)
@@ -208,21 +213,21 @@ def _hoja_ubicaciones(wb, resumen, racks, zonas, marcas_orden):
     _cel(ws, 7, 7, "=F2+J2", "#,##0")
 
     # --- Resumen por marca (N:R) ---
-    for col, txt in zip(range(14, 19), ("Marca", "Rack", "Piso", "Total", "% Uso CD")):
+    for col, txt in zip(range(15, 20), ("Marca", "Rack", "Piso", "Total", "% Uso CD")):
         _hdr(ws, 1, col, txt)
     fm = 2
     for m in marcas_orden:
-        _cel(ws, fm, 14, m)
-        _cel(ws, fm, 15, f'=COUNTIFS({rng_d},N{fm},{rng_c},">0")', "#,##0")
-        _cel(ws, fm, 16, f'=SUMIFS({rng_zona_j},{rng_zona_l},N{fm},{rng_zona_i},"<>PASILLO")', "#,##0")
-        _cel(ws, fm, 17, f"=O{fm}+P{fm}", "#,##0")
-        _cel(ws, fm, 18, f"=IF($G$6=0,0,Q{fm}/$G$6)", "0.0%")
+        _cel(ws, fm, 15, m)
+        _cel(ws, fm, 16, f'=COUNTIFS({rng_d},O{fm},{rng_c},">0")', "#,##0")
+        _cel(ws, fm, 17, f'=ROUND(SUMPRODUCT(({rng_zona_l}=O{fm})*({rng_zona_i}<>"PASILLO")*{rng_zona_j}*{rng_zona_m}),0)', "#,##0")
+        _cel(ws, fm, 18, f"=P{fm}+Q{fm}", "#,##0")
+        _cel(ws, fm, 19, f"=IF($G$6=0,0,R{fm}/$G$6)", "0.0%")
         fm += 1
-    _cel(ws, fm, 14, "Total", negrita=True, relleno=RELLENO_TOTAL)
-    for col in (15, 16, 17):
+    _cel(ws, fm, 15, "Total", negrita=True, relleno=RELLENO_TOTAL)
+    for col in (16, 17, 18):
         L = get_column_letter(col)
         _cel(ws, fm, col, f"=SUM({L}2:{L}{fm - 1})", "#,##0", negrita=True, relleno=RELLENO_TOTAL)
-    _cel(ws, fm, 18, f"=SUM(R2:R{fm - 1})", "0.0%", negrita=True, relleno=RELLENO_TOTAL)
+    _cel(ws, fm, 19, f"=SUM(S2:S{fm - 1})", "0.0%", negrita=True, relleno=RELLENO_TOTAL)
     ws.freeze_panes = "A4"
     return ws
 
@@ -272,7 +277,6 @@ def _hoja_ocupacion_cd(wb, historial):
         lc.title = "% Uso CD por semana"
         lc.height, lc.width = 8, 22
         lc.y_axis.number_format = "0%"
-        lc.y_axis.title = "% Uso"
         lc.x_axis.title = "Semana"
         for col in (6, 9, 12):
             lc.add_data(Reference(ws, min_col=col, min_row=1, max_row=ult), titles_from_data=True)
@@ -297,12 +301,21 @@ def _hoja_ocupacion_cd(wb, historial):
 
 def _estilo_grafico(ch, etiquetas=False):
     from openpyxl.chart.label import DataLabelList
+    from openpyxl.chart.layout import Layout, ManualLayout
     ch.roundedCorners = False
     ch.x_axis.delete = False
     ch.y_axis.delete = False
+    if ch.title is not None:
+        ch.title.overlay = False
+    for eje in (ch.x_axis, ch.y_axis):
+        if eje.title is not None:
+            eje.title.overlay = False
     if ch.legend is not None:
-        ch.legend.position = "t"
+        ch.legend.position = "b"          # leyenda abajo: el título queda solo arriba
         ch.legend.overlay = False
+    # área del gráfico con margen arriba para el título y abajo para la leyenda
+    ch.plot_area.layout = Layout(manualLayout=ManualLayout(
+        layoutTarget="inner", xMode="edge", yMode="edge", x=0.08, y=0.16, w=0.89, h=0.62 if ch.legend is not None else 0.70))
     if etiquetas:
         ch.dataLabels = DataLabelList()
         ch.dataLabels.showVal = True
@@ -363,6 +376,8 @@ def _hoja_x_marca(wb, historial, grupos_marca, ult_cd):
         bc.grouping = "stacked"
         bc.overlap = 100
         bc.title = "Uso del CD por marca (promedio mensual)"
+        bc.y_axis.scaling.min = 0
+        bc.y_axis.scaling.max = 1
         bc.height, bc.width = 9, 22
         bc.y_axis.number_format = "0%"
         bc.add_data(Reference(ws, min_col=19, max_col=23, min_row=1, max_row=fm - 1), titles_from_data=True)

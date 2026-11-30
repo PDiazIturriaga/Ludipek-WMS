@@ -186,7 +186,7 @@ const bool kDescontarStockAlPickear = true;
 
 /// Versión de esta app (AAAA.MM.DD). Debe ser >= wms_config.version_minima_rf (script 12);
 /// si no, la app pide recargar para que nadie trabaje con una versión antigua.
-const String kVersionApp = '2026.11.30.2';
+const String kVersionApp = '2026.11.30.3';
 
 /// Devuelve la versión mínima exigida por el servidor, o null si no se pudo consultar.
 Future<String?> versionMinimaServidor() async {
@@ -3206,6 +3206,12 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
     } catch (_) {}
   }
 
+  static const List<double> _ocupOpcionesPct = [0.1, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.7, 0.75, 0.8, 0.9, 1.0];
+
+  /// Ajusta un % guardado a la opción más cercana de la lista (el desplegable exige un valor de la lista).
+  double _ocupPctOpcion(double v) =>
+      _ocupOpcionesPct.reduce((a, b) => (a - v).abs() <= (b - v).abs() ? a : b);
+
   bool get _ocupCerrada => (_ocupMedicion?['estado'] ?? '').toString() == 'CERRADA';
 
   Future<void> _guardarOcupacionRack(Map<String, dynamic> r, double pct, String? familia) async {
@@ -3246,7 +3252,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
     double pct = ((r['pct'] as num?)?.toDouble() ?? 0) > 0 ? (r['pct'] as num).toDouble() : 1.0;
     String? fam = (r['familia'] ?? r['marca_wms'])?.toString();
     if (fam != null && !_ocupMarcas.contains(fam)) fam = null;
-    final opciones = [0.1, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.7, 0.75, 0.8, 0.9, 1.0];
+    final opciones = _ocupOpcionesPct;
     final res = await showDialog<Map<String, dynamic>>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -3310,14 +3316,17 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
       ...((z['lineas'] as List? ?? const []).map((l) => {
             'familia': _ocupMarcas.contains((l as Map)['familia']) ? l['familia'] : null,
             'ctrl': TextEditingController(text: (l['pallets'] ?? '').toString()),
+            'pct': _ocupPctOpcion((l['pct'] as num?)?.toDouble() ?? 1.0),
           })),
     ];
-    if (lineas.isEmpty) lineas.add({'familia': null, 'ctrl': TextEditingController()});
+    if (lineas.isEmpty) lineas.add({'familia': null, 'ctrl': TextEditingController(), 'pct': 1.0});
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setD) {
           final total = lineas.fold<int>(0, (s, l) => s + (int.tryParse((l['ctrl'] as TextEditingController).text.trim()) ?? 0));
+          final ocupados = lineas.fold<double>(0, (s, l) =>
+              s + (int.tryParse((l['ctrl'] as TextEditingController).text.trim()) ?? 0) * ((l['pct'] as num?)?.toDouble() ?? 1.0));
           final cap = (z['capacidad'] as num?)?.toInt() ?? 0;
           return AlertDialog(
             title: Text('$zona · pallets en piso', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
@@ -3325,37 +3334,56 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
               width: 340,
               child: SingleChildScrollView(
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  Text(cap > 0 ? 'Total: $total de $cap pallets' : 'Total: $total pallets',
-                      style: TextStyle(fontWeight: FontWeight.bold, color: cap > 0 && total > cap ? const Color(0xFFB91C1C) : const Color(0xFF0F172A))),
+                  Text(cap > 0 ? 'Total: $total pallets · ocupan ${ocupados.round()} de $cap' : 'Total: $total pallets · ocupan ${ocupados.round()}',
+                      style: TextStyle(fontWeight: FontWeight.bold, color: cap > 0 && ocupados > cap ? const Color(0xFFB91C1C) : const Color(0xFF0F172A))),
                   const SizedBox(height: 8),
                   ...lineas.asMap().entries.map((en) {
                     final l = en.value;
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: Row(children: [
-                        Expanded(
-                          flex: 3,
-                          child: DropdownButtonFormField<String>(
-                            value: l['familia'] as String?,
-                            isExpanded: true,
-                            decoration: const InputDecoration(labelText: 'Marca', isDense: true),
-                            items: _ocupMarcas.map((m) => DropdownMenuItem(value: m, child: Text(m, style: const TextStyle(fontSize: 13)))).toList(),
-                            onChanged: (v) => setD(() => l['familia'] = v),
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      padding: const EdgeInsets.fromLTRB(8, 4, 0, 8),
+                      decoration: BoxDecoration(color: const Color(0xFFF8FAFC), borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: const Color(0xFFE2E8F0))),
+                      child: Column(children: [
+                        Row(children: [
+                          Expanded(
+                            child: DropdownButtonFormField<String>(
+                              value: l['familia'] as String?,
+                              isExpanded: true,
+                              decoration: const InputDecoration(labelText: 'Familia / marca', isDense: true),
+                              items: _ocupMarcas.map((m) => DropdownMenuItem(value: m, child: Text(m, style: const TextStyle(fontSize: 13)))).toList(),
+                              onChanged: (v) => setD(() => l['familia'] = v),
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          flex: 2,
-                          child: TextField(
-                            controller: l['ctrl'] as TextEditingController,
-                            keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(labelText: 'Pallets', isDense: true),
-                            onChanged: (_) => setD(() {}),
+                          IconButton(
+                            icon: const Icon(Icons.close_rounded, size: 18, color: Color(0xFFB91C1C)),
+                            onPressed: () => setD(() => lineas.removeAt(en.key)),
                           ),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.close_rounded, size: 18, color: Color(0xFFB91C1C)),
-                          onPressed: () => setD(() => lineas.removeAt(en.key)),
+                        ]),
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: Row(children: [
+                            Expanded(
+                              child: TextField(
+                                controller: l['ctrl'] as TextEditingController,
+                                keyboardType: TextInputType.number,
+                                decoration: const InputDecoration(labelText: 'Pallets', isDense: true),
+                                onChanged: (_) => setD(() {}),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: DropdownButtonFormField<double>(
+                                value: (l['pct'] as num?)?.toDouble() ?? 1.0,
+                                isExpanded: true,
+                                decoration: const InputDecoration(labelText: '% de uso', isDense: true),
+                                items: _ocupOpcionesPct
+                                    .map((o) => DropdownMenuItem(value: o, child: Text('${(o * 100).round()}%')))
+                                    .toList(),
+                                onChanged: (v) => setD(() => l['pct'] = v ?? 1.0),
+                              ),
+                            ),
+                          ]),
                         ),
                       ]),
                     );
@@ -3363,7 +3391,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
                   Align(
                     alignment: Alignment.centerLeft,
                     child: TextButton.icon(
-                      onPressed: () => setD(() => lineas.add({'familia': null, 'ctrl': TextEditingController()})),
+                      onPressed: () => setD(() => lineas.add({'familia': null, 'ctrl': TextEditingController(), 'pct': 1.0})),
                       icon: const Icon(Icons.add_rounded),
                       label: const Text('Agregar marca'),
                     ),
@@ -3393,7 +3421,11 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
     );
     if (ok != true) return;
     final payload = lineas
-        .map((l) => {'familia': l['familia'], 'pallets': int.tryParse((l['ctrl'] as TextEditingController).text.trim()) ?? 0})
+        .map((l) => {
+              'familia': l['familia'],
+              'pallets': int.tryParse((l['ctrl'] as TextEditingController).text.trim()) ?? 0,
+              'pct': (l['pct'] as num?)?.toDouble() ?? 1.0,
+            })
         .where((l) => (l['pallets'] as int) > 0)
         .toList();
     try {
@@ -3543,7 +3575,8 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
               const SizedBox(height: 8),
               ..._ocupZonas.map((z) {
                 final lineas = (z['lineas'] as List? ?? const []);
-                final tot = lineas.fold<int>(0, (s, l) => s + ((l as Map)['pallets'] as num? ?? 0).toInt());
+                final tot = lineas.fold<double>(0, (s, l) =>
+                    s + ((l as Map)['pallets'] as num? ?? 0).toDouble() * ((l['pct'] as num?)?.toDouble() ?? 1.0)).round();
                 final cap = (z['capacidad'] as num?)?.toInt() ?? 0;
                 final revisada = z['revisada'] == true;
                 return Card(
@@ -3561,7 +3594,10 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
                     subtitle: Text(
                         lineas.isEmpty
                             ? (revisada ? 'Vacía' : 'Sin revisar')
-                            : lineas.map((l) => '${(l as Map)['familia']} ${l['pallets']}').join(' · '),
+                            : lineas.map((l) {
+                                final pc = (((l as Map)['pct'] as num?)?.toDouble() ?? 1.0);
+                                return '${l['familia']} ${l['pallets']}${pc < 1 ? ' al ${(pc * 100).round()}%' : ''}';
+                              }).join(' · '),
                         style: const TextStyle(fontSize: 11)),
                     trailing: const Icon(Icons.edit_note_rounded),
                   ),

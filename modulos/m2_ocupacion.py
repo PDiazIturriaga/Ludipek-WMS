@@ -62,7 +62,7 @@ class OcupacionCD:
                                                        numeric=i > 0) for i, c in enumerate(cols)], rows=[])
         self.t_marcas = tabla(["Marca", "Rack", "Piso", "Total pallets", "% Uso CD"])
         self.t_grupos = tabla(["Columna planilla", "Rack", "Piso", "% Uso CD"])
-        self.t_zonas = tabla(["Zona", "Capacidad", "Pallets", "% Uso", "Detalle por marca"])
+        self.t_zonas = tabla(["Zona", "Capacidad", "Pallets ocupados", "% Uso", "Detalle por marca"])
         self.t_pasillos = tabla(["Pasillo", "Ubicaciones", "Revisadas", "Ocupadas", "% Uso"])
         self.t_hist = tabla(["Mes", "Semana", "Total CD", "Pallets CD", "Uso Libre%", "% Uso CD", "Total Racks",
                              "Pallets Racks", "% Uso Racks", "Total Piso", "Pallets Piso", "% Uso Piso", "Pallets Pasillo", "Origen"])
@@ -85,7 +85,7 @@ class OcupacionCD:
                        vertical_alignment=ft.CrossAxisAlignment.CENTER),
                 titulo="Ocupación del CD", icono=_ic("STACKED_BAR_CHART_ROUNDED", "BAR_CHART_ROUNDED"),
                 subtitulo="La medición se hace en el celular (módulo OCUPACIÓN DE BODEGA). "
-                          "Mismos cálculos de la planilla: racks = ubicaciones con % > 0; piso = pallets / capacidad.",
+                          "Mismos cálculos de la planilla: racks = ubicaciones con % > 0; piso = pallets × % de uso / capacidad.",
                 acciones=[
                     ui_boton("Actualizar", ft.Icons.SYNC_ROUNDED, lambda e: self.cargar(), "texto"),
                     ui_boton("Capacidad de piso", _ic("TUNE_ROUNDED", "SETTINGS_ROUNDED"), self._dialogo_capacidades, "texto"),
@@ -214,9 +214,12 @@ class OcupacionCD:
 
         self.t_zonas.rows = []
         for z in self.lista.get("zonas") or []:
-            tot = sum(int(l.get("pallets") or 0) for l in z.get("lineas") or [])
+            tot = round(sum(int(l.get("pallets") or 0) * float(l.get("pct") if l.get("pct") is not None else 1)
+                            for l in z.get("lineas") or []))
             cap = int(z.get("capacidad") or 0)
-            det = " · ".join(f"{l.get('familia')} {l.get('pallets')}" for l in z.get("lineas") or []) or \
+            det = " · ".join(f"{l.get('familia')} {l.get('pallets')}"
+                             + (f" al {float(l['pct']) * 100:.0f}%" if l.get("pct") is not None and float(l["pct"]) < 1 else "")
+                             for l in z.get("lineas") or []) or \
                 ("vacía" if z.get("revisada") else "sin revisar")
             self.t_zonas.rows.append(self._celdas([z.get("zona"), _n(cap) if cap else "—", _n(tot),
                                                    _pct(tot / cap) if cap else "—", det],
