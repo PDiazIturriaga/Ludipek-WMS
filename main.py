@@ -1543,10 +1543,25 @@ def main(page: ft.Page):
             cerrar_superficies_transitorias(page)
             indice_submodulo_activo = s
             registrar_visita_reciente(m, s)
-            fn = vistas_mapa[m][4]
-            if fn:
-                fn(s)
             pintar_barra_modulo(m, s)
+            # Sub-pestaña: el gatito va encima de la pantalla (la pantalla sigue montada mientras carga)
+            capa = ft.Container(expand=True, bgcolor=ft.Colors.with_opacity(0.55, "#0B0F10"),
+                                content=vista_cargando(f"Cargando {texto_sub(vistas_mapa[m][5][s][0]).lower()}..."))
+            try:
+                page.overlay.append(capa)
+                page.update()
+            except Exception:
+                capa = None
+            fn = vistas_mapa[m][4]
+            try:
+                if fn:
+                    fn(s)
+            finally:
+                if capa is not None:
+                    try:
+                        page.overlay.remove(capa)
+                    except ValueError:
+                        pass
             breadcrumb_txt.value = f"{vistas_mapa[m][0].replace(chr(10), ' ')}  ›  {vistas_mapa[m][5][s][0]}"
             try:
                 CONTEXTO_ERRORES_PC["modulo"] = breadcrumb_txt.value.replace("  ›  ", " › ")[:60]
@@ -1619,6 +1634,28 @@ def main(page: ft.Page):
         def avisar_sin_permiso(e=None):
             notificar_global(page, "Tu perfil no tiene este módulo habilitado. Pide acceso a un administrador (Maestra → Usuarios).", "#B45309")
 
+        def vista_cargando(texto: str = "Cargando..."):
+            """Gatito caminando en su lugar mientras se cargan los datos (el GIF se anima en el navegador,
+            sin trabajo del servidor). Si no está el GIF, queda el círculo de siempre."""
+            if os.path.exists(os.path.join("assets", "cat_cargando.gif")):
+                animacion = ft.Container(
+                    bgcolor="#E0F2FE", border_radius=16, padding=ft.Padding.symmetric(horizontal=18, vertical=10),
+                    content=ft.Image(src="/cat_cargando.gif", width=135, height=80, gapless_playback=True))
+            else:
+                animacion = ft.ProgressRing(width=24, height=24, stroke_width=2, color="#38BDF8")
+            return ft.Container(
+                alignment=ft.Alignment.CENTER, expand=True, padding=ft.Padding.only(top=80),
+                content=ft.Column([animacion, ft.Text(texto, size=14, weight=ft.FontWeight.W_600, color="#CBD5E1")],
+                                  horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=12, tight=True))
+
+        def mostrar_cargando(texto: str = "Cargando..."):
+            """Muestra el gatito de inmediato (antes de consultar la base) para que no parezca pegado."""
+            contenedor_vista_activa.content = vista_cargando(texto)
+            try:
+                page.update()
+            except Exception:
+                pass
+
         def activar_modulo_principal(idx_sel: int, sub_idx: int = 0):
             nonlocal indice_modulo_activo, indice_submodulo_activo
             if idx_sel < 0 or idx_sel >= len(vistas_mapa):
@@ -1631,10 +1668,6 @@ def main(page: ft.Page):
             cerrar_superficies_transitorias(page)
             indice_modulo_activo = idx_sel
             indice_submodulo_activo = sub_idx
-            contenedor_vista_activa.content = ft.Container(
-                alignment=ft.Alignment.CENTER,
-                content=ft.ProgressRing(width=24, height=24, stroke_width=2, color="#38BDF8"),
-            )
             registrar_visita_reciente(idx_sel, sub_idx)
             breadcrumb_txt.value = f"{vistas_mapa[idx_sel][0].replace(chr(10), ' ')}  ›  {vistas_mapa[idx_sel][5][sub_idx][0]}"
             try:
@@ -1643,6 +1676,10 @@ def main(page: ft.Page):
                 pass
             pintar_rail()
             pintar_barra_modulo(idx_sel, sub_idx)
+            btn_home.visible = True
+            page.bgcolor = "#1B2122"
+            area_principal.content = ft.Column([barra_modulo, contenedor_vista_activa], spacing=0, expand=True)
+            mostrar_cargando(f"Cargando {nombre_corto(idx_sel).lower()}...")
             vista_destino = vistas_mapa[idx_sel][2]
             aplicar_responsive_a_vista(vista_destino, perfil_ui())
             contenedor_vista_activa.content = ft.Row(
