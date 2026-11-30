@@ -6,6 +6,7 @@ from datetime import datetime
 import pandas as pd
 import flet as ft
 from dependencias import *
+from modulos.m2_ocupacion import OcupacionCD
 
 
 class PutawayModulo:
@@ -1145,13 +1146,19 @@ class PutawayModulo:
                        icono=ft.Icons.GRID_VIEW_ROUNDED),
         ], spacing=12)
 
+        # ---------- 5. Ocupación del CD (medición semanal) ----------
+        ocupacion_cd = OcupacionCD(page)
+        vista_5_ocupacion = ocupacion_cd.vista
+
         # ---------- Armado ----------
-        vistas_put = [vista_1_monitor_racks, vista_2_reabastecimiento, vista_3_consultador_aparte, vista_4_gemelo_digital]
+        vistas_put = [vista_1_monitor_racks, vista_2_reabastecimiento, vista_3_consultador_aparte, vista_4_gemelo_digital,
+                      vista_5_ocupacion]
         titulos_put = [
             ("Mapa de racks", "Dónde están los pallets: andén, racks y niveles."),
             ("Reabastecimiento", "Qué bajar de reserva a nivel 1 para que picking no se quede sin stock."),
             ("Buscar pallet o ubicación", "Encuentre un LPN, SKU, lote o posición en toda la bodega."),
             ("Gemelo digital 3D", "La bodega en tres dimensiones con su stock actual."),
+            ("Ocupación CD", "% de uso de racks y piso por semana y por marca, como la planilla del jefe de operaciones."),
         ]
         contenedor_subvista_putaway = ft.Container(content=vista_1_monitor_racks)
         lbl_titulo_put = ft.Text(titulos_put[0][0], size=18, weight=ft.FontWeight.W_700, color=UI["texto"])
@@ -1163,6 +1170,8 @@ class PutawayModulo:
             lbl_titulo_put.value, lbl_sub_put.value = titulos_put[idx]
             actualizar_detalle_kpis()
             page.update()
+            if idx == 4:
+                ocupacion_cd.cargar()
 
         encabezado = ft.Row([
             ft.Row([ft.Icon(ft.Icons.WAREHOUSE_OUTLINED, size=24, color=UI["acento"]),

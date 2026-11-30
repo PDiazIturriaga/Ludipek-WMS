@@ -1213,6 +1213,7 @@ def main(page: ft.Page):
                     ("Reabastecimiento", _ico("ARROW_DOWNWARD_ROUNDED", "INVENTORY_2_OUTLINED")),
                     ("Buscar pallet o ubicación", _ico("MANAGE_SEARCH_ROUNDED", "SEARCH_ROUNDED")),
                     ("Gemelo digital 3D", _ico("VIEW_IN_AR_ROUNDED", "TOKEN_OUTLINED")),
+                    ("Ocupación CD", _ico("STACKED_BAR_CHART_ROUNDED", "BAR_CHART_ROUNDED")),
                 ],
             ),
             (

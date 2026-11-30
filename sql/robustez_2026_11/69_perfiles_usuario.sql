@@ -1,5 +1,5 @@
 -- =====================================================================
--- LUDIPEK WMS · 69 PERFILES DE USUARIO CON MÓDULOS PRECARGADOS  (requiere 31 y 36)
+-- LUDIPEK WMS · 69 PERFILES DE USUARIO CON MÓDULOS PRECARGADOS  (requiere 31; usa las sesiones del 36 si está aplicado)
 -- Admin › Usuarios: al crear un usuario se elige un PERFIL y se marcan solos el rol y los
 -- módulos de PC y celular de ese perfil (se pueden ajustar antes de guardar).
 --   · wms_perfiles_usuario: perfiles editables (desde el PC: "Guardar módulos en el perfil").
@@ -23,13 +23,26 @@ create table if not exists public.wms_perfiles_usuario (
 );
 
 alter table public.wms_perfiles_usuario enable row level security;
-drop policy if exists wms_pc_sesion on public.wms_perfiles_usuario;
-create policy wms_pc_sesion on public.wms_perfiles_usuario for select to authenticated
-  using ((select public.wms_pc_autorizado()));
-drop policy if exists wms_pc_sesion_admin on public.wms_perfiles_usuario;
-create policy wms_pc_sesion_admin on public.wms_perfiles_usuario for all to authenticated
-  using ((select public.wms_pc_permiso('PC_ADMIN_MAESTRA'))) with check ((select public.wms_pc_permiso('PC_ADMIN_MAESTRA')));
-grant select, insert, update, delete on public.wms_perfiles_usuario to authenticated, service_role;
+grant select, insert, update, delete on public.wms_perfiles_usuario to service_role;
+-- Políticas para el PC con sesión de usuario (script 36). Si el 36 no está aplicado, el PC usa la
+-- llave de servicio y no las necesita: la tabla queda cerrada para la llave pública.
+do $$
+begin
+  if to_regprocedure('public.wms_pc_autorizado()') is not null
+     and to_regprocedure('public.wms_pc_permiso(text)') is not null then
+    execute 'drop policy if exists wms_pc_sesion on public.wms_perfiles_usuario';
+    execute 'create policy wms_pc_sesion on public.wms_perfiles_usuario for select to authenticated
+               using ((select public.wms_pc_autorizado()))';
+    execute 'drop policy if exists wms_pc_sesion_admin on public.wms_perfiles_usuario';
+    execute 'create policy wms_pc_sesion_admin on public.wms_perfiles_usuario for all to authenticated
+               using ((select public.wms_pc_permiso(''PC_ADMIN_MAESTRA'')))
+               with check ((select public.wms_pc_permiso(''PC_ADMIN_MAESTRA'')))';
+    execute 'grant select, insert, update, delete on public.wms_perfiles_usuario to authenticated';
+    raise notice 'Políticas de sesión PC creadas (script 36 presente).';
+  else
+    raise notice 'Script 36 no aplicado: el PC usa la llave de servicio; la tabla queda cerrada a la llave pública.';
+  end if;
+end $$;
 
 alter table public.wms_usuarios add column if not exists perfil text;
 

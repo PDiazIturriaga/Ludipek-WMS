@@ -1,0 +1,369 @@
+        def generar_acta_pdf_completa(cabecera_po: dict, filas_conc: list, recepciones_lpn: list) -> str:
+            """Acta oficial de recepción de la OC (total), con el mismo diseño del acta parcial:
+            encabezado, datos de la OC, indicadores, detalle por SKU/lote con lo pedido, recibido y diferencia,
+            resumen, observaciones y firmas."""
+            from fpdf import FPDF
+            from servicios.reporte_ejecutivo import nombre_reporte_recepcion, extraer_po
+
+            def n_fmt(v):
+                return "-" if v is None else f"{int(v):,}".replace(",", ".")
+
+            def fecha_cl(v):
+                try:
+                    return datetime.fromisoformat(str(v).replace("Z", "+00:00")).strftime("%d-%m-%Y")
+                except Exception:
+                    return str(v or "")[:10]
+
+            codigo_po = str(cabecera_po.get("codigo_asn") or "S/OC").strip()
+            proveedor = str(cabecera_po.get("proveedor") or "RECEPCIÓN DIRECTA").strip()
+            oc_raw = str(cabecera_po.get("numero_oc") or "").strip()
+            oc_num = codigo_po if oc_raw.upper() in ("", "S/OC", "S/N", "NONE") else oc_raw
+            nota = codigo_po.split("|", 1)[1].strip() if "|" in codigo_po else codigo_po
+            po = extraer_po(codigo_po, cabecera_po.get("nota"))
+            estado_oc = str(cabecera_po.get("estado") or "EN_RECEPCION").replace("_", " ")
+            emitida = datetime.now().strftime("%d-%m-%Y %H:%M")
+
+            # ---------------- datos ----------------
+            lotes = {}
+            fechas, conts, lpns = [], set(), set()
+            for r in recepciones_lpn or []:
+                s_r = str(r.get("sku") or "").strip().upper()
+                if not s_r:
+                    continue
+                lote_l, _ = extraer_estado_qa(r.get("lote", "S/L"))
+                venc_r = str(r.get("fecha_vencimiento_cl") or "S/F").strip() or "S/F"
+                a = lotes.setdefault((s_r, lote_l or "S/L", venc_r), {"cajas": 0, "unidades": 0})
+                a["cajas"] += int(r.get("cajas") or 0)
+                a["unidades"] += int(r.get("unidades_totales") or 0)
+                f_r = r.get("fecha_recepcion") or r.get("created_at")
+                if f_r:
+                    fechas.append(str(f_r))
+                c_r = str(r.get("contenedor") or "").strip()
+                if c_r and not c_r.upper().startswith("PO-") and c_r.upper() != "SIN-CONTENEDOR":
+                    conts.add(c_r)
+                if r.get("lpn"):
+                    lpns.add(str(r.get("lpn")))
+            if not conts and str(cabecera_po.get("contenedor_referencia") or "").strip() not in ("", "N/A"):
+                conts.add(str(cabecera_po.get("contenedor_referencia")).strip())
+            fechas.sort()
+            d1, d2 = (fecha_cl(fechas[0]), fecha_cl(fechas[-1])) if fechas else ("-", "-")
+            fechas_txt = d1 if d1 == d2 else f"{d1} al {d2}"
+            conts_txt = ", ".join(sorted(conts)) if conts else "-"
+
+            conc = {}
+            for f in filas_conc or []:
+                s_k = str(f.get("sku") or "").strip().upper()
+                if s_k:
+                    conc[s_k] = f
+
+            def pedido_de(f):
+                if not f or f.get("estado") == "SKU FUERA DE OC":
+                    return None
+                return int(f.get("unidades_oc") if f.get("unidades_oc") is not None else (f.get("unidades_esperadas") or 0))
+
+            rec_sku = {}
+            for (s_k, _, _), a in lotes.items():
+                rec_sku[s_k] = rec_sku.get(s_k, 0) + a["unidades"]
+
+            def recibido_de(s_k):
+                f = conc.get(s_k)
+                if f and f.get("unidades_recibidas") is not None:
+                    return int(f.get("unidades_recibidas") or 0)
+                return rec_sku.get(s_k, 0)
+
+            def estatus(s_k):
+                f = conc.get(s_k, {})
+                est = str(f.get("estado") or ("VALIDADA" if s_k in rec_sku else "PENDIENTE")).upper()
+                ped, rec = pedido_de(f), recibido_de(s_k)
+                if est == "SKU FUERA DE OC" or (f and ped is None):
+                    return "FUERA DE OC", "rojo"
+                dif = rec - (ped or 0)
+                if est == "PENDIENTE" or rec == 0:
+                    return "NO LLEGÓ", "rojo"
+                if dif > 0:
+                    return f"SOBRANTE +{n_fmt(dif)}", "rojo"
+                if dif < 0:
+                    return f"FALTAN {n_fmt(-dif)}", "ambar"
+                return "OK", "verde"
+
+            skus = sorted(set(conc) | set(rec_sku))
+            tot_oc = sum(pedido_de(conc.get(s)) or 0 for s in skus)
+            tot_pl = sum(int(conc[s].get("unidades_pl") or 0) for s in skus if s in conc)
+            hay_pl = any(conc.get(s, {}).get("unidades_pl") is not None for s in skus)
+            tot_rec = sum(recibido_de(s) for s in skus)
+            tot_rec_oc = sum(min(recibido_de(s), pedido_de(conc.get(s)) or 0) for s in skus if pedido_de(conc.get(s)))
+            tot_cajas = sum(a["cajas"] for a in lotes.values())
+            dif_total = tot_rec - tot_oc
+            n_dif = sum(1 for s in skus if estatus(s)[1] != "verde")
+            cumplimiento = (tot_rec_oc * 100 / tot_oc) if tot_oc else 0
+            sin_diferencias = n_dif == 0 and skus
+
+            # ---------------- estilo (igual que el acta parcial) ----------------
+            M, ANCHO = 15, 180
+            NAVY, NAVY_2 = (15, 23, 42), (30, 41, 59)
+            NARANJA = (234, 88, 12)
+            GRIS_TXT, GRIS_BORDE, GRIS_FONDO = (100, 116, 139), (226, 232, 240), (248, 250, 252)
+            TONO = {"rojo": (185, 28, 28), "verde": (21, 128, 61), "ambar": (180, 83, 9), "gris": (148, 163, 184)}
+            pie_txt = _txt_latin(f"LUDIPEK WMS  ·  Acta oficial OC {oc_num}  ·  {proveedor}  ·  Emitida {emitida}")
+
+            class _Acta(FPDF):
+                def footer(self):
+                    self.set_y(-13)
+                    self.set_draw_color(*GRIS_BORDE)
+                    self.set_line_width(0.2)
+                    self.line(M, self.get_y(), M + ANCHO, self.get_y())
+                    self.set_font("Helvetica", "", 7)
+                    self.set_text_color(*GRIS_TXT)
+                    self.set_xy(M, -11)
+                    self.cell(ANCHO - 30, 4, pie_txt)
+                    self.set_xy(M + ANCHO - 30, -11)
+                    self.cell(30, 4, _txt_latin(f"Página {self.page_no()} de {{nb}}"), align="R")
+
+            pdf = _Acta(orientation="P", unit="mm", format="A4")
+            pdf.set_margins(M, M, M)
+            pdf.set_auto_page_break(auto=False)
+            pdf.add_page()
+
+            def ajustar(t, ancho):
+                t = _txt_latin(t)
+                if pdf.get_string_width(t) <= ancho - 2:
+                    return t
+                while t and pdf.get_string_width(t + "...") > ancho - 2:
+                    t = t[:-1]
+                return t.rstrip() + "..."
+
+            def texto(x, y, w, h, t, tam=8, estilo="", color=(15, 23, 42), al="L"):
+                pdf.set_font("Helvetica", estilo, tam)
+                pdf.set_text_color(*color)
+                pdf.set_xy(x, y)
+                pdf.cell(w, h, ajustar(t, w), align=al)
+
+            # ---------------- encabezado ----------------
+            pdf.set_fill_color(*NAVY)
+            pdf.rect(0, 0, 210, 32, style="F")
+            pdf.set_fill_color(*NARANJA)
+            pdf.rect(0, 32, 210, 1.2, style="F")
+            x_t = M
+            ruta_logo = _buscar_ruta_logo_ludipek()
+            if ruta_logo:
+                try:
+                    pdf.set_fill_color(255, 255, 255)
+                    pdf.rect(M, 5, 22, 22, style="F")
+                    pdf.image(ruta_logo, x=M + 1, y=6, w=20, h=20)
+                    x_t = M + 28
+                except Exception:
+                    x_t = M
+            texto(x_t, 7, 115, 7, "ACTA OFICIAL DE RECEPCIÓN", 15, "B", (255, 255, 255))
+            texto(x_t, 15, 115, 5, f"Total de la orden de compra  ·  OC {oc_num}" + (f"  ·  {po}" if po else ""), 9.5, "",
+                  (203, 213, 225))
+            texto(x_t, 21, 115, 5, proveedor, 9.5, "B", (226, 232, 240))
+            texto(M + ANCHO - 58, 8, 58, 4, "RESULTADO", 7, "B", (148, 163, 184), "R")
+            texto(M + ANCHO - 58, 13, 58, 7, "SIN DIFERENCIAS" if sin_diferencias else "CON DIFERENCIAS", 12, "B",
+                  (134, 239, 172) if sin_diferencias else (253, 186, 116), "R")
+            texto(M + ANCHO - 58, 21, 58, 5, f"Emitida {emitida}", 8, "", (148, 163, 184), "R")
+
+            # ---------------- datos de la OC ----------------
+            y0 = 40
+            pdf.set_fill_color(*GRIS_FONDO)
+            pdf.set_draw_color(*GRIS_BORDE)
+            pdf.set_line_width(0.2)
+            pdf.rect(M, y0, ANCHO, 24, style="DF")
+            campos = [("ORDEN DE COMPRA", oc_num), ("PROVEEDOR", proveedor), ("NOTA / PO", nota or "-"),
+                      ("FECHA DE RECEPCIÓN", fechas_txt), ("CONTENEDORES / GUÍAS", conts_txt),
+                      ("PALLETS / ESTADO", f"{len(lpns)} pallets  ·  {estado_oc}")]
+            for i_c, (lab, val) in enumerate(campos):
+                col, fil = i_c % 3, i_c // 3
+                x = M + 4 + col * 59
+                y = y0 + 3 + fil * 10.5
+                texto(x, y, 56, 3.5, lab, 6.5, "B", GRIS_TXT)
+                texto(x, y + 3.8, 56, 5, val, 9, "B")
+
+            # ---------------- indicadores ----------------
+            y_k = y0 + 29
+            kpis = [
+                ("UNIDADES RECIBIDAS", f"{n_fmt(tot_rec)} UN", f"{n_fmt(tot_cajas)} cajas", (37, 99, 235)),
+                ("CUMPLIMIENTO DE LA OC", f"{cumplimiento:.0f}%", f"{n_fmt(tot_rec_oc)} de {n_fmt(tot_oc)} UN pedidas",
+                 (21, 128, 61)),
+                ("DIFERENCIA TOTAL", f"{dif_total:+,} UN".replace(",", ".") if dif_total else "0 UN",
+                 "sobre lo pedido" if dif_total > 0 else ("bajo lo pedido" if dif_total < 0 else "cuadra con la OC"), NARANJA),
+                ("SKU CON DIFERENCIA", f"{n_dif} de {len(skus)}", "revisar observaciones" if n_dif else "todos validados",
+                 (185, 28, 28) if n_dif else (100, 116, 139)),
+            ]
+            w_k = (ANCHO - 3 * 3) / 4
+            for i_k, (lab, val, sub, color) in enumerate(kpis):
+                x = M + i_k * (w_k + 3)
+                pdf.set_fill_color(255, 255, 255)
+                pdf.set_draw_color(*GRIS_BORDE)
+                pdf.rect(x, y_k, w_k, 19, style="DF")
+                pdf.set_fill_color(*color)
+                pdf.rect(x, y_k, 1.3, 19, style="F")
+                texto(x + 4, y_k + 2.5, w_k - 6, 3.5, lab, 6.3, "B", GRIS_TXT)
+                texto(x + 4, y_k + 6.8, w_k - 6, 6, val, 13, "B")
+                texto(x + 4, y_k + 13.3, w_k - 6, 3.5, sub, 7, "", GRIS_TXT)
+
+            # ---------------- tabla ----------------
+            y_t = y_k + 26
+            pdf.set_fill_color(*NARANJA)
+            pdf.rect(M, y_t + 0.8, 1.2, 4.4, style="F")
+            texto(M + 3, y_t, 120, 6, "DETALLE POR SKU, LOTE Y VENCIMIENTO", 9.5, "B")
+            texto(M + 90, y_t + 0.5, 90, 5, "Pedido, recibido y diferencia por SKU (toda la OC)", 6.8, "", GRIS_TXT, "R")
+            y_t += 8
+
+            cols = [("sku", "SKU", 24, "L"), ("desc", "DESCRIPCIÓN", 23 if hay_pl else 35, "L"), ("lote", "LOTE", 14, "C"),
+                    ("venc", "VENC.", 16, "C"), ("cajas", "CAJAS", 12, "R"), ("uni", "UNIDADES", 16, "R"),
+                    ("ped", "PEDIDO", 15, "R")]
+            if hay_pl:
+                cols.append(("pl", "PL", 12, "R"))
+            cols += [("rec", "RECIBIDO", 15, "R"), ("dif", "DIF.", 13, "R"), ("est", "ESTATUS", 20, "C")]
+            H_FILA = 5.6
+            LIMITE = 297 - 22
+
+            def encabezado_tabla(y):
+                pdf.set_fill_color(*NAVY_2)
+                x = M
+                grupos = [("", sum(c[2] for c in cols[:4])), ("POR LOTE", sum(c[2] for c in cols[4:6])),
+                          ("POR SKU (TODA LA OC)", sum(c[2] for c in cols[6:-1])), ("", cols[-1][2])]
+                for t_g, w_g in grupos:
+                    pdf.rect(x, y, w_g, 4.6, style="F")
+                    if t_g:
+                        texto(x, y, w_g, 4.6, t_g, 6.3, "B", (203, 213, 225), "C")
+                        pdf.set_draw_color(71, 85, 105)
+                        pdf.line(x + 1.5, y + 4.4, x + w_g - 1.5, y + 4.4)
+                    x += w_g
+                y += 4.6
+                pdf.set_fill_color(*NAVY)
+                x = M
+                for _, t_c, w_c, al in cols:
+                    pdf.rect(x, y, w_c, 6.2, style="F")
+                    texto(x + (1 if al == "L" else 0), y, w_c - (1.2 if al == "R" else 1 if al == "L" else 0), 6.2, t_c, 6.5, "B",
+                          (255, 255, 255), al)
+                    x += w_c
+                return y + 6.2
+
+            y = encabezado_tabla(y_t)
+
+            def fila(vals: dict, tono_est: str, gris: bool, zebra: bool):
+                nonlocal y
+                if y + H_FILA > LIMITE:
+                    pdf.add_page()
+                    y = encabezado_tabla(M)
+                if zebra:
+                    pdf.set_fill_color(*GRIS_FONDO)
+                    pdf.rect(M, y, ANCHO, H_FILA, style="F")
+                pdf.set_draw_color(*GRIS_BORDE)
+                pdf.line(M, y + H_FILA, M + ANCHO, y + H_FILA)
+                x = M
+                for clave, _, w_c, al in cols:
+                    v = vals.get(clave, "")
+                    if clave == "est":
+                        texto(x, y, w_c, H_FILA, v, 6.4, "B", TONO.get(tono_est, (15, 23, 42)), "C")
+                    elif clave == "dif" and v not in ("", "0", "-"):
+                        texto(x, y, w_c - 1.2, H_FILA, v, 7.3, "B", TONO["rojo"] if v.startswith("+") else TONO["ambar"], al)
+                    else:
+                        color = TONO["gris"] if gris else ((15, 23, 42) if clave in ("sku", "uni", "rec") else (51, 65, 85))
+                        texto(x + (1 if al == "L" else 0), y, w_c - (1.2 if al == "R" else 1 if al == "L" else 0), H_FILA, v,
+                              7.3, "B" if clave in ("sku", "uni", "rec") and not gris else "", color, al)
+                    x += w_c
+                y += H_FILA
+
+            obs, n_fila = [], 0
+            for s_k in skus:
+                f = conc.get(s_k, {})
+                est, tono = estatus(s_k)
+                ped, rec = pedido_de(f), recibido_de(s_k)
+                dif = rec - (ped or 0)
+                datos_sku = {"sku": s_k, "desc": f.get("descripcion") or "", "ped": n_fmt(ped) if ped is not None else "-",
+                             "pl": n_fmt(f.get("unidades_pl")) if f.get("unidades_pl") is not None else "-",
+                             "rec": n_fmt(rec), "dif": (f"{dif:+,}".replace(",", ".") if dif else "0"), "est": est}
+                lotes_sku = sorted((k, a) for k, a in lotes.items() if k[0] == s_k)
+                if not lotes_sku:
+                    fila(dict(datos_sku, lote="-", venc="-", cajas="-", uni="-"), tono, False, n_fila % 2 == 1)
+                    n_fila += 1
+                for i_l, ((_, lote_k, venc_k), a) in enumerate(lotes_sku):
+                    base = datos_sku if i_l == 0 else {}
+                    fila(dict(base, lote=lote_k, venc=venc_k, cajas=n_fmt(a["cajas"]), uni=n_fmt(a["unidades"])),
+                         tono, False, n_fila % 2 == 1)
+                n_fila += 1
+                if tono != "verde":
+                    txt_pl = f"; packing list {n_fmt(f.get('unidades_pl'))} UN" if f.get("unidades_pl") is not None else ""
+                    if est == "FUERA DE OC":
+                        obs.append(f"{s_k}: no viene en la OC; se recibieron {n_fmt(rec)} UN.")
+                    else:
+                        dif_txt = f"{dif:+,}".replace(",", ".")
+                        obs.append(f"{s_k}: {est}. Pedido {n_fmt(ped)} UN{txt_pl}; recibido {n_fmt(rec)} UN "
+                                   f"(diferencia {dif_txt} UN).")
+
+            if y + 7 > LIMITE:
+                pdf.add_page()
+                y = M
+            pdf.set_fill_color(241, 245, 249)
+            pdf.rect(M, y, ANCHO, 6.5, style="F")
+            pdf.set_draw_color(*NAVY)
+            pdf.set_line_width(0.4)
+            pdf.line(M, y, M + ANCHO, y)
+            pdf.set_line_width(0.2)
+            totales = {"desc": "TOTAL", "cajas": n_fmt(tot_cajas), "uni": n_fmt(sum(a["unidades"] for a in lotes.values())),
+                       "ped": n_fmt(tot_oc), "pl": n_fmt(tot_pl) if hay_pl else "-", "rec": n_fmt(tot_rec),
+                       "dif": f"{dif_total:+,}".replace(",", ".") if dif_total else "0"}
+            x = M
+            for clave, _, w_c, al in cols:
+                if clave in totales:
+                    texto(x + (1 if al == "L" else 0), y, w_c - (1.2 if al == "R" else 1 if al == "L" else 0), 6.5,
+                          totales[clave], 7.6, "B", NAVY, al)
+                x += w_c
+            y += 11
+
+            # ---------------- resumen y observaciones ----------------
+            resumen = [
+                f"Se recibieron {n_fmt(tot_rec)} UN ({n_fmt(tot_cajas)} cajas) en {len(lpns)} pallets"
+                + (f", en {len(conts)} contenedor(es) / guía(s): {conts_txt}." if conts else "."),
+                f"Pedido en la OC {oc_num}: {n_fmt(tot_oc)} UN. Cumplimiento: {cumplimiento:.0f}%"
+                + ("; diferencia total " + f"{dif_total:+,}".replace(",", ".") + " UN." if dif_total else "; sin diferencia total."),
+                ("Todos los SKU cuadran con la OC." if sin_diferencias
+                 else f"{n_dif} SKU con diferencia: el detalle está en las observaciones."),
+            ]
+
+            def bloque(titulo, lineas, fondo, borde, color_tit):
+                nonlocal y
+                pdf.set_font("Helvetica", "", 8)
+                alto = 8 + sum(4.3 * max(1, int(pdf.get_string_width(_txt_latin(l)) // (ANCHO - 10)) + 1) for l in lineas)
+                if y + alto > LIMITE - 30:
+                    pdf.add_page()
+                    y = M
+                pdf.set_fill_color(*fondo)
+                pdf.set_draw_color(*borde)
+                pdf.rect(M, y, ANCHO, alto, style="DF")
+                pdf.set_fill_color(*borde)
+                pdf.rect(M, y, 1.3, alto, style="F")
+                texto(M + 5, y + 2, ANCHO - 10, 4.5, titulo, 8.2, "B", color_tit)
+                pdf.set_font("Helvetica", "", 8)
+                pdf.set_text_color(30, 41, 59)
+                yy = y + 7.2
+                for l in lineas:
+                    pdf.set_xy(M + 5, yy)
+                    pdf.multi_cell(ANCHO - 10, 4.3, _txt_latin(l))
+                    yy = pdf.get_y()
+                y = y + alto + 4
+
+            bloque("RESUMEN", resumen, (239, 246, 255), (147, 197, 253), (30, 64, 175))
+            if obs:
+                bloque("OBSERVACIONES: DIFERENCIAS, SOBRANTES Y FUERA DE OC", obs[:12],
+                       (254, 242, 242), (252, 165, 165), (185, 28, 28))
+
+            # ---------------- firmas ----------------
+            if y + 30 > LIMITE:
+                pdf.add_page()
+                y = M
+            y_f = max(y + 14, 250) if y + 14 < 250 else y + 14
+            pdf.set_draw_color(71, 85, 105)
+            for x_f, titulo in ((M + 5, "RECEPCIÓN BODEGA"), (M + ANCHO - 75, "CONTROL DE CALIDAD / SUPERVISIÓN")):
+                pdf.line(x_f, y_f, x_f + 70, y_f)
+                texto(x_f, y_f + 1.5, 70, 4.5, titulo, 8, "B", NAVY, "C")
+                texto(x_f, y_f + 6, 70, 4, "Nombre, firma y fecha", 7, "", GRIS_TXT, "C")
+
+            os.makedirs("reportes_recepcion", exist_ok=True)
+            ruta_out = os.path.join("reportes_recepcion", nombre_reporte_recepcion(
+                oc_raw, codigo_po, proveedor, None if oc_raw else conts_txt, extension="pdf"))
+            pdf.output(ruta_out)
+            return ruta_out
+

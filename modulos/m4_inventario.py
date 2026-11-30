@@ -628,6 +628,14 @@ class InventarioModulo:
                         )
                     )
                 )
+                # Motivo de la incidencia (app 2026.11.30.1+): "MOTIVO · CONTADO n UN · detalle"
+                motivo_c = str(row_c.get("motivo") or "").strip()
+                if motivo_c:
+                    if cont_raw is None:
+                        import re as _re
+                        m_cont = _re.search(r"CONTADO\s+(\d+)\s*UN", motivo_c.upper())
+                        if m_cont:
+                            cont_raw = m_cont.group(1)
                 tiene_conteo = cont_raw is not None and str(cont_raw).strip() not in ("", "None", "null")
 
                 if tiene_conteo:
@@ -672,7 +680,7 @@ class InventarioModulo:
                 else:
                     badge_est = crear_badge_estado(est_raw, "#991B1B", "#FEE2E2")
 
-                if filtro_c and not any(filtro_c in c_str.upper() for c_str in (sku_c, desc_c, ubi_c, usr_str, est_raw)):
+                if filtro_c and not any(filtro_c in c_str.upper() for c_str in (sku_c, desc_c, ubi_c, usr_str, est_raw, motivo_c)):
                     continue
 
                 def validar_ciclico(ev, r_item=row_c):
@@ -702,7 +710,10 @@ class InventarioModulo:
                         cells=[
                             ft.DataCell(ft.Text(fecha_c, size=11, color=UI["texto_2"])),
                             ft.DataCell(ft.Text(sku_c, weight=ft.FontWeight.BOLD, size=12, color=UI["texto"])),
-                            ft.DataCell(ft.Text(desc_c[:48], size=12, color=UI["texto"])),
+                            ft.DataCell(ft.Column([
+                                ft.Text(desc_c[:48], size=12, color=UI["texto"]),
+                                ft.Text(f"Motivo: {motivo_c}"[:70], size=10.5, color="#F87171", tooltip=motivo_c),
+                            ], spacing=1, tight=True) if motivo_c else ft.Text(desc_c[:48], size=12, color=UI["texto"])),
                             ft.DataCell(ft.Text(ubi_c, weight=ft.FontWeight.BOLD, size=12, color=UI["texto"])),
                             ft.DataCell(ft.Text(f"{teo_int} UN", size=12, color=UI["texto_2"])),
                             ft.DataCell(ft.Text(txt_conteo_rf, weight=ft.FontWeight.BOLD, size=12, color="#F87171" if est_raw == "INCIDENCIA" else ACCENT_CYAN)),
