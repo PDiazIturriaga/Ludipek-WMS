@@ -186,7 +186,7 @@ const bool kDescontarStockAlPickear = true;
 
 /// Versión de esta app (AAAA.MM.DD). Debe ser >= wms_config.version_minima_rf (script 12);
 /// si no, la app pide recargar para que nadie trabaje con una versión antigua.
-const String kVersionApp = '2026.11.30.3';
+const String kVersionApp = '2026.11.30.4';
 
 /// Devuelve la versión mínima exigida por el servidor, o null si no se pudo consultar.
 Future<String?> versionMinimaServidor() async {
@@ -3242,6 +3242,76 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
     }
   }
 
+  bool get _ocupPuedeLimpiar {
+    final rol = (usuarioActivo?['rol'] ?? '').toString().toUpperCase();
+    return rol.contains('ADMIN') || rol.contains('SUPERVISOR');
+  }
+
+  /// Vuelve una ubicación de rack o una zona de piso a "sin revisar".
+  Future<void> _quitarOcupacion(String tipo, Map<String, dynamic> item) async {
+    final id = _ocupMedicion?['id'];
+    final ubi = ((tipo == 'RACK' ? item['ubicacion'] : item['zona']) ?? '').toString();
+    if (id == null || ubi.isEmpty) return;
+    if (_ocupCerrada) {
+      _notificar('La medición de esta semana ya está cerrada.', color: Colors.orange);
+      return;
+    }
+    final antes = Map<String, dynamic>.from(item);
+    setState(() {
+      if (tipo == 'RACK') {
+        item['pct'] = null;
+        item['familia'] = null;
+      } else {
+        item['lineas'] = [];
+        item['revisada'] = false;
+      }
+      _ocupGuardando.add(ubi);
+    });
+    try {
+      await supabase.rpc('wms_ocupacion_quitar', params: {
+        'p_medicion_id': id, 'p_tipo': tipo, 'p_ubicacion': ubi, 'p_usuario': _usuarioRf(),
+      });
+      _refrescarResumenOcupacion();
+    } catch (e, st) {
+      registrarErrorApp('OCUPACION', e, st);
+      if (mounted) setState(() { item..clear()..addAll(antes); });
+      _notificar('No se pudo desmarcar $ubi: ${_mensajeError(e)}', color: const Color(0xFFB91C1C));
+    } finally {
+      if (mounted) setState(() => _ocupGuardando.remove(ubi));
+    }
+  }
+
+  /// Borra todo lo anotado en la semana abierta (pruebas o volver a empezar). Solo admin o supervisor.
+  Future<void> _limpiarMedicionOcupacion() async {
+    final id = _ocupMedicion?['id'];
+    if (id == null || _ocupCerrada) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Limpiar medición'),
+        content: Text('Se borra TODO lo anotado en la semana ${_ocupMedicion?['semana']} (racks y piso) '
+            'y todas las ubicaciones vuelven a "sin revisar". No se puede deshacer.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('CANCELAR')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFB91C1C), foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('LIMPIAR TODO'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await supabase.rpc('wms_ocupacion_limpiar', params: {'p_medicion_id': id, 'p_usuario': _usuarioRf()});
+      _notificar('Medición limpia: puede empezar de nuevo.', color: const Color(0xFF047857));
+      await _cargarOcupacion();
+    } catch (e, st) {
+      registrarErrorApp('OCUPACION', e, st);
+      _notificar('No se pudo limpiar: ${_mensajeError(e)}', color: const Color(0xFFB91C1C));
+    }
+  }
+
   /// Doble toque: pide % de uso (chips) y familia/marca. Sugiere la marca que el WMS tiene en la ubicación.
   Future<void> _dialogoOcupacionRack(Map<String, dynamic> r) async {
     if (_ocupCerrada) {
@@ -3287,6 +3357,11 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
             ]),
           ),
           actions: [
+            if (r['pct'] != null)
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, {'quitar': true}),
+                child: const Text('QUITAR MARCA', style: TextStyle(color: Color(0xFFB91C1C), fontWeight: FontWeight.bold)),
+              ),
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('CANCELAR')),
             TextButton(
               onPressed: () => Navigator.pop(ctx, {'pct': 0.0, 'familia': null}),
@@ -3302,6 +3377,10 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
       ),
     );
     if (res == null) return;
+    if (res['quitar'] == true) {
+      await _quitarOcupacion('RACK', r);
+      return;
+    }
     await _guardarOcupacionRack(r, (res['pct'] as num).toDouble(), res['familia'] as String?);
   }
 
@@ -3320,7 +3399,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
           })),
     ];
     if (lineas.isEmpty) lineas.add({'familia': null, 'ctrl': TextEditingController(), 'pct': 1.0});
-    final ok = await showDialog<bool>(
+    final ok = await showDialog<Object>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setD) {
@@ -3400,6 +3479,11 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
               ),
             ),
             actions: [
+              if (z['revisada'] == true)
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, 'QUITAR'),
+                  child: const Text('QUITAR REVISIÓN', style: TextStyle(color: Color(0xFFB91C1C), fontWeight: FontWeight.bold)),
+                ),
               TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('CANCELAR')),
               ElevatedButton(
                 style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF1D4ED8), foregroundColor: Colors.white),
@@ -3419,6 +3503,10 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
         },
       ),
     );
+    if (ok == 'QUITAR') {
+      await _quitarOcupacion('PISO', z);
+      return;
+    }
     if (ok != true) return;
     final payload = lineas
         .map((l) => {
@@ -3525,12 +3613,18 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
                       style: TextStyle(fontSize: 11, color: _ocupCerrada ? const Color(0xFF047857) : const Color(0xFF64748B), fontWeight: FontWeight.w600)),
                 ]),
               ),
+              if (_ocupPuedeLimpiar && _ocupMedicion != null && !_ocupCerrada)
+                IconButton(
+                  tooltip: 'Limpiar medición (borra todo lo anotado)',
+                  icon: const Icon(Icons.cleaning_services_outlined, size: 20, color: Color(0xFFB91C1C)),
+                  onPressed: _limpiarMedicionOcupacion,
+                ),
               IconButton(tooltip: 'Actualizar', icon: const Icon(Icons.sync, size: 20), onPressed: _cargarOcupacion),
             ]),
             const SizedBox(height: 4),
             const Text(
-              '• 1 TOQUE: ubicación VACÍA (0%).\n'
-              '• DOBLE TOQUE: OCUPADA → elija el % de uso y la familia/marca.\n'
+              '• 1 TOQUE: ubicación VACÍA (0%). Otro toque la desmarca.\n'
+              '• DOBLE TOQUE: OCUPADA → elija el % de uso y la familia/marca (ahí mismo: QUITAR MARCA).\n'
               '• PISO (PIA0, PIA1... CD2, MKT, Pasillo): toque la zona y anote pallets por marca.',
               style: TextStyle(fontSize: 11, color: Color(0xFF475569)),
             ),
@@ -3636,8 +3730,12 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
                         onTap: guardando ? null : () {
                           if (_ocupCerrada) {
                             _notificar('La medición de esta semana ya está cerrada.', color: Colors.orange);
+                          } else if (pct == null) {
+                            _guardarOcupacionRack(r, 0, null);      // sin revisar -> VACÍA
+                          } else if (pct == 0) {
+                            _quitarOcupacion('RACK', r);           // VACÍA -> sin revisar (desmarcar)
                           } else {
-                            _guardarOcupacionRack(r, 0, null);
+                            _dialogoOcupacionRack(r);              // ocupada: corregir o QUITAR MARCA
                           }
                         },
                         onDoubleTap: guardando ? null : () => _dialogoOcupacionRack(r),

@@ -69,6 +69,8 @@ class OcupacionCD:
 
         self.btn_cerrar = ui_boton("Cerrar medición", ft.Icons.LOCK_OUTLINE_ROUNDED, self._cerrar, "secundario")
         self.btn_reabrir = ui_boton("Reabrir", ft.Icons.LOCK_OPEN_ROUNDED, self._reabrir, "texto")
+        self.btn_limpiar = ui_boton("Limpiar medición", _ic("CLEANING_SERVICES_OUTLINED", "DELETE_SWEEP_OUTLINED"),
+                                    self._limpiar, "texto", tooltip="Borra todo lo anotado en la semana abierta")
 
         kpis = ft.ResponsiveRow([
             ui_kpi(self.k_uso_cd, "% Uso CD", _ic("DONUT_LARGE_ROUNDED", "PIE_CHART_OUTLINE"), UI["acento"], self.d_cd),
@@ -89,7 +91,7 @@ class OcupacionCD:
                 acciones=[
                     ui_boton("Actualizar", ft.Icons.SYNC_ROUNDED, lambda e: self.cargar(), "texto"),
                     ui_boton("Capacidad de piso", _ic("TUNE_ROUNDED", "SETTINGS_ROUNDED"), self._dialogo_capacidades, "texto"),
-                    self.btn_reabrir, self.btn_cerrar,
+                    self.btn_limpiar, self.btn_reabrir, self.btn_cerrar,
                     ui_boton("Descargar Excel", ft.Icons.DOWNLOAD_ROUNDED, self._excel),
                 ],
             ),
@@ -180,6 +182,7 @@ class OcupacionCD:
         abierta = r.get("estado") == "ABIERTA"
         planilla = r.get("origen") == "PLANILLA"
         self.btn_cerrar.visible = abierta
+        self.btn_limpiar.visible = abierta and not planilla
         self.btn_reabrir.visible = (not abierta) and not planilla and bool(r)
         if r:
             rev = "" if planilla else f" · racks revisados {r.get('racks_revisados') or 0}/{r.get('racks_total_wms') or 0}"
@@ -288,6 +291,19 @@ class OcupacionCD:
             except Exception as ex:
                 self._notificar(f"No se pudo cerrar: {_error(ex)}", "#B91C1C")
         self._confirmar(f"Cerrar semana {r.get('semana')}", texto, hacer, "Cerrar medición")
+
+    def _limpiar(self, e=None):
+        r = self.resumen or {}
+
+        def hacer():
+            try:
+                self._rpc("wms_ocupacion_limpiar", {"p_medicion_id": self.medicion_id, "p_usuario": self._usuario()})
+                self._notificar("Medición limpia: todas las ubicaciones quedan sin revisar.", "#047857")
+                self.cargar()
+            except Exception as ex:
+                self._notificar(f"No se pudo limpiar: {_error(ex)}", "#B91C1C")
+        self._confirmar(f"Limpiar semana {r.get('semana')}",
+                        "Se borra TODO lo anotado en racks y piso de esta semana. No se puede deshacer.", hacer, "Limpiar todo")
 
     def _reabrir(self, e=None):
         def hacer():
