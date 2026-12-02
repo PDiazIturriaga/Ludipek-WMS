@@ -211,6 +211,7 @@ class MaestraModulo:
             options=[
                 opt_w("Bodega Santiago", "Bodega Santiago"),
                 opt_w("Bodega Concepcion", "Bodega Concepcion"),
+                opt_w("Bodega Peru", "Bodega Peru (solo inventario Perú)"),
             ],
         )
         sw_usr_activo = ft.Switch(label="Usuario Activo", value=True, active_color=ACCENT_GREEN)

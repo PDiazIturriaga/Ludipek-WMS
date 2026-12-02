@@ -1,4 +1,5 @@
 import os
+import sys
 import re
 import json
 import base64
@@ -2888,10 +2889,48 @@ class RecepcionModulo:
                     except Exception:
                         pass
 
+            def _outlook_con_adjuntos(para, cc) -> bool:
+                """En un PC con Windows y Outlook instalado (programa corriendo en ese PC): crea el correo en
+                Outlook con el acta PDF y el resumen Excel YA ADJUNTOS. Devuelve False si no se puede
+                (por ejemplo en Render), y entonces se usa la forma anterior (abrir y descargar)."""
+                if not sys.platform.startswith("win"):
+                    return False
+                try:
+                    import pythoncom
+                    import win32com.client as win32
+                except Exception:
+                    return False
+                try:
+                    pythoncom.CoInitialize()
+                    adjuntos = [os.path.abspath(ruta)]
+                    try:
+                        adjuntos.append(os.path.abspath(_generar_resumen()))
+                    except Exception as ex_x:
+                        print(f"[ACTA] resumen Excel no adjuntado en Outlook: {ex_x}")
+                    correo = win32.Dispatch("Outlook.Application").CreateItem(0)
+                    correo.To = "; ".join(para)
+                    if cc:
+                        correo.CC = "; ".join(cc)
+                    correo.Subject = txt_asunto.value or asunto_default
+                    correo.Body = txt_mensaje.value or cuerpo_default
+                    for a in adjuntos:
+                        if os.path.exists(a):
+                            correo.Attachments.Add(a)
+                    correo.Display()
+                    return True
+                except Exception as ex_o:
+                    print(f"[ACTA] Outlook con adjuntos no disponible: {ex_o}")
+                    return False
+
             def abrir_outlook(ev=None):
                 para, cc, err = _validar()
                 if err:
                     lbl_estado.value, lbl_estado.color = err, "#F87171"
+                    page.update()
+                    return
+                if _outlook_con_adjuntos(para, cc):
+                    lbl_estado.value = "Outlook abrió el correo con el acta PDF y el resumen Excel ya adjuntos. Revise y envíe."
+                    lbl_estado.color = "#34D399"
                     page.update()
                     return
                 descargar_acta()      # para adjuntarla en Outlook
@@ -3926,9 +3965,23 @@ class RecepcionModulo:
                 if filas_conciliacion_export or recepciones_asn_actual:
                     exportar_csv_recepcion_netsuite()
                 id_cerrada = asn_actual_id
+                n_cerradas = 0
                 if id_cerrada:
                     supabase.table("asn_cabecera").update({"estado": "COMPLETADO"}).eq("id", id_cerrada).execute()
-                notificar(f"OC cerrada oficialmente ({ahora_cierre}).", "#047857")
+                    n_cerradas = 1
+                    # Una OC puede tener varias cabeceras (una por contenedor o por carga del PO). Antes solo se
+                    # cerraba la seleccionada y la OC seguía apareciendo en la lista de activas con las demás.
+                    oc_num = str((cabecera_asn_actual or {}).get("numero_oc") or "").strip()
+                    if oc_num and oc_num.upper() not in ("S/OC", "NONE", "NULL", "-"):
+                        try:
+                            otras = (supabase.table("asn_cabecera").update({"estado": "COMPLETADO"})
+                                     .eq("bodega", obtener_bodega_activa(self.page)).eq("numero_oc", oc_num)
+                                     .neq("estado", "COMPLETADO").execute().data or [])
+                            n_cerradas += len(otras)
+                        except Exception as ex_o:
+                            print(f"[CERRAR OC] no se cerraron las demás cabeceras de la OC {oc_num}: {ex_o}")
+                notificar(f"OC cerrada oficialmente ({ahora_cierre})"
+                          + (f" · {n_cerradas} registros de la OC quedaron completados." if n_cerradas > 1 else "."), "#047857")
                 # El correo se prepara con la OC recién cerrada todavía seleccionada. Antes se recargaba
                 # primero la lista de OC activas: la cerrada salía de la lista, se abría otra OC y el
                 # acta/correo quedaba con la OC equivocada (o no salía).

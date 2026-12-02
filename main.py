@@ -9,7 +9,7 @@ import traceback
 import flet as ft
 from datetime import datetime
 from dependencias import *
-from modulos import m0_dashboard, m1_recepcion, m2_putaway, m3_picking, m4_inventario, m5_maestra, m6_impresion, m7_ruteo_facturacion, m8_recepcion_ccp, m9_desarrollador, m10_cargas, m11_despachos, m12_inventario_general, m13_calidad_aql
+from modulos import m0_dashboard, m1_recepcion, m2_putaway, m3_picking, m4_inventario, m5_maestra, m6_impresion, m7_ruteo_facturacion, m8_recepcion_ccp, m9_desarrollador, m10_cargas, m11_despachos, m12_inventario_general, m13_calidad_aql, m14_peru
 os.environ["TZ"] = "America/Santiago"
 if hasattr(time, "tzset"):
     time.tzset()
@@ -969,6 +969,7 @@ def main(page: ft.Page):
         options=[
             ft.DropdownOption(key="Bodega Santiago", text="Bodega Santiago (CD Central)"),
             ft.DropdownOption(key="Bodega Concepcion", text="Bodega Concepción (CCP)"),
+            ft.DropdownOption(key="Bodega Peru", text="Bodega Perú (solo inventario)"),
         ],
     )
     lbl_login_error = ft.Text("", color="#B91C1C", size=12, weight=ft.FontWeight.BOLD)
@@ -1042,13 +1043,16 @@ def main(page: ft.Page):
                 bodega_asignada = str(fila_u.get("bodega") or "Bodega Santiago").strip()
                 bodega_elegida = str(dd_login_bodega.value or bodega_asignada).strip()
 
-                tiene_acceso_global = (
+                es_usuario_peru = m14_peru.es_bodega_peru(bodega_asignada)
+                tiene_acceso_global = not es_usuario_peru and (
                     "ADMIN" in rol_usr
                     or "AMBAS" in bodega_asignada.upper()
                     or "TODAS" in bodega_asignada.upper()
                 )
 
-                if not tiene_acceso_global and bodega_asignada.upper() != bodega_elegida.upper():
+                if es_usuario_peru:
+                    bodega_elegida = m14_peru.BODEGA_PERU  # Perú solo opera Perú, sin importar el rol
+                elif not tiene_acceso_global and bodega_asignada.upper() != bodega_elegida.upper():
                     lbl_login_error.value = (
                         f"Acceso denegado: Tu usuario pertenece exclusivamente a {bodega_asignada}."
                     )
@@ -1076,6 +1080,11 @@ def main(page: ft.Page):
                 page.modulos_pc_usuario = mod_pc_str
                 page.usuario_login = user_val
                 registrar_conexion_pc(user_val)
+                if m14_peru.es_bodega_peru(page.bodega_actual):
+                    # Perú: portal propio con solo el Inventario Perú (esquema "peru")
+                    page.tiene_acceso_multibodega = False
+                    m14_peru.mostrar_portal_peru(page, mostrar_pantalla_login)
+                    return
                 iniciar_torre_de_control()
             else:
                 intentos_fallidos += 1

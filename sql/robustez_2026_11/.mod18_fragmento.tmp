@@ -1,0 +1,542 @@
+  // ===================================================================
+  // MÓDULO 18: INVENTARIO PERÚ (esquema "peru", script 80)
+  // Los usuarios con bodega 'Bodega Peru' solo ven esta pantalla. Conteo ciego por ubicación:
+  // escanear ubicación → escanear etiqueta del producto (SKU), código de barras o buscar por texto
+  // → lote, vencimiento, cajas + sueltas. Sin nada: VACÍA. Reconteos los asigna el PC a otro usuario.
+  // ===================================================================
+  Map<String, dynamic>? _peEvento;
+  List<Map<String, dynamic>> _peTareas = [];
+  bool _cargandoPe = false;
+  bool _guardandoPe = false;
+  bool _peVerHechas = false;
+  Map<String, dynamic>? _peTarea;
+  bool _peUbicacionValidada = false;
+  final Map<int, List<Map<String, dynamic>>> _peBorradores = {};
+  final TextEditingController _txtPeUbic = TextEditingController();
+  final TextEditingController _txtPeCodigo = TextEditingController();
+
+  String _peNombreTipo(String t) => t == 'ALTURA' ? 'Altura' : (t == 'PICKING' ? 'Picking' : 'Piso');
+
+  String _peFechaDdMm(dynamic v) {
+    final s = (v ?? '').toString();
+    return s.length >= 10 && s[4] == '-' ? '${s.substring(8, 10)}-${s.substring(5, 7)}-${s.substring(0, 4)}' : s;
+  }
+
+  Future<void> _cargarPeru() async {
+    if (_cargandoPe) return;
+    setState(() => _cargandoPe = true);
+    try {
+      final res = await rpcLectura('pe_mis_tareas', {'p_usuario': _usuarioRf()});
+      if (!mounted) return;
+      final m = Map<String, dynamic>.from(res as Map);
+      setState(() {
+        _peEvento = m['evento'] == null ? null : Map<String, dynamic>.from(m['evento'] as Map);
+        _peTareas = List<Map<String, dynamic>>.from((m['tareas'] as List? ?? const []).map((e) => Map<String, dynamic>.from(e as Map)));
+        if (_peTarea != null) {
+          final id = _peTarea!['id'];
+          if (!_peTareas.any((t) => t['id'] == id && t['estado'] == 'PENDIENTE')) _peTarea = null;
+        }
+      });
+    } catch (e, st) {
+      registrarErrorApp('INVENTARIO_PERU', e, st);
+      _notificar('No se pudo cargar el inventario: ${_mensajeError(e)}', color: const Color(0xFFB91C1C));
+    } finally {
+      if (mounted) setState(() => _cargandoPe = false);
+    }
+  }
+
+  void _peAbrirTarea(Map<String, dynamic> t, {bool validada = false}) {
+    if (t['estado'] != 'PENDIENTE') {
+      _notificar('${t['conteo']} ya fue contado.', color: Colors.orange);
+      return;
+    }
+    setState(() {
+      _peTarea = t;
+      _peUbicacionValidada = validada;
+      _peBorradores.putIfAbsent((t['id'] as num).toInt(), () => []);
+      _txtPeUbic.clear();
+      _txtPeCodigo.clear();
+    });
+  }
+
+  String _peNormalizarUbicacion(String raw) {
+    final s = raw.trim().toUpperCase();
+    if (s.isEmpty) return '';
+    if (_peTareas.any((t) => t['ubicacion'] == s)) return s;
+    return _normalizarRackOCodigo(s);
+  }
+
+  void _peBuscarUbicacionEscaneada(String raw) {
+    final u = _peNormalizarUbicacion(raw);
+    if (u.isEmpty) return;
+    final t = _peTareas.where((x) => x['ubicacion'] == u && x['estado'] == 'PENDIENTE').toList();
+    if (t.isEmpty) {
+      final hecha = _peTareas.any((x) => x['ubicacion'] == u);
+      _notificar(hecha ? '$u ya fue contada por usted.' : '$u no está asignada a usted en este inventario.', color: Colors.orange);
+      return;
+    }
+    t.sort((a, b) => ((b['ronda'] as num?) ?? 1).compareTo((a['ronda'] as num?) ?? 1));
+    _peAbrirTarea(t.first, validada: true);
+  }
+
+  void _peValidarUbicacion(String raw) {
+    final u = _peNormalizarUbicacion(raw);
+    if (u.isEmpty || _peTarea == null) return;
+    if (u == _peTarea!['ubicacion']) {
+      setState(() {
+        _peUbicacionValidada = true;
+        _txtPeUbic.clear();
+      });
+    } else {
+      _notificar('Escaneó $u, pero el conteo es de ${_peTarea!['ubicacion']}.', color: const Color(0xFFB91C1C));
+    }
+  }
+
+  List<Map<String, dynamic>> get _peLineas =>
+      _peTarea == null ? [] : (_peBorradores[(_peTarea!['id'] as num).toInt()] ?? []);
+
+  /// Producto por etiqueta propia (SKU), código de barras o parte de la descripción.
+  Future<void> _peAgregarProducto(String raw) async {
+    final t = _peTarea;
+    final q = raw.trim();
+    if (t == null || q.isEmpty) return;
+    try {
+      final res = List<Map<String, dynamic>>.from(((await rpcLectura('pe_buscar_sku', {'p_texto': q})) as List? ?? const [])
+          .map((e) => Map<String, dynamic>.from(e as Map)));
+      Map<String, dynamic>? p;
+      final exactos = res.where((r) => r['exacto'] == true).toList();
+      if (exactos.length == 1) {
+        p = exactos.first;
+      } else if (res.isEmpty) {
+        if (!mounted) return;
+        final seguir = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Producto no encontrado', style: TextStyle(fontWeight: FontWeight.bold)),
+            content: Text('"${q.toUpperCase()}" no está en la maestra de Perú.\n\n'
+                'Si es un código de la caja, cuéntelo igual: quedará marcado como SKU nuevo para revisarlo en el PC.'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('CANCELAR')),
+              ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('CONTAR COMO SKU NUEVO')),
+            ],
+          ),
+        );
+        if (seguir != true) return;
+        p = {'sku': q.toUpperCase(), 'descripcion': 'NO ESTÁ EN LA MAESTRA DE PERÚ', 'multiplo': 1, 'lotes': const []};
+      } else {
+        if (!mounted) return;
+        p = await showDialog<Map<String, dynamic>>(
+          context: context,
+          builder: (ctx) => SimpleDialog(
+            title: Text('Elija el producto (${res.length})', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+            children: res.map((r) => SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx, r),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('${r['sku']}', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13)),
+                Text('${r['descripcion'] ?? ''} · caja ${r['multiplo'] ?? 1} UN',
+                    style: const TextStyle(fontSize: 11, color: Color(0xFF475569))),
+              ]),
+            )).toList(),
+          ),
+        );
+        if (p == null) return;
+      }
+      final lotes = List<Map<String, dynamic>>.from((p['lotes'] as List? ?? const []).map((e) {
+        final m = Map<String, dynamic>.from(e as Map);
+        m['vencimiento'] = _peFechaDdMm(m['vencimiento']);
+        return m;
+      }));
+      final linea = await _invgenDialogoLinea(
+        titulo: 'Contar producto',
+        sku: p['sku'].toString(),
+        descripcion: p['descripcion']?.toString(),
+        multiplo: (p['multiplo'] as num?)?.toInt() ?? 1,
+        lotesConocidos: lotes,
+        lote: lotes.length == 1 ? lotes.first['lote']?.toString() : null,
+        vencimiento: lotes.length == 1 ? lotes.first['vencimiento']?.toString() : null,
+      );
+      if (linea != null) {
+        linea['multiplo'] = (p['multiplo'] as num?)?.toInt() ?? 1;
+        setState(() => _peLineas.add(linea));
+      }
+    } catch (e, st) {
+      registrarErrorApp('INVENTARIO_PERU', e, st);
+      _notificar('No se pudo buscar el producto: ${_mensajeError(e)}', color: const Color(0xFFB91C1C));
+    } finally {
+      _txtPeCodigo.clear();
+    }
+  }
+
+  Future<void> _peGuardar({required bool vacia}) async {
+    final t = _peTarea;
+    if (t == null || _guardandoPe) return;
+    if (!_peUbicacionValidada) {
+      _notificar('Primero escanee la ubicación ${t['ubicacion']}.', color: Colors.orange);
+      return;
+    }
+    final lineas = _peLineas;
+    if (!vacia && lineas.isEmpty) {
+      _notificar('Agregue lo contado o marque la ubicación como VACÍA.', color: Colors.orange);
+      return;
+    }
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(vacia ? '${t['ubicacion']} VACÍA' : 'Guardar conteo ${t['conteo']}'),
+        content: Text(vacia
+            ? 'Confirma que la ubicación ${t['ubicacion']} está físicamente vacía.'
+            : '${lineas.length} línea(s), ${lineas.fold<int>(0, (s, l) => s + ((l['unidades'] as num?) ?? 0).toInt())} UN en total. '
+                'Una vez guardado no se puede modificar.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('REVISAR')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF047857), foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('CONFIRMAR'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    setState(() => _guardandoPe = true);
+    try {
+      final res = Map<String, dynamic>.from(await supabase.rpc('pe_registrar', params: {
+        'p_tarea': t['id'],
+        'p_lineas': vacia
+            ? []
+            : lineas.map((l) => {
+                  'sku': l['sku'], 'lote': l['lote'], 'vencimiento': l['vencimiento'],
+                  'cajas': l['cajas'], 'sueltas': l['sueltas'], 'multiplo': l['multiplo'],
+                }).toList(),
+        'p_vacia': vacia,
+        'p_usuario': _usuarioRf(),
+      }) as Map);
+      _peBorradores.remove((t['id'] as num).toInt());
+      _notificar('${res['conteo']} guardado: ${t['ubicacion']} lista.', color: const Color(0xFF047857));
+      setState(() => _peTarea = null);
+      await _cargarPeru();
+    } catch (e, st) {
+      registrarErrorApp('INVENTARIO_PERU', e, st);
+      _notificar('No se guardó: ${_mensajeError(e)}', color: const Color(0xFFB91C1C));
+    } finally {
+      if (mounted) setState(() => _guardandoPe = false);
+    }
+  }
+
+  Future<void> _peCerrarSesion() async {
+    final salir = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Cerrar sesión', style: TextStyle(fontWeight: FontWeight.bold)),
+        content: Text(_peBorradores.values.any((l) => l.isNotEmpty)
+            ? 'Tiene conteos sin guardar en este teléfono; se perderán.'
+            : '¿Desea cerrar la sesión?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('NO')),
+          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('CERRAR SESIÓN')),
+        ],
+      ),
+    );
+    if (salir != true || !mounted) return;
+    usuarioActivo = null;
+    () async {
+      try { await supabase.rpc('wms_cerrar_sesion'); } catch (_) {}
+    }();
+    Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => const LoginScreenLudipek()));
+  }
+
+  /// Pantalla completa de Perú (reemplaza menú, drawer y módulos de Chile).
+  Widget _construirPantallaPeru() {
+    final nombre = (usuarioActivo?['nombre_completo'] ?? usuarioActivo?['usuario'] ?? '').toString();
+    return WillPopScope(
+      onWillPop: () async {
+        if (_peTarea != null) setState(() => _peTarea = null);
+        return false;
+      },
+      child: Scaffold(
+        backgroundColor: const Color(0xFFF1F5F9),
+        appBar: AppBar(
+          backgroundColor: const Color(0xFF0F172A),
+          foregroundColor: Colors.white,
+          title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('LUDIPEK WMS · PERÚ', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+            Text('$nombre · v$kVersionApp', style: const TextStyle(fontSize: 11, color: Color(0xFFCBD5E1))),
+          ]),
+          actions: [
+            IconButton(tooltip: 'Actualizar', icon: const Icon(Icons.sync), onPressed: _cargarPeru),
+            IconButton(tooltip: 'Cerrar sesión', icon: const Icon(Icons.logout), onPressed: _peCerrarSesion),
+          ],
+        ),
+        body: _tienePermisoModulo(18)
+            ? (_peTarea != null ? _construirConteoPeru() : _construirVistaPeru())
+            : const Center(
+                child: Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Text('Su usuario no tiene el permiso "Inventario Perú". Pídalo al administrador (Admin › Usuarios en el PC).',
+                      textAlign: TextAlign.center),
+                ),
+              ),
+      ),
+    );
+  }
+
+  Widget _construirVistaPeru() {
+    final total = _peTareas.length;
+    final hechas = _peTareas.where((t) => t['estado'] != 'PENDIENTE').length;
+    final reconteos = _peTareas.where((t) => t['estado'] == 'PENDIENTE' && ((t['ronda'] as num?) ?? 1) > 1).length;
+    final lista = _peTareas.where((t) => _peVerHechas ? t['estado'] != 'PENDIENTE' : t['estado'] == 'PENDIENTE').toList();
+    return RefreshIndicator(
+      onRefresh: _cargarPeru,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(12, 12, 12, 40),
+        children: [
+          _TarjetaMovil(
+            borderColor: const Color(0xFFFCA5A5),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('INVENTARIO PERÚ', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF991B1B))),
+              Text(_peEvento == null ? 'Sin inventario en conteo'
+                  : '${_peEvento!['codigo']}${_peEvento!['nombre'] != null ? ' · ${_peEvento!['nombre']}' : ''}',
+                  style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600)),
+              if (_peEvento != null) ...[
+                const SizedBox(height: 8),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: LinearProgressIndicator(
+                      value: total == 0 ? 0 : hechas / total, minHeight: 10,
+                      backgroundColor: const Color(0xFFFEE2E2), color: const Color(0xFFDC2626)),
+                ),
+                const SizedBox(height: 4),
+                Text('Contadas $hechas de $total · faltan ${total - hechas}${reconteos > 0 ? ' · $reconteos reconteo(s)' : ''}',
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _txtPeUbic,
+                  textCapitalization: TextCapitalization.characters,
+                  inputFormatters: [UpperCaseTextFormatter()],
+                  decoration: InputDecoration(
+                    labelText: 'Escanear ubicación para contarla',
+                    prefixIcon: const Icon(Icons.qr_code_scanner_rounded),
+                    suffixIcon: IconButton(
+                      icon: const Icon(Icons.camera_alt_outlined),
+                      onPressed: () async {
+                        await _escanearParaCampo(_txtPeUbic, 'Escanear ubicación');
+                        _peBuscarUbicacionEscaneada(_txtPeUbic.text);
+                        _txtPeUbic.clear();
+                      },
+                    ),
+                  ),
+                  onSubmitted: (v) {
+                    _peBuscarUbicacionEscaneada(v);
+                    _txtPeUbic.clear();
+                  },
+                ),
+                const SizedBox(height: 6),
+                FilterChip(
+                  label: const Text('Ver contadas', style: TextStyle(fontSize: 11)),
+                  selected: _peVerHechas,
+                  onSelected: (v) => setState(() => _peVerHechas = v),
+                ),
+              ],
+            ]),
+          ),
+          const SizedBox(height: 10),
+          if (_cargandoPe) const Padding(padding: EdgeInsets.all(20), child: Center(child: CircularProgressIndicator())),
+          if (!_cargandoPe && _peEvento == null)
+            const _TarjetaMovil(
+              child: Text('No hay un inventario de Perú en conteo. Se inicia desde el PC (Preparación › Generar tareas de conteo).',
+                  style: TextStyle(color: Color(0xFF475569))),
+            ),
+          if (!_cargandoPe && _peEvento != null && lista.isEmpty)
+            _TarjetaMovil(
+              child: Text(_peVerHechas ? 'Aún no ha contado ubicaciones.'
+                  : (total == 0 ? 'No tiene ubicaciones asignadas. Pida al supervisor que le asigne un pasillo.'
+                      : '¡Terminó! No le quedan ubicaciones por contar.'),
+                  style: const TextStyle(color: Color(0xFF475569))),
+            ),
+          if (!_cargandoPe && lista.isNotEmpty)
+            ...lista.map((t) {
+              final ronda = ((t['ronda'] as num?) ?? 1).toInt();
+              final pend = t['estado'] == 'PENDIENTE';
+              final enCurso = (_peBorradores[(t['id'] as num).toInt()] ?? const []).isNotEmpty;
+              return Card(
+                margin: const EdgeInsets.only(bottom: 6),
+                color: !pend ? const Color(0xFFF0FDF4) : (ronda > 1 ? const Color(0xFFFFF7ED) : Colors.white),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                  side: BorderSide(color: !pend ? const Color(0xFF86EFAC) : (ronda > 1 ? const Color(0xFFFB923C) : const Color(0xFFCBD5E1))),
+                ),
+                child: ListTile(
+                  dense: true,
+                  onTap: pend ? () => _peAbrirTarea(t) : null,
+                  leading: Icon(!pend ? Icons.check_circle_rounded : Icons.location_on_outlined,
+                      color: !pend ? const Color(0xFF16A34A) : const Color(0xFFDC2626)),
+                  title: Text('${t['ubicacion']}', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14)),
+                  subtitle: Text(
+                    '${t['conteo']} · ${_peNombreTipo((t['tipo'] ?? '').toString())}'
+                    '${ronda > 1 ? ' · RECONTEO $ronda' : ''}'
+                    '${!pend ? (t['resultado'] == 'VACIA' ? ' · VACÍA' : ' · contada') : ''}'
+                    '${enCurso ? ' · en curso' : ''}',
+                    style: TextStyle(fontSize: 11, color: ronda > 1 && pend ? const Color(0xFFC2410C) : const Color(0xFF475569),
+                        fontWeight: ronda > 1 ? FontWeight.bold : FontWeight.normal),
+                  ),
+                  trailing: pend ? const Icon(Icons.chevron_right_rounded) : null,
+                ),
+              );
+            }),
+        ],
+      ),
+    );
+  }
+
+  Widget _construirConteoPeru() {
+    final t = _peTarea!;
+    final ronda = ((t['ronda'] as num?) ?? 1).toInt();
+    final lineas = _peLineas;
+    final totalUn = lineas.fold<int>(0, (s, l) => s + ((l['unidades'] as num?) ?? 0).toInt());
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 40),
+      children: [
+        _TarjetaMovil(
+          borderColor: const Color(0xFFFCA5A5),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              IconButton(
+                tooltip: 'Volver a la lista (lo ingresado queda guardado aquí)',
+                icon: const Icon(Icons.arrow_back_rounded),
+                onPressed: () => setState(() => _peTarea = null),
+              ),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('${t['ubicacion']}', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 20, color: Color(0xFF450A0A))),
+                  Text('${t['conteo']} · ${_peNombreTipo((t['tipo'] ?? '').toString())}${ronda > 1 ? ' · RECONTEO $ronda' : ''}',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700,
+                          color: ronda > 1 ? const Color(0xFFC2410C) : const Color(0xFF64748B))),
+                ]),
+              ),
+            ]),
+            if (ronda > 1 && (t['motivo'] ?? '').toString().isNotEmpty)
+              Text('${t['motivo']}: cuente TODO lo que hay en la ubicación.',
+                  style: const TextStyle(fontSize: 11.5, color: Color(0xFFC2410C), fontWeight: FontWeight.bold)),
+            const SizedBox(height: 8),
+            if (!_peUbicacionValidada) ...[
+              const Text('1. Escanee la etiqueta de la ubicación para confirmar que está en el lugar correcto.',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFFB45309))),
+              TextField(
+                controller: _txtPeUbic,
+                autofocus: true,
+                textCapitalization: TextCapitalization.characters,
+                inputFormatters: [UpperCaseTextFormatter()],
+                decoration: InputDecoration(
+                  labelText: 'Ubicación',
+                  prefixIcon: const Icon(Icons.location_on_outlined),
+                  suffixIcon: IconButton(
+                    icon: const Icon(Icons.camera_alt_outlined),
+                    onPressed: () async {
+                      await _escanearParaCampo(_txtPeUbic, 'Escanear ubicación');
+                      _peValidarUbicacion(_txtPeUbic.text);
+                    },
+                  ),
+                ),
+                onSubmitted: _peValidarUbicacion,
+              ),
+            ] else ...[
+              const Row(children: [
+                Icon(Icons.verified_rounded, color: Color(0xFF16A34A), size: 18),
+                SizedBox(width: 6),
+                Text('Ubicación confirmada', style: TextStyle(color: Color(0xFF16A34A), fontWeight: FontWeight.bold, fontSize: 12)),
+              ]),
+              const SizedBox(height: 6),
+              const Text('2. Escanee la etiqueta del producto (o su código de barras) o escriba el SKU / parte de la descripción. '
+                  'Si no hay nada, marque VACÍA.', style: TextStyle(fontSize: 12, color: Color(0xFF334155))),
+              TextField(
+                controller: _txtPeCodigo,
+                textCapitalization: TextCapitalization.characters,
+                inputFormatters: [UpperCaseTextFormatter()],
+                decoration: InputDecoration(
+                  labelText: 'Producto (etiqueta, código o descripción)',
+                  prefixIcon: const Icon(Icons.qr_code_scanner_rounded),
+                  suffixIcon: IconButton(
+                    icon: const Icon(Icons.camera_alt_outlined),
+                    onPressed: () async {
+                      await _escanearParaCampo(_txtPeCodigo, 'Escanear producto');
+                      await _peAgregarProducto(_txtPeCodigo.text);
+                    },
+                  ),
+                ),
+                onSubmitted: _peAgregarProducto,
+              ),
+            ],
+          ]),
+        ),
+        const SizedBox(height: 10),
+        if (_peUbicacionValidada)
+          _TarjetaMovil(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('CONTADO EN ${t['ubicacion']}: ${lineas.length} línea(s) · $totalUn UN',
+                  style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12)),
+              const SizedBox(height: 6),
+              if (lineas.isEmpty) const Text('Nada ingresado todavía.', style: TextStyle(color: Colors.grey, fontSize: 12)),
+              ...lineas.asMap().entries.map((en) {
+                final l = en.value;
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 6),
+                  padding: const EdgeInsets.fromLTRB(10, 6, 0, 6),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                  ),
+                  child: Row(children: [
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text('${l['sku']}', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12.5)),
+                        if ((l['descripcion'] ?? '').toString().isNotEmpty)
+                          Text('${l['descripcion']}', style: const TextStyle(fontSize: 10.5, color: Color(0xFF64748B))),
+                        Text('Lote ${l['lote']}${(l['vencimiento'] ?? '').toString().isNotEmpty ? ' · Vence ${l['vencimiento']}' : ''}',
+                            style: const TextStyle(fontSize: 11)),
+                        Text('${l['cajas']} cajas + ${l['sueltas']} sueltas = ${l['unidades']} UN',
+                            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFF1D4ED8))),
+                      ]),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.delete_outline_rounded, color: Color(0xFFB91C1C), size: 20),
+                      onPressed: () => setState(() => lineas.removeAt(en.key)),
+                    ),
+                  ]),
+                );
+              }),
+              const SizedBox(height: 10),
+              Row(children: [
+                Expanded(
+                  child: SizedBox(
+                    height: 48,
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFF475569)),
+                      onPressed: _guardandoPe || lineas.isNotEmpty ? null : () => _peGuardar(vacia: true),
+                      icon: const Icon(Icons.check_box_outline_blank_rounded),
+                      label: const Text('VACÍA', style: TextStyle(fontWeight: FontWeight.bold)),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  flex: 2,
+                  child: SizedBox(
+                    height: 48,
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF047857), foregroundColor: Colors.white),
+                      onPressed: _guardandoPe || lineas.isEmpty ? null : () => _peGuardar(vacia: false),
+                      icon: _guardandoPe
+                          ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                          : const Icon(Icons.save_rounded),
+                      label: const Text('GUARDAR CONTEO', style: TextStyle(fontWeight: FontWeight.bold)),
+                    ),
+                  ),
+                ),
+              ]),
+            ]),
+          ),
+      ],
+    );
+  }
+
