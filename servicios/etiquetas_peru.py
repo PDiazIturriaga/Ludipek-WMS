@@ -88,3 +88,61 @@ def pdf_etiquetas_productos(productos: list, ruta: str, copias: int = 1) -> str:
         c.showPage()
     c.save()
     return ruta
+
+
+def pdf_carteles_preimpresos(ubicaciones: list, ruta: str, inventario: str = "") -> str:
+    """Cartel INVENTARIADO preimpreso por ubicación (A4, 2 x 4), para pegar apenas se guarda el conteo.
+    Lleva la ubicación, su QR y líneas para anotar a mano quién contó, hora e ID de conteo.
+    ubicaciones: [{"codigo","tipo","pasillo"}] en el orden de recorrido."""
+    cols, filas = 2, 4
+    mx, my = 8 * mm, 10 * mm
+    an, al = (A4[0] - 2 * mx) / cols, (A4[1] - 2 * my) / filas
+    verde = (0.02, 0.47, 0.34)
+    c = canvas.Canvas(ruta, pagesize=A4)
+    c.setTitle("Carteles INVENTARIADO preimpresos - Perú")
+    for i, u in enumerate(ubicaciones):
+        pos = i % (cols * filas)
+        x0 = mx + (pos % cols) * an
+        y0 = A4[1] - my - (pos // cols + 1) * al
+        cod = str(u.get("codigo") or u.get("ubicacion") or "")
+        c.setStrokeColorRGB(*verde)
+        c.setLineWidth(2.2)
+        c.roundRect(x0 + 3, y0 + 3, an - 6, al - 6, 8)
+        c.setFillColorRGB(*verde)
+        c.roundRect(x0 + 3, y0 + al - 17 * mm, an - 6, 14 * mm, 8, fill=1, stroke=0)
+        c.setFillColorRGB(1, 1, 1)
+        c.setFont("Helvetica-Bold", 22)
+        c.drawCentredString(x0 + an / 2, y0 + al - 12.5 * mm, "INVENTARIADO")
+        lado = 17 * mm
+        _qr(c, cod, x0 + an - lado - 6 * mm, y0 + al - 20 * mm - lado, lado)
+        c.setFillColorRGB(0, 0, 0)
+        _texto_ajustado(c, cod, x0 + 7 * mm, y0 + al - 30 * mm, an - lado - 18 * mm, "Helvetica-Bold", 30, 12)
+        tipo = {"ALTURA": "Altura", "PICKING": "Picking", "PISO": "Piso"}.get(u.get("tipo"), u.get("tipo") or "")
+        c.setFont("Helvetica", 8.5)
+        c.setFillColorRGB(0.35, 0.35, 0.35)
+        c.drawString(x0 + 7 * mm, y0 + al - 35 * mm, f"Pasillo {u.get('pasillo') or ''} · {tipo}")
+        c.setFillColorRGB(0, 0, 0)
+        c.setFont("Helvetica", 9.5)
+        c.setLineWidth(0.6)
+        c.setStrokeColorRGB(0.3, 0.3, 0.3)
+        for k, (et, ancho) in enumerate((("Contó:", 40), ("Hora:", 22), ("ID conteo: PE-", 18))):
+            yy = y0 + al - 44 * mm - (k // 2) * 7 * mm
+            xx = x0 + 7 * mm + (k % 2) * 48 * mm if k < 2 else x0 + 7 * mm
+            c.drawString(xx, yy, et)
+            w = c.stringWidth(et, "Helvetica", 9.5) + 1.5
+            c.line(xx + w, yy - 1, xx + w + ancho * mm - w if k < 2 else xx + w + ancho * mm, yy - 1)
+        c.rect(x0 + 50 * mm, y0 + al - 51.5 * mm, 3.2 * mm, 3.2 * mm, stroke=1, fill=0)
+        c.drawString(x0 + 55 * mm, y0 + al - 51 * mm, "Reconteo")
+        c.setFont("Helvetica-Bold", 11)
+        c.setFillColorRGB(0.72, 0.11, 0.11)
+        c.drawString(x0 + 7 * mm, y0 + 12 * mm, "NO MOVER MERCADERÍA HASTA EL CIERRE")
+        c.setFillColorRGB(0.4, 0.4, 0.4)
+        c.setFont("Helvetica", 7.5)
+        c.drawString(x0 + 7 * mm, y0 + 6.5 * mm, f"LUDIPEK PERÚ {inventario}".strip() + " · pegar al guardar el conteo")
+        c.setFillColorRGB(0, 0, 0)
+        if pos == cols * filas - 1:
+            c.showPage()
+    if len(ubicaciones) % (cols * filas):
+        c.showPage()
+    c.save()
+    return ruta

@@ -4737,7 +4737,8 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
         'p_usuario': _usuarioRf(),
       }) as Map);
       _peBorradores.remove((t['id'] as num).toInt());
-      _notificar('${res['conteo']} guardado: ${t['ubicacion']} lista.', color: const Color(0xFF047857));
+      _notificar('${res['conteo']} guardado. Pegue el cartel INVENTARIADO en ${t['ubicacion']} y anote ${res['conteo']}.',
+          color: const Color(0xFF047857));
       setState(() => _peTarea = null);
       await _cargarPeru();
     } catch (e, st) {

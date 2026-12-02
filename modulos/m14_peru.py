@@ -17,7 +17,7 @@ from datetime import datetime
 import flet as ft
 import pandas as pd
 from dependencias import *
-from servicios.etiquetas_peru import pdf_etiquetas_productos, pdf_etiquetas_ubicaciones
+from servicios.etiquetas_peru import pdf_carteles_preimpresos, pdf_etiquetas_productos, pdf_etiquetas_ubicaciones
 
 try:
     from conexion_erp import consultar_netsuite, obtener_ultimo_error_netsuite
@@ -129,7 +129,9 @@ class InventarioPeruModulo:
             ], spacing=10), titulo="Ubicaciones de Perú", icono=_ic("GRID_VIEW_ROUNDED", "VIEW_COLUMN_OUTLINED"),
                 acciones=[ui_boton("Importar Excel", ft.Icons.UPLOAD_FILE_ROUNDED, lambda e: self._importar_excel("UBICACIONES"), "secundario"),
                           ui_boton("Etiquetas de ubicaciones", _ic("QR_CODE_2_ROUNDED", "QR_CODE_ROUNDED"),
-                                   lambda e: self._etiquetas_ubicaciones(None), "secundario")]),
+                                   lambda e: self._etiquetas_ubicaciones(None), "secundario"),
+                          ui_boton("Carteles INVENTARIADO", _ic("VERIFIED_ROUNDED", "TASK_ALT_ROUNDED"),
+                                   lambda e: self._carteles_preimpresos(None), "secundario")]),
         ], spacing=12)
 
         # ---------------- 2. Preparación
@@ -194,15 +196,19 @@ class InventarioPeruModulo:
         ], spacing=12)
 
         # ---------------- 4. Conciliación y cierre
-        self.k_exact, self.k_fis, self.k_dif, self.k_valor = (ft.Text("—") for _ in range(4))
-        self.d_exact, self.d_fis, self.d_dif, self.d_valor = (ft.Text("", size=11, color=UI["texto_2"]) for _ in range(4))
+        self.k_exact, self.k_fis, self.k_dif, self.k_valor, self.k_zg = (ft.Text("—") for _ in range(5))
+        self.d_exact, self.d_fis, self.d_dif, self.d_valor, self.d_zg = (ft.Text("", size=11, color=UI["texto_2"]) for _ in range(5))
+        self.zona_gris = []
+        self.t_zg = tabla(["SKU", "Descripción", "Lote", "Cantidad", "Documento", "Cliente", "Origen", ""], numericas=(3,))
+        self.lbl_zg = ft.Text("", size=12, color=UI["texto_2"])
         self.dd_filtro = dd("Mostrar", 240, lambda e: self._pintar_conciliacion())
         self.dd_filtro.options = [ft.DropdownOption(key=k, text=t) for k, t in (
             ("DIF", "Solo con diferencia"), ("TODO", "Todo"), ("FALTANTE", "Faltantes"), ("SOBRANTE", "Sobrantes"),
-            ("NO ENCONTRADO", "No encontrados"), ("NO ESTÁ EN NETSUITE", "No están en NetSuite"))]
+            ("NO ENCONTRADO", "No encontrados"), ("NO ESTÁ EN NETSUITE", "No están en NetSuite"),
+            ("OK CON ZONA GRIS", "Cuadran con zona gris"))]
         self.dd_filtro.value = "DIF"
-        self.t_conc = tabla(["SKU", "Descripción", "Lote", "Físico", "NetSuite", "Dif.", "Valor dif.", "Dónde se contó", "Clasificación"],
-                            numericas=(3, 4, 5, 6))
+        self.t_conc = tabla(["SKU", "Descripción", "Lote", "Físico", "Zona gris", "NetSuite", "Dif.", "Valor dif.", "Dónde se contó",
+                             "Documentos", "Clasificación"], numericas=(3, 4, 5, 6, 7))
         self.chk_stock = ft.Checkbox(value=True, label="Al cerrar, dejar el físico como stock inicial del WMS Perú",
                                      label_style=ft.TextStyle(size=12, color=UI["texto"]))
         self.vista_conc = ft.Column([
@@ -211,6 +217,7 @@ class InventarioPeruModulo:
                 ui_kpi(self.k_fis, "Unidades contadas", _ic("INVENTORY_ROUNDED", "INVENTORY_2_OUTLINED"), UI["exito"], self.d_fis),
                 ui_kpi(self.k_dif, "Diferencia en unidades", _ic("COMPARE_ARROWS_ROUNDED", "COMPARE_ROUNDED"), UI["alerta"], self.d_dif),
                 ui_kpi(self.k_valor, "Diferencia valorizada", _ic("ATTACH_MONEY_ROUNDED", "PAID_OUTLINED"), UI["peligro"], self.d_valor),
+                ui_kpi(self.k_zg, "Zona gris aplicada (UN)", _ic("RECEIPT_LONG_ROUNDED", "DESCRIPTION_OUTLINED"), "#A78BFA", self.d_zg),
             ], spacing=12, run_spacing=12),
             ui_tarjeta(ft.Column([
                 ft.Row([ui_boton("Generar reconteos de las diferencias", ft.Icons.REPLAY_ROUNDED, self._reconteos),
@@ -222,8 +229,16 @@ class InventarioPeruModulo:
             ], spacing=10), titulo="Cierre", icono=_ic("TASK_ALT_ROUNDED", "DONE_ALL_ROUNDED"),
                 subtitulo="Reconteo dirigido: cada SKU con diferencia se recuenta en todas las ubicaciones donde apareció, por otro usuario. "
                           "Vale el último conteo de cada ubicación."),
+            ui_tarjeta(ft.Column([self.lbl_zg, ui_tabla(self.t_zg, 260, encabezado_fijo=True)], spacing=10),
+                       titulo="Zona gris: facturado sin pickear (no se cuenta, se sustenta con OV / factura)",
+                       icono=_ic("RECEIPT_LONG_ROUNDED", "DESCRIPTION_OUTLINED"),
+                       subtitulo="Suma al físico en la conciliación: diferencia = físico + zona gris − NetSuite. Sin lote se reparte entre los "
+                                 "lotes faltantes de ese SKU. No genera ajuste en NetSuite.",
+                       acciones=[ui_boton("Traer de NetSuite", _ic("CLOUD_DOWNLOAD_ROUNDED", "CLOUD_ROUNDED"), self._zg_netsuite),
+                                 ui_boton("Importar Excel", ft.Icons.UPLOAD_FILE_ROUNDED, lambda e: self._importar_excel("ZONA_GRIS"), "secundario"),
+                                 ui_boton("Agregar", ft.Icons.ADD_ROUNDED, self._zg_agregar, "secundario")]),
             ui_tarjeta(ft.Column([self.dd_filtro, ui_tabla(self.t_conc, 480, encabezado_fijo=True)], spacing=10),
-                       titulo="Conciliación por SKU y lote: físico vs NetSuite", icono=_ic("COMPARE_ARROWS_ROUNDED", "COMPARE_ROUNDED")),
+                       titulo="Conciliación por SKU y lote: físico + zona gris vs NetSuite", icono=_ic("COMPARE_ARROWS_ROUNDED", "COMPARE_ROUNDED")),
         ], spacing=12)
 
         self.cab_evento = ui_tarjeta(
@@ -360,8 +375,12 @@ class InventarioPeruModulo:
             ft.DataCell(ft.Text(_n(d["PICKING"]), size=12, color=UI["texto"])),
             ft.DataCell(ft.Text(_n(d["PISO"]), size=12, color=UI["texto"])),
             ft.DataCell(ft.Text(_n(sum(d.values())), size=12, color=UI["texto"])),
-            ft.DataCell(ft.IconButton(_ic("QR_CODE_2_ROUNDED", "QR_CODE_ROUNDED"), icon_size=16, icon_color=UI["acento"],
-                                      tooltip=f"Etiquetas del pasillo {p}", on_click=lambda e, x=p: self._etiquetas_ubicaciones(x))),
+            ft.DataCell(ft.Row([
+                ft.IconButton(_ic("QR_CODE_2_ROUNDED", "QR_CODE_ROUNDED"), icon_size=16, icon_color=UI["acento"],
+                              tooltip=f"Etiquetas del pasillo {p}", on_click=lambda e, x=p: self._etiquetas_ubicaciones(x)),
+                ft.IconButton(_ic("VERIFIED_ROUNDED", "TASK_ALT_ROUNDED"), icon_size=16, icon_color=UI["exito"],
+                              tooltip=f"Carteles INVENTARIADO del pasillo {p}", on_click=lambda e, x=p: self._carteles_preimpresos(x)),
+            ], spacing=0, tight=True)),
         ]) for p, d in sorted(por.items())]
 
     def _editar_producto(self, m):
@@ -383,10 +402,12 @@ class InventarioPeruModulo:
                                                      ft.Row([txt_caja, txt_ean], spacing=10)], tight=True, spacing=10),
                       [ui_boton("Cancelar", None, self._cerrar_dialogo, "texto"), ui_boton("Guardar", ft.Icons.SAVE_ROUNDED, guardar)], 460)
 
-    def _elegir_ubicaciones_ns(self, totales: dict, titulo: str, al_elegir):
+    def _elegir_ubicaciones_ns(self, totales: dict, titulo: str, al_elegir, preseleccion=None):
         """Diálogo para marcar qué ubicaciones de NetSuite son de Perú."""
         totales = {str(u or ""): float(t or 0) for u, t in totales.items()}
         sugeridas = [u for u in totales if any(k in u.upper() for k in ("PERU", "PERÚ", "LIMA", "CALLAO"))]
+        if preseleccion:
+            sugeridas = [u for u in totales if u in set(preseleccion)] or sugeridas
         checks = {}
         filas = []
         for u, t in sorted(totales.items(), key=lambda kv: -kv[1]):
@@ -501,6 +522,17 @@ class InventarioPeruModulo:
             df = pd.read_csv(ruta, dtype=str) if ruta.lower().endswith(".csv") else pd.read_excel(ruta, dtype=str)
             df.columns = [str(c).strip().lower().replace(" ", "_") for c in df.columns]
             filas = [{k: (None if pd.isna(v) else str(v).strip()) for k, v in r.items()} for r in df.to_dict("records")]
+            if que == "ZONA_GRIS":
+                if not self._inv:
+                    raise ValueError("primero elija el inventario")
+                if "sku" not in df.columns or "cantidad" not in df.columns:
+                    raise ValueError("el Excel debe tener las columnas 'sku' y 'cantidad' (y opcional lote, documento, cliente)")
+                r = self._rpc("pe_inv_zona_gris_cargar", {"p_inv": self._inv, "p_filas": filas, "p_origen": "EXCEL",
+                                                          "p_reemplazar": True, "p_usuario": self._usuario()})
+                self._notificar(f"Zona gris: {_n(r.get('cargadas'))} líneas desde Excel ({_n(r.get('unidades'))} UN en total).", "#047857")
+                self._cargar_conciliacion()
+                self._update()
+                return
             if que == "MAESTRA":
                 if "sku" not in df.columns:
                     raise ValueError("el Excel debe tener la columna 'sku' (y opcional descripcion, codigo_barras, unidades_por_caja)")
@@ -874,8 +906,9 @@ class InventarioPeruModulo:
         if self._inv:
             try:
                 self.conciliacion = dict(self._rpc("pe_inv_conciliacion", {"p_inv": self._inv}) or {})
+                self.zona_gris = list(self._rpc("pe_inv_zona_gris_lista", {"p_inv": self._inv}) or [])
             except Exception as ex:
-                self._notificar(f"No se pudo calcular la conciliación: {_error(ex)}", "#B91C1C")
+                self._notificar(f"No se pudo calcular la conciliación: {_error(ex)} (¿ejecutó el script 81?)", "#B91C1C")
         self._pintar_conciliacion()
 
     def _pintar_conciliacion(self):
@@ -890,24 +923,149 @@ class InventarioPeruModulo:
         vn = k.get("valor_neto")
         self.k_valor.value = (("-" if float(vn) < 0 else "+" if float(vn) > 0 else "") + _n(abs(float(vn)))) if vn is not None else "—"
         self.d_valor.value = f"Absoluta {_n(k.get('valor_abs'))} (costo promedio NetSuite)" if k.get("valor_abs") is not None else "Sin costo"
+        self.k_zg.value = _n(k.get("unidades_zona_gris"))
+        sin = float(k.get("zona_gris_sin_aplicar") or 0)
+        self.d_zg.value = (f"Cargada {_n(k.get('zona_gris_cargada'))} · {_n(k.get('ok_con_zona_gris'))} SKU-lote cuadran con ella"
+                           + (f" · ¡{_n(sin)} UN sin aplicar!" if sin else ""))
+        self.d_zg.color = UI["peligro"] if sin else UI["texto_2"]
+        sin_lista = c.get("zona_gris_sin_aplicar") or []
+        tot_zg = sum(float(z.get("cantidad") or 0) for z in self.zona_gris)
+        self.lbl_zg.value = (f"{_n(len(self.zona_gris))} líneas · {_n(tot_zg)} UN"
+                             + ("" if not sin_lista else " · Sin aplicar (no hay faltante de ese SKU; revise): "
+                                + ", ".join(f"{z.get('sku')} {_n(z.get('cantidad'))} UN" for z in sin_lista[:8])))
+        self.lbl_zg.color = UI["alerta"] if sin_lista else UI["texto_2"]
+        abierto = (self.evento or {}).get("estado") in ("PREPARACION", "CONTEO")
+        self.t_zg.rows = [ft.DataRow(cells=[
+            ft.DataCell(ft.Text(z.get("sku"), size=12, color=UI["texto"], weight=ft.FontWeight.W_600)),
+            ft.DataCell(ft.Text((z.get("descripcion") or "")[:36], size=12, color=UI["texto_2"])),
+            ft.DataCell(ft.Text(z.get("lote"), size=12, color=UI["texto"])),
+            ft.DataCell(ft.Text(_n(z.get("cantidad")), size=12, color=UI["texto"])),
+            ft.DataCell(ft.Text(z.get("documento") or "—", size=12, color=UI["texto"])),
+            ft.DataCell(ft.Text((z.get("cliente") or "")[:28], size=12, color=UI["texto_2"])),
+            ft.DataCell(ft.Text(str(z.get("origen") or "").title(), size=12, color=UI["texto_2"])),
+            ft.DataCell(ft.IconButton(ft.Icons.DELETE_OUTLINE_ROUNDED, icon_size=16, icon_color=UI["peligro"], tooltip="Quitar",
+                                      disabled=not abierto, on_click=lambda e, i=z.get("id"): self._zg_borrar(i))),
+        ]) for z in self.zona_gris[:1000]]
+        if not self.t_zg.rows:
+            self.t_zg.rows = [ft.DataRow(cells=[ft.DataCell(ft.Text("Sin zona gris cargada.", size=12, color=UI["texto_2"]))]
+                              + [ft.DataCell(ft.Text("")) for _ in range(7)])]
         filtro = self.dd_filtro.value or "DIF"
         filas = c.get("filas") or []
         if filtro == "DIF":
-            filas = [f for f in filas if f.get("clasificacion") != "OK"]
+            filas = [f for f in filas if f.get("clasificacion") not in ("OK", "OK CON ZONA GRIS")]
         elif filtro != "TODO":
             filas = [f for f in filas if f.get("clasificacion") == filtro]
         col = {"OK": UI["exito"], "FALTANTE": UI["peligro"], "SOBRANTE": UI["alerta"], "NO ENCONTRADO": UI["peligro"],
-               "NO ESTÁ EN NETSUITE": "#A78BFA"}
+               "NO ESTÁ EN NETSUITE": "#A78BFA", "OK CON ZONA GRIS": UI["exito"]}
         self.t_conc.rows = [ft.DataRow(cells=[ft.DataCell(ft.Text(str(v), size=12, color=cc)) for v, cc in [
             (f.get("sku"), UI["texto"]), ((f.get("descripcion") or "")[:38], UI["texto_2"]), (f.get("lote"), UI["texto"]),
-            (_n(f.get("fisico")), UI["texto"]), (_n(f.get("ns")) if f.get("ns") is not None else "—", UI["texto"]),
+            (_n(f.get("fisico")), UI["texto"]), (_n(f.get("zona_gris")) if f.get("zona_gris") else "—", "#A78BFA"),
+            (_n(f.get("ns")) if f.get("ns") is not None else "—", UI["texto"]),
             (_s(f.get("dif")) if f.get("dif") else "0", UI["peligro"] if f.get("dif") else UI["texto_2"]),
             (_s(f.get("valor_dif")) if f.get("valor_dif") else "—", UI["texto"]), ((f.get("ubicaciones") or "—")[:40], UI["texto_2"]),
+            ((f.get("documentos") or "—")[:30], UI["texto_2"]),
             (f.get("clasificacion"), col.get(f.get("clasificacion"), UI["texto"]))]]) for f in filas[:1500]]
         if not self.t_conc.rows:
             self.t_conc.rows = [ft.DataRow(cells=[ft.DataCell(ft.Text("Sin filas para este filtro.", size=12, color=UI["texto_2"]))]
-                                + [ft.DataCell(ft.Text("")) for _ in range(8)])]
+                                + [ft.DataCell(ft.Text("")) for _ in range(10)])]
         self._update()
+
+    # ------------------------------------------------------------------ zona gris
+    def _zg_netsuite(self, e=None):
+        if not self._inv:
+            return
+        self._notificar("Leyendo de NetSuite las OV facturadas sin despachar...", "#0284C7")
+        consultas = [
+            """SELECT t.tranid AS documento, BUILTIN.DF(t.entity) AS cliente, BUILTIN.DF(tl.location) AS ubicacion_ns,
+                      UPPER(TRIM(i.itemid)) AS sku,
+                      SUM(ABS(NVL(tl.quantitybilled, 0)) - ABS(NVL(tl.quantityshiprecv, 0))) AS cantidad
+                 FROM transaction t INNER JOIN transactionline tl ON tl.transaction = t.id INNER JOIN item i ON i.id = tl.item
+                WHERE t.type = 'SalesOrd' AND tl.mainline = 'F' AND NVL(tl.isclosed, 'F') = 'F'
+                  AND ABS(NVL(tl.quantitybilled, 0)) > ABS(NVL(tl.quantityshiprecv, 0))
+                GROUP BY t.tranid, BUILTIN.DF(t.entity), BUILTIN.DF(tl.location), UPPER(TRIM(i.itemid))""",
+            """SELECT t.tranid AS documento, BUILTIN.DF(tl.location) AS ubicacion_ns, UPPER(TRIM(i.itemid)) AS sku,
+                      SUM(ABS(NVL(tl.quantitybilled, 0)) - ABS(NVL(tl.quantityshiprecv, 0))) AS cantidad
+                 FROM transaction t INNER JOIN transactionline tl ON tl.transaction = t.id INNER JOIN item i ON i.id = tl.item
+                WHERE t.type = 'SalesOrd' AND tl.mainline = 'F'
+                  AND ABS(NVL(tl.quantitybilled, 0)) > ABS(NVL(tl.quantityshiprecv, 0))
+                GROUP BY t.tranid, BUILTIN.DF(tl.location), UPPER(TRIM(i.itemid))""",
+        ]
+        df, _ = self._consultar_ns(consultas)
+        if df is None:
+            self._notificar("NetSuite no devolvió OV facturadas sin despachar "
+                            f"({obtener_ultimo_error_netsuite() or 'sin datos'}). Puede cargarlas con «Importar Excel».", "#D97706")
+            return
+        df = df[df["cantidad"] > 0]
+        totales = df.groupby("ubicacion_ns")["cantidad"].sum().to_dict()
+
+        def guardar(elegidas):
+            sub = df[df["ubicacion_ns"].isin(elegidas)]
+            filas = [{"sku": str(r.get("sku") or ""), "cantidad": float(r.get("cantidad") or 0), "documento": str(r.get("documento") or ""),
+                      "cliente": str(r.get("cliente") or "") if "cliente" in sub.columns else "", "ubicacion_ns": r.get("ubicacion_ns")}
+                     for _, r in sub.iterrows()]
+            try:
+                r = self._rpc("pe_inv_zona_gris_cargar", {"p_inv": self._inv, "p_filas": filas, "p_origen": "NETSUITE",
+                                                          "p_reemplazar": True, "p_usuario": self._usuario()})
+                self._notificar(f"Zona gris desde NetSuite: {_n(r.get('cargadas'))} líneas ({_n(r.get('unidades'))} UN en total).", "#047857")
+            except Exception as ex:
+                self._notificar(f"No se guardó la zona gris: {_error(ex)}", "#B91C1C")
+            self._cargar_conciliacion()
+        self._elegir_ubicaciones_ns(totales, "Zona gris · OV facturadas sin despachar", guardar,
+                                    preseleccion=(self.evento or {}).get("ns_ubicaciones"))
+
+    def _zg_agregar(self, e=None):
+        if not self._inv:
+            return
+        t_sku, t_lote = self._campo("SKU", "", 160), self._campo("Lote (vacío = S/L)", "", 150)
+        t_cant, t_doc, t_cli = self._campo("Cantidad (UN)", "", 120), self._campo("OV / factura", "", 160), self._campo("Cliente", "", 220)
+
+        def guardar(ev):
+            try:
+                cant = float(str(t_cant.value or "0").replace(",", "."))
+            except ValueError:
+                cant = 0
+            if not str(t_sku.value or "").strip() or cant <= 0 or not str(t_doc.value or "").strip():
+                self._notificar("SKU, cantidad y documento son obligatorios.", "#D97706")
+                return
+            try:
+                self._rpc("pe_inv_zona_gris_cargar", {"p_inv": self._inv, "p_filas": [{"sku": t_sku.value, "lote": t_lote.value,
+                          "cantidad": cant, "documento": t_doc.value, "cliente": t_cli.value}], "p_origen": "MANUAL",
+                          "p_reemplazar": False, "p_usuario": self._usuario()})
+                self._cerrar_dialogo()
+                self._cargar_conciliacion()
+            except Exception as ex:
+                self._notificar(f"No se guardó: {_error(ex)}", "#B91C1C")
+        self._dialogo("Agregar a zona gris", ft.Column([ft.Row([t_sku, t_lote, t_cant], spacing=10, wrap=True),
+                                                       ft.Row([t_doc, t_cli], spacing=10, wrap=True)], tight=True, spacing=10),
+                      [ui_boton("Cancelar", None, self._cerrar_dialogo, "texto"), ui_boton("Agregar", ft.Icons.ADD_ROUNDED, guardar)], 560)
+
+    def _zg_borrar(self, zid):
+        try:
+            self._rpc("pe_inv_zona_gris_borrar", {"p_id": zid})
+        except Exception as ex:
+            self._notificar(f"No se pudo quitar: {_error(ex)}", "#B91C1C")
+        self._cargar_conciliacion()
+
+    # ------------------------------------------------------------------ carteles preimpresos
+    def _carteles_preimpresos(self, pasillo=None):
+        """Un cartel INVENTARIADO por ubicación, impreso ANTES del conteo: el contador lo pega al guardar."""
+        if not self.ubicaciones:
+            self._cargar_maestros()
+        lista = sorted([u for u in self.ubicaciones if u.get("activo") and (pasillo is None or u.get("pasillo") == pasillo)],
+                       key=lambda u: (u.get("pasillo") or "", u.get("orden") or 0, u.get("codigo")))
+        if not lista:
+            self._notificar("No hay ubicaciones para imprimir carteles.", "#D97706")
+            return
+        ev = next((x for x in self.eventos if x.get("estado") in ("PREPARACION", "CONTEO")), None) if self.eventos else None
+        cod = (ev or self.evento or {}).get("codigo") or ""
+        os.makedirs("reportes_recepcion", exist_ok=True)
+        ruta = os.path.join("reportes_recepcion", f"Carteles_INVENTARIADO_{pasillo or 'todas'}_{datetime.now():%Y%m%d_%H%M%S}.pdf")
+        try:
+            pdf_carteles_preimpresos(lista, ruta, cod)
+            self._notificar(f"{len(lista)} carteles INVENTARIADO generados (8 por hoja, en orden de recorrido).", "#047857")
+            self._descargar(ruta)
+        except Exception as ex:
+            self._notificar(f"No se generaron los carteles: {_error(ex)}", "#B91C1C")
 
     def _reconteos(self, e=None):
         def hacer():
@@ -983,12 +1141,19 @@ class InventarioPeruModulo:
                                     ("Unidades físico", k.get("unidades_fisico")), ("Unidades NetSuite", k.get("unidades_ns")),
                                     ("Diferencia neta", k.get("dif_neta")), ("Diferencia absoluta", k.get("dif_abs")),
                                     ("Valor neto", k.get("valor_neto")), ("Valor absoluto", k.get("valor_abs")),
+                                    ("Zona gris aplicada (UN)", k.get("unidades_zona_gris")), ("Zona gris sin aplicar (UN)", k.get("zona_gris_sin_aplicar")),
                                     ("Generado", datetime.now().strftime("%d/%m/%Y %H:%M")), ("Por", self._usuario())],
                                    columns=["Indicador", "Valor"])
             conc = pd.DataFrame([{"SKU": f.get("sku"), "Descripción": f.get("descripcion"), "Lote": f.get("lote"),
                                   "Vencimiento": str(f.get("vencimiento") or "")[:10], "Físico": f.get("fisico"), "NetSuite": f.get("ns"),
+                                  "Zona gris": f.get("zona_gris"), "Diferencia bruta": f.get("dif_bruta"),
                                   "Diferencia": f.get("dif"), "Costo unit.": f.get("costo_unit"), "Valor dif.": f.get("valor_dif"),
-                                  "Ubicaciones": f.get("ubicaciones"), "Clasificación": f.get("clasificacion")} for f in c.get("filas") or []])
+                                  "Ubicaciones": f.get("ubicaciones"), "Documentos zona gris": f.get("documentos"),
+                                  "Clasificación": f.get("clasificacion")} for f in c.get("filas") or []])
+            zgris = pd.DataFrame([{"SKU": z.get("sku"), "Descripción": z.get("descripcion"), "Lote": z.get("lote"),
+                                   "Cantidad": z.get("cantidad"), "Documento": z.get("documento"), "Cliente": z.get("cliente"),
+                                   "Ubicación NetSuite": z.get("ubicacion_ns"), "Origen": z.get("origen"), "Cargado por": z.get("creado_por")}
+                                  for z in ex.get("zona_gris") or []])
             usuarios = pd.DataFrame(tb.get("usuarios") or [])
             tareas = pd.DataFrame([{"ID conteo": t.get("conteo"), "Ubicación": t.get("ubicacion"), "Tipo": t.get("tipo"),
                                     "Pasillo": t.get("pasillo"), "Ronda": t.get("ronda"), "Motivo": t.get("motivo"),
@@ -1007,7 +1172,7 @@ class InventarioPeruModulo:
             from openpyxl.utils import get_column_letter
             with pd.ExcelWriter(ruta, engine="openpyxl") as xw:
                 for nombre, df in [("Resumen", resumen), ("Conciliación", conc), ("Por usuario", usuarios), ("Tareas", tareas),
-                                   ("Conteos", conteos), ("Foto NetSuite", foto), ("Ajuste NetSuite", ajuste)]:
+                                   ("Conteos", conteos), ("Foto NetSuite", foto), ("Zona gris", zgris), ("Ajuste NetSuite", ajuste)]:
                     (df if not df.empty else pd.DataFrame({"Sin datos": []})).to_excel(xw, sheet_name=nombre, index=False)
                     ws = xw.sheets[nombre]
                     for cel in ws[1]:
