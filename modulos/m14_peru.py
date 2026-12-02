@@ -385,6 +385,7 @@ class InventarioPeruModulo:
 
     def _elegir_ubicaciones_ns(self, totales: dict, titulo: str, al_elegir):
         """Diálogo para marcar qué ubicaciones de NetSuite son de Perú."""
+        totales = {str(u or ""): float(t or 0) for u, t in totales.items()}
         sugeridas = [u for u in totales if any(k in u.upper() for k in ("PERU", "PERÚ", "LIMA", "CALLAO"))]
         checks = {}
         filas = []
@@ -424,6 +425,14 @@ class InventarioPeruModulo:
                 df = None
             if df is not None and not df.empty:
                 df.columns = [str(c).lower() for c in df.columns]
+                # NetSuite devuelve todo como texto: cantidades y costos a número, ubicación siempre texto
+                for col in ("cantidad", "costo_unit"):
+                    if col in df.columns:
+                        df[col] = pd.to_numeric(df[col], errors="coerce")
+                if "cantidad" in df.columns:
+                    df["cantidad"] = df["cantidad"].fillna(0)
+                if "ubicacion_ns" in df.columns:
+                    df["ubicacion_ns"] = df["ubicacion_ns"].fillna("").astype(str).str.strip()
                 return df, i
         return None, -1
 
