@@ -186,7 +186,7 @@ const bool kDescontarStockAlPickear = true;
 
 /// Versión de esta app (AAAA.MM.DD). Debe ser >= wms_config.version_minima_rf (script 12);
 /// si no, la app pide recargar para que nadie trabaje con una versión antigua.
-const String kVersionApp = '2026.12.02.1';
+const String kVersionApp = '2026.12.03.1';
 
 /// Bodega Perú (script 80): sus usuarios solo ven el Inventario Perú (esquema "peru").
 const String kBodegaPeru = 'Bodega Peru';
@@ -1925,13 +1925,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
   @override
   void initState() {
     super.initState();
-    if (esBodegaPeru(bodegaActiva)) {
-      // Perú: solo el Inventario Perú; no se cargan datos de Chile
-      _mostrarMenuCentral = false;
-      _tabActual = 18;
-      WidgetsBinding.instance.addPostFrameCallback((_) => _cargarPeru());
-      return;
-    }
+    if (esBodegaPeru(bodegaActiva)) return;   // Perú: menú normal con su módulo; no se cargan datos de Chile
     _cargarAsnsActivos();
     _cargarMaestraUbicaciones();
     _cargarOVsPendientes();
@@ -2166,9 +2160,14 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
     16: ['RF_INVENTARIO'],
     17: ['RF_INVENTARIO'],
     18: ['RF_INVENTARIO'],
+    19: ['RF_INVENTARIO'],
   };
 
   bool _tienePermisoModulo(int idx) {
+    // Inventario por sede (script 83): Perú solo ve el suyo; el de Concepción solo existe en Concepción.
+    final esPeru = esBodegaPeru(bodegaActiva);
+    if (esPeru != (idx == 18)) return false;
+    if (idx == 19 && !_esBodegaConcepcion) return false;
     final rol = (usuarioActivo?['rol'] ?? '').toString().toUpperCase();
     if (rol.contains('ADMIN')) return true;
     final dynamic valorPermisos = usuarioActivo?['modulos_rf'] ?? usuarioActivo?['permisos_rf'];
@@ -2180,6 +2179,9 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
         .map((p) => p.trim())
         .where((p) => p.isNotEmpty && p != 'NULL')
         .toSet();
+    // Inventario de Concepción: solo a quien se le libere. En Concepción, sin módulos asignados no se ve nada.
+    if (idx == 19) return permisos.contains('APP_INVENTARIO_CCP');
+    if (_esBodegaConcepcion && permisos.isEmpty) return false;
     // Sin permisos configurados se mantiene el acceso completo (mismo criterio que el PC).
     if (permisos.isEmpty) return true;
     // Permisos nuevos (uno por módulo, script 31): si el usuario ya los tiene, mandan ellos
@@ -2213,6 +2215,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
     16: 'APP_INVENTARIO_GENERAL',
     17: 'APP_CALIDAD_AQL',
     18: 'APP_INVENTARIO_PERU',
+    19: 'APP_INVENTARIO_CCP',
   };
 
   /// Cada orden se pickea en su módulo: OT (traslado) en Picking OT (12), -FA en Picking farmacia (5)
@@ -2266,7 +2269,16 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
       _cargarInvgen();
     } else if (idx == 17) {
       _cargarAql();
-    } else if (idx == 18) {
+    } else if (idx == 18 || idx == 19) {
+      final pre = idx == 18 ? 'pe' : 'cc';
+      if (pre != _invPre) {
+        setState(() {
+          _invPre = pre;
+          _peEvento = null;
+          _peTareas = [];
+          _peTarea = null;
+        });
+      }
       _cargarPeru();
     } else if (idx == 10) {
       _cargarTrasladosCcp();
@@ -2349,7 +2361,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
   String _nombreModuloActual() {
     const nombres = {0: 'RECEPCION', 1: 'ALMACENAMIENTO', 2: 'REABASTECIMIENTO', 3: 'STOCK_CONTEO', 4: 'MAESTRA',
                      5: 'PICKING_FARMACIA', 6: 'VACIAS', 7: 'CICLICO_SKU', 8: 'PACKING', 9: 'PICKING', 10: 'TRASLADOS_CCP',
-                     11: 'CONSULTA_STOCK', 12: 'PICKING_OT', 13: 'CARGA_CAMION', 14: 'DESPACHO_EXPORT', 15: 'OCUPACION', 16: 'INVENTARIO_GENERAL', 17: 'CALIDAD_AQL', 18: 'INVENTARIO_PERU'};
+                     11: 'CONSULTA_STOCK', 12: 'PICKING_OT', 13: 'CARGA_CAMION', 14: 'DESPACHO_EXPORT', 15: 'OCUPACION', 16: 'INVENTARIO_GENERAL', 17: 'CALIDAD_AQL', 18: 'INVENTARIO_PERU', 19: 'INVENTARIO_CCP'};
     return _mostrarMenuCentral ? 'MENU' : (nombres[_tabActual] ?? 'MODULO_$_tabActual');
   }
 
@@ -4524,11 +4536,14 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
   }
 
   // ===================================================================
-  // MÓDULO 18: INVENTARIO PERÚ (esquema "peru", script 80)
-  // Los usuarios con bodega 'Bodega Peru' solo ven esta pantalla. Conteo ciego por ubicación:
+  // MÓDULOS 18 y 19: INVENTARIO POR SEDE · Perú (esquema "peru", pe_*) y Concepción (esquema "ccp", cc_*). Script 83.
+  // Mismo código para las dos sedes: cambia solo el prefijo de las funciones. Conteo ciego por ubicación:
   // escanear ubicación → escanear etiqueta del producto (SKU), código de barras o buscar por texto
   // → lote, vencimiento, cajas + sueltas. Sin nada: VACÍA. Reconteos los asigna el PC a otro usuario.
   // ===================================================================
+  String _invPre = 'pe';                                   // 'pe' Perú · 'cc' Concepción
+  String get _invNombre => _invPre == 'cc' ? 'Concepción' : 'Perú';
+  String get _invTag => _invPre == 'cc' ? 'INVENTARIO_CCP' : 'INVENTARIO_PERU';
   Map<String, dynamic>? _peEvento;
   List<Map<String, dynamic>> _peTareas = [];
   bool _cargandoPe = false;
@@ -4551,7 +4566,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
     if (_cargandoPe) return;
     setState(() => _cargandoPe = true);
     try {
-      final res = await rpcLectura('pe_mis_tareas', {'p_usuario': _usuarioRf()});
+      final res = await rpcLectura('${_invPre}_mis_tareas', {'p_usuario': _usuarioRf()});
       if (!mounted) return;
       final m = Map<String, dynamic>.from(res as Map);
       setState(() {
@@ -4563,7 +4578,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
         }
       });
     } catch (e, st) {
-      registrarErrorApp('INVENTARIO_PERU', e, st);
+      registrarErrorApp(_invTag, e, st);
       _notificar('No se pudo cargar el inventario: ${_mensajeError(e)}', color: const Color(0xFFB91C1C));
     } finally {
       if (mounted) setState(() => _cargandoPe = false);
@@ -4626,7 +4641,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
     final q = raw.trim();
     if (t == null || q.isEmpty) return;
     try {
-      final res = List<Map<String, dynamic>>.from(((await rpcLectura('pe_buscar_sku', {'p_texto': q})) as List? ?? const [])
+      final res = List<Map<String, dynamic>>.from(((await rpcLectura('${_invPre}_buscar_sku', {'p_texto': q})) as List? ?? const [])
           .map((e) => Map<String, dynamic>.from(e as Map)));
       Map<String, dynamic>? p;
       final exactos = res.where((r) => r['exacto'] == true).toList();
@@ -4638,7 +4653,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
           context: context,
           builder: (ctx) => AlertDialog(
             title: const Text('Producto no encontrado', style: TextStyle(fontWeight: FontWeight.bold)),
-            content: Text('"${q.toUpperCase()}" no está en la maestra de Perú.\n\n'
+            content: Text('"${q.toUpperCase()}" no está en la maestra de $_invNombre.\n\n'
                 'Si es un código de la caja, cuéntelo igual: quedará marcado como SKU nuevo para revisarlo en el PC.'),
             actions: [
               TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('CANCELAR')),
@@ -4647,7 +4662,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
           ),
         );
         if (seguir != true) return;
-        p = {'sku': q.toUpperCase(), 'descripcion': 'NO ESTÁ EN LA MAESTRA DE PERÚ', 'multiplo': 1, 'lotes': const []};
+        p = {'sku': q.toUpperCase(), 'descripcion': 'NO ESTÁ EN LA MAESTRA DE ${_invNombre.toUpperCase()}', 'multiplo': 1, 'lotes': const []};
       } else {
         if (!mounted) return;
         p = await showDialog<Map<String, dynamic>>(
@@ -4685,7 +4700,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
         setState(() => _peLineas.add(linea));
       }
     } catch (e, st) {
-      registrarErrorApp('INVENTARIO_PERU', e, st);
+      registrarErrorApp(_invTag, e, st);
       _notificar('No se pudo buscar el producto: ${_mensajeError(e)}', color: const Color(0xFFB91C1C));
     } finally {
       _txtPeCodigo.clear();
@@ -4725,7 +4740,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
     if (ok != true) return;
     setState(() => _guardandoPe = true);
     try {
-      final res = Map<String, dynamic>.from(await supabase.rpc('pe_registrar', params: {
+      final res = Map<String, dynamic>.from(await supabase.rpc('${_invPre}_registrar', params: {
         'p_tarea': t['id'],
         'p_lineas': vacia
             ? []
@@ -4742,71 +4757,15 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
       setState(() => _peTarea = null);
       await _cargarPeru();
     } catch (e, st) {
-      registrarErrorApp('INVENTARIO_PERU', e, st);
+      registrarErrorApp(_invTag, e, st);
       _notificar('No se guardó: ${_mensajeError(e)}', color: const Color(0xFFB91C1C));
     } finally {
       if (mounted) setState(() => _guardandoPe = false);
     }
   }
 
-  Future<void> _peCerrarSesion() async {
-    final salir = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Cerrar sesión', style: TextStyle(fontWeight: FontWeight.bold)),
-        content: Text(_peBorradores.values.any((l) => l.isNotEmpty)
-            ? 'Tiene conteos sin guardar en este teléfono; se perderán.'
-            : '¿Desea cerrar la sesión?'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('NO')),
-          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('CERRAR SESIÓN')),
-        ],
-      ),
-    );
-    if (salir != true || !mounted) return;
-    usuarioActivo = null;
-    () async {
-      try { await supabase.rpc('wms_cerrar_sesion'); } catch (_) {}
-    }();
-    Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => const LoginScreenLudipek()));
-  }
-
-  /// Pantalla completa de Perú (reemplaza menú, drawer y módulos de Chile).
-  Widget _construirPantallaPeru() {
-    final nombre = (usuarioActivo?['nombre_completo'] ?? usuarioActivo?['usuario'] ?? '').toString();
-    return WillPopScope(
-      onWillPop: () async {
-        if (_peTarea != null) setState(() => _peTarea = null);
-        return false;
-      },
-      child: Scaffold(
-        backgroundColor: const Color(0xFFF1F5F9),
-        appBar: AppBar(
-          backgroundColor: const Color(0xFF0F172A),
-          foregroundColor: Colors.white,
-          title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('LUDIPEK WMS · PERÚ', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
-            Text('$nombre · v$kVersionApp', style: const TextStyle(fontSize: 11, color: Color(0xFFCBD5E1))),
-          ]),
-          actions: [
-            IconButton(tooltip: 'Actualizar', icon: const Icon(Icons.sync), onPressed: _cargarPeru),
-            IconButton(tooltip: 'Cerrar sesión', icon: const Icon(Icons.logout), onPressed: _peCerrarSesion),
-          ],
-        ),
-        body: _tienePermisoModulo(18)
-            ? (_peTarea != null ? _construirConteoPeru() : _construirVistaPeru())
-            : const Center(
-                child: Padding(
-                  padding: EdgeInsets.all(24),
-                  child: Text('Su usuario no tiene el permiso "Inventario Perú". Pídalo al administrador (Admin › Usuarios en el PC).',
-                      textAlign: TextAlign.center),
-                ),
-              ),
-      ),
-    );
-  }
-
   Widget _construirVistaPeru() {
+    if (_peTarea != null) return _construirConteoPeru();
     final total = _peTareas.length;
     final hechas = _peTareas.where((t) => t['estado'] != 'PENDIENTE').length;
     final reconteos = _peTareas.where((t) => t['estado'] == 'PENDIENTE' && ((t['ronda'] as num?) ?? 1) > 1).length;
@@ -4819,7 +4778,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
           _TarjetaMovil(
             borderColor: const Color(0xFFFCA5A5),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('INVENTARIO PERÚ', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF991B1B))),
+              Text('INVENTARIO ${_invNombre.toUpperCase()}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF991B1B))),
               Text(_peEvento == null ? 'Sin inventario en conteo'
                   : '${_peEvento!['codigo']}${_peEvento!['nombre'] != null ? ' · ${_peEvento!['nombre']}' : ''}',
                   style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600)),
@@ -4868,9 +4827,9 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
           const SizedBox(height: 10),
           if (_cargandoPe) const Padding(padding: EdgeInsets.all(20), child: Center(child: CircularProgressIndicator())),
           if (!_cargandoPe && _peEvento == null)
-            const _TarjetaMovil(
-              child: Text('No hay un inventario de Perú en conteo. Se inicia desde el PC (Preparación › Generar tareas de conteo).',
-                  style: TextStyle(color: Color(0xFF475569))),
+            _TarjetaMovil(
+              child: Text('No hay un inventario de $_invNombre en conteo. Se inicia desde el PC (Preparación › Generar tareas de conteo).',
+                  style: const TextStyle(color: Color(0xFF475569))),
             ),
           if (!_cargandoPe && _peEvento != null && lista.isEmpty)
             _TarjetaMovil(
@@ -14140,11 +14099,14 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
 
   Widget _construirMenuCentral() {
     // Tareas de conteo: se refrescan al volver al menú (como máximo cada 15 segundos)
-    if (_tareasConteoLeidas == null || DateTime.now().difference(_tareasConteoLeidas!).inSeconds > 15) {
+    if (!esBodegaPeru(bodegaActiva) &&
+        (_tareasConteoLeidas == null || DateTime.now().difference(_tareasConteoLeidas!).inSeconds > 15)) {
       _tareasConteoLeidas = DateTime.now();
       Future.microtask(_cargarMisTareasConteo);
     }
     final botones = [
+      {'indice': 18, 'titulo': 'INVENTARIO PERÚ', 'subtitulo': 'Conteo ciego por ubicación: producto, lote y cajas', 'icono': Icons.inventory_rounded, 'color': const Color(0xFFB91C1C), 'fondo': const Color(0xFFFEE2E2)},
+      {'indice': 19, 'titulo': 'INVENTARIO CONCEPCIÓN', 'subtitulo': 'Conteo ciego por zona de piso y mini rack', 'icono': Icons.inventory_rounded, 'color': const Color(0xFFB91C1C), 'fondo': const Color(0xFFFEE2E2)},
       if (_esBodegaConcepcion)
         {'indice': 10, 'titulo': 'RECIBIR TRASLADOS DE SANTIAGO', 'subtitulo': 'OT-CCP: escanear pallets, revisar y recibir', 'icono': Icons.local_shipping_rounded, 'color': const Color(0xFF0F766E), 'fondo': const Color(0xFFCCFBF1)},
       {'indice': 0, 'titulo': 'RECEPCIÓN EN ANDÉN', 'subtitulo': 'OC, Lectura GS1, Descuento Cajas y LPN', 'icono': Icons.inventory_2_rounded, 'color': const Color(0xFF1D4ED8), 'fondo': const Color(0xFFEFF6FF)},
@@ -14206,6 +14168,11 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
                 ),
               if (_tarjetaTrabajoEnCurso() != null) _tarjetaTrabajoEnCurso()!,
               if (_misTareasConteo.isNotEmpty) _tarjetaMisTareasConteo(),
+              if (!botones.any((b) => _tienePermisoModulo(b['indice'] as int)))
+                const _TarjetaMovil(
+                  child: Text('Su usuario todavía no tiene módulos liberados. Pida acceso al administrador (Admin › Usuarios en el PC).',
+                      style: TextStyle(color: Color(0xFF475569))),
+                ),
               ...botones.where((b) => _tienePermisoModulo(b['indice'] as int)).map((b) {
                 final int idx = b['indice'] as int;
                 final Color colorPrincipal = b['color'] as Color;
@@ -15800,11 +15767,16 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
                     value: 'Bodega Concepcion',
                     child: Text('Bodega Concepcion', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                   ),
+                  DropdownMenuItem(
+                    value: 'Bodega Peru',
+                    child: Text('Bodega Perú', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                  ),
                 ],
                 onChanged: (nuevaBod) {
                   if (nuevaBod != null && nuevaBod != bodegaActiva) {
                     setState(() {
                       bodegaActiva = nuevaBod;
+                      _mostrarMenuCentral = true;     // cada bodega ve sus propios módulos
                       _resultadosConsulta.clear();
                       _ubicacionesFefoPicking.clear();
                       _stockFefoSeleccionado = null;
@@ -15853,37 +15825,51 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
             },
           ),
           const Divider(),
-          if (_esBodegaConcepcion)
+          for (final inv in const [18, 19])
+            if (_tienePermisoModulo(inv))
+              ListTile(
+                leading: const Icon(Icons.inventory_rounded, color: Color(0xFFB91C1C)),
+                title: Text(inv == 18 ? 'Inventario Perú' : 'Inventario Concepción',
+                    style: const TextStyle(color: Color(0xFFB91C1C), fontWeight: FontWeight.bold)),
+                onTap: () => _abrirModulo(inv, desdeDrawer: true),
+              ),
+          if ((_esBodegaConcepcion) && _tienePermisoModulo(10))
             ListTile(
               leading: const Icon(Icons.local_shipping_rounded, color: Color(0xFF0F766E)),
               title: const Text('Recibir traslados de Santiago', style: TextStyle(color: Color(0xFF0F766E), fontWeight: FontWeight.bold)),
               onTap: () => _abrirModulo(10, desdeDrawer: true),
             ),
+          if (_tienePermisoModulo(0))
           ListTile(
             leading: const Icon(Icons.inventory_2_rounded, color: Color(0xFF1D4ED8)),
             title: const Text('Recepción en Andén'),
             onTap: () => _abrirModulo(0, desdeDrawer: true),
           ),
+          if (_tienePermisoModulo(1))
           ListTile(
             leading: const Icon(Icons.warehouse_rounded, color: Color(0xFF047857)),
             title: const Text('Almacenamiento (Paso a Paso)'),
             onTap: () => _abrirModulo(1, desdeDrawer: true),
           ),
+          if (_tienePermisoModulo(2))
           ListTile(
             leading: const Icon(Icons.move_down_rounded, color: Color(0xFF0D9488)),
             title: const Text('Movimiento a Picking (FEFO)'),
             onTap: () => _abrirModulo(2, desdeDrawer: true),
           ),
+          if (_tienePermisoModulo(3))
           ListTile(
             leading: const Icon(Icons.fact_check_rounded, color: Color(0xFF4338CA)),
             title: const Text('Stock y Conteo Cíclico'),
             onTap: () => _abrirModulo(3, desdeDrawer: true),
           ),
+          if (_tienePermisoModulo(4))
           ListTile(
             leading: const Icon(Icons.list_alt_rounded, color: Color(0xFFB45309)),
             title: const Text('Maestra de Productos'),
             onTap: () => _abrirModulo(4, desdeDrawer: true),
           ),
+          if (_tienePermisoModulo(9))
           ListTile(
                 leading: const Icon(Icons.shopping_cart_checkout_rounded, color: Color(0xFF0284C7)),
                 title: const Text(
@@ -15893,6 +15879,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
                 selected: _tabActual == 9,
                 onTap: () => _abrirModulo(9, desdeDrawer: true),
               ),
+          if (_tienePermisoModulo(5))
           ListTile(
                 leading: const Icon(Icons.medical_services_outlined, color: Color(0xFFD97706)),
                 title: const Text(
@@ -15902,53 +15889,61 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
                 selected: _tabActual == 5,
                 onTap: () => _abrirModulo(5, desdeDrawer: true),
               ),
-          if (!_esBodegaConcepcion)
+          if ((!_esBodegaConcepcion) && _tienePermisoModulo(12))
             ListTile(
               leading: const Icon(Icons.move_up_rounded, color: Color(0xFF6D28D9)),
               title: const Text('Picking OT (Traslados)', style: TextStyle(fontWeight: FontWeight.bold)),
               selected: _tabActual == 12,
               onTap: () => _abrirModulo(12, desdeDrawer: true),
             ),
+          if (_tienePermisoModulo(13))
           ListTile(
             leading: const Icon(Icons.local_shipping_outlined, color: Color(0xFF0E7490)),
             title: const Text('Carga de camión', style: TextStyle(fontWeight: FontWeight.bold)),
             selected: _tabActual == 13,
             onTap: () => _abrirModulo(13, desdeDrawer: true),
           ),
+          if (_tienePermisoModulo(14))
           ListTile(
             leading: const Icon(Icons.flight_takeoff_rounded, color: Color(0xFFBE185D)),
             title: const Text('Despacho exportación', style: TextStyle(fontWeight: FontWeight.bold)),
             selected: _tabActual == 14,
             onTap: () => _abrirModulo(14, desdeDrawer: true),
           ),
+          if (_tienePermisoModulo(16))
           ListTile(
             leading: const Icon(Icons.inventory_rounded, color: Color(0xFF4338CA)),
             title: const Text('Inventario general', style: TextStyle(fontWeight: FontWeight.bold)),
             selected: _tabActual == 16,
             onTap: () => _abrirModulo(16, desdeDrawer: true),
           ),
+          if (_tienePermisoModulo(17))
           ListTile(
             leading: const Icon(Icons.fact_check_rounded, color: Color(0xFFEA580C)),
             title: const Text('Auditoría de calidad AQL', style: TextStyle(fontWeight: FontWeight.bold)),
             selected: _tabActual == 17,
             onTap: () => _abrirModulo(17, desdeDrawer: true),
           ),
+          if (_tienePermisoModulo(15))
           ListTile(
             leading: const Icon(Icons.stacked_bar_chart_rounded, color: Color(0xFF1E40AF)),
             title: const Text('Ocupación de bodega', style: TextStyle(fontWeight: FontWeight.bold)),
             selected: _tabActual == 15,
             onTap: () => _abrirModulo(15, desdeDrawer: true),
           ),
+          if (_tienePermisoModulo(8))
           ListTile(
             leading: const Icon(Icons.inventory_rounded, color: Color(0xFF0F766E)),
             title: const Text('Auditoría Packing y LPN', style: TextStyle(color: Color(0xFF0F766E), fontWeight: FontWeight.bold)),
             onTap: () => _abrirModulo(8, desdeDrawer: true),
           ),
+          if (_tienePermisoModulo(7))
           ListTile(
             leading: const Icon(Icons.track_changes_rounded, color: Color(0xFF6D28D9)),
             title: const Text('Cíclico Dirigido por SKU', style: TextStyle(color: Color(0xFF6D28D9), fontWeight: FontWeight.bold)),
             onTap: () => _abrirModulo(7, desdeDrawer: true),
           ),
+          if (_tienePermisoModulo(6))
           ListTile(
             leading: const Icon(Icons.check_box_outline_blank_rounded, color: Color(0xFF334155)),
             title: const Text('Ubicaciones Vacías', style: TextStyle(fontWeight: FontWeight.bold)),
@@ -16024,13 +16019,13 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
       case 16: return _construirVistaInventarioGeneral();
       case 17: return _construirVistaAql();
       case 18: return _construirVistaPeru();
+      case 19: return _construirVistaPeru();
       default: return _construirMenuCentral();
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    if (esBodegaPeru(bodegaActiva)) return _construirPantallaPeru();
 
     return WillPopScope(
       onWillPop: () async {
@@ -16061,6 +16056,11 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
         // Auditoría AQL: de la auditoría abierta vuelve a la lista (sigue EN CURSO)
         if (!_mostrarMenuCentral && _tabActual == 17 && _aqlActiva != null) {
           setState(() => _aqlActiva = null);
+          return false;
+        }
+        // Inventario por sede: del conteo abierto vuelve a la lista (lo ingresado queda en el teléfono)
+        if (!_mostrarMenuCentral && (_tabActual == 18 || _tabActual == 19) && _peTarea != null) {
+          setState(() => _peTarea = null);
           return false;
         }
         // Inventario general: del conteo abierto vuelve a la lista (lo ingresado queda en borrador)

@@ -9,7 +9,7 @@ import traceback
 import flet as ft
 from datetime import datetime
 from dependencias import *
-from modulos import m0_dashboard, m1_recepcion, m2_putaway, m3_picking, m4_inventario, m5_maestra, m6_impresion, m7_ruteo_facturacion, m8_recepcion_ccp, m9_desarrollador, m10_cargas, m11_despachos, m12_inventario_general, m13_calidad_aql, m14_peru, m15_llegadas
+from modulos import m0_dashboard, m1_recepcion, m2_putaway, m3_picking, m4_inventario, m5_maestra, m6_impresion, m7_ruteo_facturacion, m8_recepcion_ccp, m9_desarrollador, m10_cargas, m11_despachos, m12_inventario_general, m13_calidad_aql, m14_peru, m14_inventario_sede, m15_llegadas
 os.environ["TZ"] = "America/Santiago"
 if hasattr(time, "tzset"):
     time.tzset()
@@ -1191,6 +1191,7 @@ def main(page: ft.Page):
         _tiempos_mod.append(('calidad_aql', time.perf_counter()))
         llegadas = m15_llegadas.LlegadasModulo(page, getattr(recep, "panel_recepciones", None), recep)
         _tiempos_mod.append(('llegadas', time.perf_counter()))
+        inv_ccp = m14_inventario_sede.InventarioSede(page, "CCP")     # inventario de Concepción (tablas propias, script 83)
         try:   # cuánto tarda armar los módulos al iniciar sesión (registros de Render)
             _previo, _det = _t_armado, []
             for _nom, _t in _tiempos_mod:
@@ -1412,6 +1413,22 @@ def main(page: ft.Page):
         )
         dash.indice_llegadas = len(vistas_mapa) - 1
 
+        # Inventario de Concepción (script 83): esquema propio, compara contra el WMS de Concepción y NetSuite
+        vistas_mapa.append(
+            (
+                "Inventario\nConcepción",
+                _ico("FACT_CHECK_OUTLINED", "INVENTORY_ROUNDED"),
+                inv_ccp.vista,
+                inv_ccp.refrescar,
+                inv_ccp.sel_sub,
+                [
+                    ("1. Preparación", _ico("CHECKLIST_ROUNDED", "LIST_ALT_ROUNDED")),
+                    ("2. Avance", _ico("MONITOR_HEART_OUTLINED", "SHOW_CHART_ROUNDED")),
+                    ("3. Conciliación y cierre", _ico("TASK_ALT_ROUNDED", "COMPARE_ARROWS_ROUNDED")),
+                ],
+            )
+        )
+
         if es_bodega_concepcion and recep_ccp is not None:
             vistas_mapa.append(
                 (
@@ -1486,10 +1503,11 @@ def main(page: ft.Page):
             "Inventario general": "Inventario general",
             "Calidad AQL (Military Std.)": "Calidad AQL",
             "Llegadas de contenedores": "Llegadas de contenedores",
+            "Inventario Concepción": "Inventario Concepción",
             "Recepción Traslados (Concepción)": "Traslados Concepción",
         }
         GRUPOS_RAIL = [
-            ("Operación", {"PC_RECEPCION", "PC_LLEGADAS", "PC_RECEPCION_CCP", "PC_ALMACENAMIENTO", "PC_OLAS", "PC_INVENTARIO",
+            ("Operación", {"PC_RECEPCION", "PC_LLEGADAS", "PC_INVENTARIO_CCP", "PC_RECEPCION_CCP", "PC_ALMACENAMIENTO", "PC_OLAS", "PC_INVENTARIO",
                            "PC_INVENTARIO_GENERAL", "PC_CALIDAD_AQL", "PC_CARGAS", "PC_DESPACHOS"}),
             ("Gestión", {"PC_DASHBOARD", "PC_RUTEO", "PC_IMPRESION"}),
             ("Administración", {"PC_ADMIN_MAESTRA", "PC_DESARROLLADOR"}),
@@ -1654,6 +1672,7 @@ def main(page: ft.Page):
             "PC_INVENTARIO_GENERAL",
             "PC_CALIDAD_AQL",
             "PC_LLEGADAS",
+            "PC_INVENTARIO_CCP",
         ]
         if es_bodega_concepcion:
             codigos_mod.append("PC_RECEPCION_CCP")
@@ -1676,6 +1695,8 @@ def main(page: ft.Page):
                 if p.strip()
             }
             # Comparación exacta por código. Sin permisos configurados = acceso completo (compatibilidad).
+            if cod_req == "PC_INVENTARIO_CCP":
+                return "ADMIN" in rol_usr or cod_req in permisos_set      # solo a quien se le libere
             if cod_req == "PC_LLEGADAS" and "PC_RECEPCION" in permisos_set:
                 return True       # la agenda de contenedores salió de Recepción: quien veía Recepción la sigue viendo
             return "ADMIN" in rol_usr or not permisos_set or cod_req in permisos_set
@@ -1826,6 +1847,7 @@ def main(page: ft.Page):
             "Toma total por pasillo y conciliación",
             "Military Standard sobre stock en rack",
             "Calendario, agenda y reportes de llegada",
+            "Toma por zona, WMS y NetSuite",
             "Recepción de traslados en CCP",
         ]
         if dev is not None:

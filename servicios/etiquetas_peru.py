@@ -1,4 +1,4 @@
-"""Etiquetas PDF (hoja A4, 2 x 6 por página) para el inventario de Perú: ubicaciones y productos.
+"""Etiquetas PDF (hoja A4, 2 x 6 por página) para el inventario por sede (Perú, Concepción): ubicaciones y productos.
 Cada etiqueta lleva el código en grande, código de barras Code128 y QR (el celular lee cualquiera de los dos)."""
 from reportlab.graphics import renderPDF
 from reportlab.graphics.barcode import code128
@@ -61,27 +61,27 @@ def _etiqueta(c, i, codigo, titulo, linea2="", linea3=""):
         c.showPage()
 
 
-def pdf_etiquetas_ubicaciones(ubicaciones: list, ruta: str) -> str:
+def pdf_etiquetas_ubicaciones(ubicaciones: list, ruta: str, sede: str = "PERÚ") -> str:
     """ubicaciones: [{"codigo","tipo","pasillo"}]"""
     c = canvas.Canvas(ruta, pagesize=A4)
     c.setTitle("Etiquetas de ubicaciones - Perú")
     for i, u in enumerate(ubicaciones):
         tipo = {"ALTURA": "Altura", "PICKING": "Picking", "PISO": "Piso"}.get(u.get("tipo"), u.get("tipo") or "")
-        _etiqueta(c, i, str(u["codigo"]), "LUDIPEK PERÚ · UBICACIÓN", f"Pasillo {u.get('pasillo') or ''} · {tipo}")
+        _etiqueta(c, i, str(u["codigo"]), f"LUDIPEK {sede} · UBICACIÓN", f"Pasillo {u.get('pasillo') or ''} · {tipo}")
     if len(ubicaciones) % (COLS * FILAS):
         c.showPage()
     c.save()
     return ruta
 
 
-def pdf_etiquetas_productos(productos: list, ruta: str, copias: int = 1) -> str:
+def pdf_etiquetas_productos(productos: list, ruta: str, copias: int = 1, sede: str = "PERÚ") -> str:
     """productos: [{"sku","descripcion","unidades_por_caja"}]"""
     c = canvas.Canvas(ruta, pagesize=A4)
     c.setTitle("Etiquetas de productos - Perú")
     i = 0
     for p in productos:
         for _ in range(max(1, int(copias or 1))):
-            _etiqueta(c, i, str(p["sku"]), "LUDIPEK PERÚ · PRODUCTO", str(p.get("descripcion") or ""),
+            _etiqueta(c, i, str(p["sku"]), f"LUDIPEK {sede} · PRODUCTO", str(p.get("descripcion") or ""),
                       f"Caja = {int(p.get('unidades_por_caja') or 1)} UN")
             i += 1
     if i % (COLS * FILAS):
@@ -90,7 +90,7 @@ def pdf_etiquetas_productos(productos: list, ruta: str, copias: int = 1) -> str:
     return ruta
 
 
-def pdf_carteles_preimpresos(ubicaciones: list, ruta: str, inventario: str = "") -> str:
+def pdf_carteles_preimpresos(ubicaciones: list, ruta: str, inventario: str = "", sede: str = "PERÚ") -> str:
     """Cartel INVENTARIADO preimpreso por ubicación (A4, 2 x 4), para pegar apenas se guarda el conteo.
     Lleva la ubicación, su QR y líneas para anotar a mano quién contó, hora e ID de conteo.
     ubicaciones: [{"codigo","tipo","pasillo"}] en el orden de recorrido."""
@@ -138,7 +138,7 @@ def pdf_carteles_preimpresos(ubicaciones: list, ruta: str, inventario: str = "")
         c.drawString(x0 + 7 * mm, y0 + 12 * mm, "NO MOVER MERCADERÍA HASTA EL CIERRE")
         c.setFillColorRGB(0.4, 0.4, 0.4)
         c.setFont("Helvetica", 7.5)
-        c.drawString(x0 + 7 * mm, y0 + 6.5 * mm, f"LUDIPEK PERÚ {inventario}".strip() + " · pegar al guardar el conteo")
+        c.drawString(x0 + 7 * mm, y0 + 6.5 * mm, f"LUDIPEK {sede} {inventario}".strip() + " · pegar al guardar el conteo")
         c.setFillColorRGB(0, 0, 0)
         if pos == cols * filas - 1:
             c.showPage()
