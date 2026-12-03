@@ -13,6 +13,7 @@ import asyncio
 import calendar
 import inspect
 import os
+import re
 from datetime import date, datetime, timedelta
 
 import pandas as pd
@@ -36,12 +37,40 @@ ESTADOS = {
 
 PROMPT_PL = (
     "Actúa como especialista en comercio exterior. Extrae los datos del packing list adjunto y devuelve SOLO un JSON válido. "
-    "Si el documento separa la mercadería por contenedor, entrega un elemento por contenedor. "
+    "CONTENEDOR: solo números de contenedor ISO 6346 (4 letras + 7 números, ej. MSKU1234567). El nombre del barco, la nave, "
+    "el viaje (V.xxx), el BL o el booking NO son contenedores: si el documento no trae un número de contenedor, deja "
+    "'contenedor' vacío. Si separa la mercadería por contenedor, entrega un elemento por contenedor. "
+    "ORDEN: copia la referencia de orden tal como aparece (PO, OC, Order No.). "
+    "CANTIDADES: 'cajas' = cartones/cajas; 'multiplo' = unidades por caja SOLO si el documento lo dice explícitamente "
+    "(si no, 0); 'unidades' = total de unidades SOLO si el documento lo dice explícitamente (si no, 0). No multipliques tú. "
     "Si no trae lote explícito pon 'S/L' en lote y las fechas solo en vencimiento (DD-MM-YYYY); nunca una fecha como lote. "
-    'Formato: {"proveedor": "", "orden": "número de OC/PO", "referencia_pl": "número de PL o invoice", "eta": "DD-MM-YYYY o vacío", '
-    '"contenedores": [{"contenedor": "4 letras + 7 números", "lineas": [{"sku": "", "descripcion": "", "lote": "S/L", '
-    '"vencimiento": "", "cajas": 0, "multiplo": 1, "unidades": 0}]}]}'
+    'Formato: {"proveedor": "", "orden": "", "referencia_pl": "número de PL o invoice", "eta": "DD-MM-YYYY o vacío", '
+    '"contenedores": [{"contenedor": "", "lineas": [{"sku": "", "descripcion": "", "lote": "S/L", '
+    '"vencimiento": "", "cajas": 0, "multiplo": 0, "unidades": 0}]}]}'
 )
+
+RE_CONTENEDOR = re.compile(r"[A-Z]{4}\d{7}")
+
+
+def contenedor_normal(txt) -> str:
+    """El número de contenedor dentro del texto (sin espacios ni guiones), o '' si no hay uno válido."""
+    t = re.sub(r"[\s\-_./]", "", str(txt or "").upper())
+    m = RE_CONTENEDOR.search(t)
+    return m.group(0) if m else ""
+
+
+def digito_control_ok(cont: str) -> bool:
+    """Dígito de control ISO 6346 (el último número). Un error de tipeo casi siempre lo rompe."""
+    if not re.fullmatch(r"[A-Z]{4}\d{7}", cont or ""):
+        return False
+    valores, v = {}, 10
+    for letra in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
+        if v % 11 == 0:
+            v += 1
+        valores[letra] = v
+        v += 1
+    total = sum((valores[c] if c.isalpha() else int(c)) * (2 ** i) for i, c in enumerate(cont[:10]))
+    return (total % 11) % 10 == int(cont[10])
 
 
 def _fecha_iso(txt):
@@ -561,14 +590,60 @@ class LlegadasModulo:
 
     # ================================================================== cargar PL (Ricci, antes de la liberación)
     def _cargar_pl(self):
-        estado = {"grupos": [], "archivo": None}
+        """Carga del PL con tres controles: contenedor válido (ISO 6346), unidades según la maestra y OC de NetSuite."""
+        estado = {"grupos": [], "archivo": None, "oc_info": None, "correcciones": []}
         campo = lambda label, ancho: ft.TextField(label=label, dense=True, width=ancho, bgcolor=UI["input"], color=UI["texto"],
                                                   border_color=UI["borde"], focused_border_color=UI["acento"],
                                                   text_style=ft.TextStyle(size=12))
-        t_oc, t_cont, t_ref = campo("OC *", 120), campo("Contenedor *", 170), campo("N° PL / invoice", 150)
+        t_oc, t_cont, t_ref = campo("OC de NetSuite *", 150), campo("Contenedor *", 170), campo("N° PL / invoice", 150)
         t_prov, t_eta = campo("Proveedor", 240), campo("ETA (DD-MM-AAAA)", 150)
         lbl = _t("", 12, UI["texto_2"])
+        fila_oc = ft.Row(spacing=6, wrap=True, run_spacing=6)
+        avisos = ft.Column(spacing=4, tight=True)
         resumen = ft.Column(spacing=4, tight=True)
+        forzar = ft.Checkbox(label="Guardar igual: no es un contenedor (carga suelta o guía)", value=False, visible=False,
+                             label_style=ft.TextStyle(size=11.5, color=UI["texto_2"]))
+
+        def total_pl():
+            return sum(_entero(x.get("unidades")) for g in estado["grupos"] for x in g["lineas"])
+
+        def aviso(texto, color):
+            avisos.controls.append(ft.Container(
+                padding=ft.Padding.symmetric(horizontal=10, vertical=6), border_radius=6,
+                bgcolor=ft.Colors.with_opacity(0.12, color), border=ft.Border(left=ft.BorderSide(3, color)),
+                content=_t(texto, 11.5)))
+
+        def revisar(e=None):
+            """Vuelve a pintar los avisos con lo que hay en pantalla."""
+            avisos.controls = []
+            conts = [g["contenedor"] for g in estado["grupos"]] if len(estado["grupos"]) > 1 else [(t_cont.value or "")]
+            malos = []
+            for c in conts:
+                n = contenedor_normal(c)
+                if not n:
+                    malos.append(c or "(vacío)")
+                elif not digito_control_ok(n):
+                    aviso(f"⚠ {n}: el dígito de control no calza. Revise si hay un número cambiado.", UI["alerta"])
+            if malos:
+                aviso("✖ Contenedor no válido: " + ", ".join(malos) + ". Debe ser 4 letras + 7 números (ej. MSKU1234567), "
+                      "nunca el nombre del barco ni el viaje. Búsquelo en el BL o en el correo de Ricci.", UI["peligro"])
+            forzar.visible = bool(malos)
+            for c in estado["correcciones"][:8]:
+                aviso("↺ " + c, UI["acento"])
+            if len(estado["correcciones"]) > 8:
+                aviso(f"↺ … y {len(estado['correcciones']) - 8} líneas más recalculadas con la maestra.", UI["acento"])
+            info = estado["oc_info"]
+            tot = total_pl()
+            if info and info.get("unidades") and tot:
+                dif = (tot - float(info["unidades"])) / float(info["unidades"])
+                if abs(dif) > 0.10:
+                    aviso(f"⚠ El PL suma {_miles(tot)} UN y la OC {info.get('tranid') or info.get('numero_oc')} en NetSuite tiene "
+                          f"{_miles(info['unidades'])} UN ({dif:+.0%}). Revise cajas y unidades por caja antes de guardar "
+                          "(si la OC trae varios contenedores, es normal que este PL sea solo una parte).", UI["alerta"])
+                else:
+                    aviso(f"✔ Unidades consistentes con la OC {info.get('tranid') or info.get('numero_oc')} de NetSuite "
+                          f"({_miles(tot)} de {_miles(info['unidades'])} UN).", UI["exito"])
+            self._update()
 
         def pintar():
             resumen.controls = []
@@ -578,14 +653,15 @@ class LlegadasModulo:
                                            12.5, peso=ft.FontWeight.W_600))
                 for x in g["lineas"][:6]:
                     resumen.controls.append(_t(f"   {x.get('sku')} · {str(x.get('descripcion') or '')[:34]} · lote {x.get('lote') or 'S/L'}"
-                                               f" · {_entero(x.get('cajas'))} cj · {_miles(_entero(x.get('unidades')))} UN", 11.5, UI["texto_2"]))
+                                               f" · {_entero(x.get('cajas'))} cj × {x.get('multiplo')} = {_miles(_entero(x.get('unidades')))} UN",
+                                               11.5, UI["texto_2"]))
                 if len(g["lineas"]) > 6:
                     resumen.controls.append(_t(f"   … {len(g['lineas']) - 6} líneas más", 11.5, UI["texto_3"]))
             varios = len(estado["grupos"]) > 1
             t_cont.disabled = varios
             if varios:
                 t_cont.value = ", ".join(g.get("contenedor") or "?" for g in estado["grupos"])
-            self._update()
+            revisar()
 
         def normalizar(lineas):
             out = []
@@ -594,13 +670,88 @@ class LlegadasModulo:
                 if not sku:
                     continue
                 cajas = _entero(x.get("cajas") or x.get("cajas_esperadas"))
-                mult = max(1, _entero(x.get("multiplo") or x.get("multiplo_empaque"), 1))
-                un = _entero(x.get("unidades") or x.get("unidades_esperadas")) or cajas * mult
+                mult = _entero(x.get("multiplo") or x.get("multiplo_empaque"), 0)
+                un = _entero(x.get("unidades") or x.get("unidades_esperadas"))
                 lote = str(x.get("lote") or x.get("lote_sugerido") or "S/L").strip().upper() or "S/L"
                 out.append({"sku": sku, "descripcion": str(x.get("descripcion") or "").strip(), "lote": lote,
                             "vencimiento": str(x.get("vencimiento") or x.get("vencimiento_sugerido_cl") or "").strip() or None,
                             "cajas": cajas, "multiplo": mult, "unidades": un})
             return out
+
+        def con_maestra():
+            """Unidades por caja de la maestra: corrige las líneas donde el PL no calza (ej. 462 cj × 400)."""
+            estado["correcciones"] = []
+            skus = sorted({x["sku"] for g in estado["grupos"] for x in g["lineas"]})
+            try:
+                mult = dict(supabase.rpc("wms_multiplos_sku", {"p_skus": skus}).execute().data or {}) if skus else {}
+            except Exception:
+                mult = {}
+            for g in estado["grupos"]:
+                for x in g["lineas"]:
+                    m = int(mult.get(x["sku"]) or 0)
+                    cajas, un = x["cajas"], x["unidades"]
+                    if m > 1 and cajas > 0:
+                        esperado = cajas * m
+                        if un and un != esperado:
+                            estado["correcciones"].append(f"{x['sku']}: el PL dice {_miles(un)} UN ({cajas} cj); con la maestra "
+                                                          f"(caja = {m}) son {_miles(esperado)} UN. Se usa la maestra.")
+                        x["multiplo"], x["unidades"] = m, esperado
+                    else:
+                        x["multiplo"] = x["multiplo"] or (un // cajas if cajas and un else 1) or 1
+                        x["unidades"] = un or cajas * x["multiplo"]
+
+        def elegir_oc(o):
+            t_oc.value = str(o.get("tranid") or o.get("numero_oc"))
+            estado["oc_info"] = o
+            pintar_sugerencias(estado.get("sugerencias") or [])
+            revisar()
+
+        def pintar_sugerencias(lista):
+            estado["sugerencias"] = lista
+            fila_oc.controls = []
+            if not lista:
+                return
+            fila_oc.controls.append(_t("OC de NetSuite sugeridas:", 11.5, UI["texto_2"]))
+            for o in lista[:4]:
+                elegida = str(t_oc.value or "").strip() == str(o.get("tranid") or o.get("numero_oc"))
+                fila_oc.controls.append(ft.Container(
+                    padding=ft.Padding.symmetric(horizontal=10, vertical=5), border_radius=14, ink=True,
+                    bgcolor=ft.Colors.with_opacity(0.22 if elegida else 0.08, UI["acento"]),
+                    border=ft.Border.all(1, UI["acento"] if elegida else UI["borde"]),
+                    tooltip=f"{o.get('proveedor') or ''} · {o.get('motivo') or ''}",
+                    on_click=lambda e, x=o: elegir_oc(x),
+                    content=_t(f"OC {o.get('tranid') or o.get('numero_oc')} · {_miles(o.get('unidades'))} UN"
+                               + (" · abierta" if o.get("abierta") else ""), 11.5, peso=ft.FontWeight.W_600 if elegida else None)))
+
+        def buscar_oc(texto_ref):
+            """Si lo leído no es un número de OC de NetSuite, sugiere la OC por referencia, proveedor y unidades."""
+            try:
+                lista = list(supabase.rpc("wms_oc_sugerir", {"p_texto": texto_ref, "p_proveedor": t_prov.value or "",
+                                                             "p_unidades": total_pl() or None}).execute().data or [])
+            except Exception:
+                lista = []
+            pintar_sugerencias(lista)
+            leido = str(t_oc.value or "").strip()
+            exacta = next((o for o in lista if leido and leido in (str(o.get("tranid")), str(o.get("numero_oc")))), None)
+            if exacta:
+                estado["oc_info"] = exacta
+            elif lista and float(lista[0].get("puntaje") or 0) >= 8:
+                elegir_oc(lista[0])          # coincidencia clara: se propone sola (se puede cambiar)
+            else:
+                estado["oc_info"] = None
+
+        def oc_cambiada(e=None):
+            leido = str(t_oc.value or "").strip()
+            estado["oc_info"] = next((o for o in estado.get("sugerencias") or []
+                                      if leido in (str(o.get("tranid")), str(o.get("numero_oc")))), None)
+            if estado["oc_info"] is None and leido:
+                buscar_oc(leido)
+            pintar_sugerencias(estado.get("sugerencias") or [])
+            revisar()
+
+        t_oc.on_blur = oc_cambiada
+        t_oc.on_submit = oc_cambiada
+        t_cont.on_change = revisar
 
         async def leer_pdf(ruta):
             if self.recepcion is None or not hasattr(self.recepcion, "ia_leer_documento"):
@@ -617,18 +768,29 @@ class LlegadasModulo:
                 lbl.value = f"No se pudo leer el PDF: {ex}"
                 self._update()
                 return
-            grupos = [{"contenedor": str(g.get("contenedor") or "").strip().upper().replace(" ", ""),
+            grupos = [{"contenedor": contenedor_normal(g.get("contenedor")), "leido": str(g.get("contenedor") or ""),
                        "lineas": normalizar(g.get("lineas"))} for g in (d.get("contenedores") or [])]
             if not grupos and d.get("lineas"):
-                grupos = [{"contenedor": str(d.get("contenedor_referencia") or "").strip().upper(), "lineas": normalizar(d.get("lineas"))}]
-            estado["grupos"], estado["archivo"] = [g for g in grupos if g["lineas"]], os.path.basename(ruta)
-            t_oc.value = t_oc.value or str(d.get("orden") or "").strip()
+                grupos = [{"contenedor": contenedor_normal(d.get("contenedor_referencia")), "leido": "", "lineas": normalizar(d.get("lineas"))}]
+            grupos = [g for g in grupos if g["lineas"]]
+            if len(grupos) > 1 and len({g["contenedor"] for g in grupos}) == 1:      # mismo contenedor repetido: se juntan
+                grupos = [{"contenedor": grupos[0]["contenedor"], "leido": grupos[0]["leido"],
+                           "lineas": [x for g in grupos for x in g["lineas"]]}]
+            estado["grupos"], estado["archivo"] = grupos, os.path.basename(ruta)
+            ref_orden = str(d.get("orden") or "").strip()
             t_ref.value = t_ref.value or str(d.get("referencia_pl") or "").strip()
             t_prov.value = t_prov.value or str(d.get("proveedor") or "").strip()
             t_eta.value = t_eta.value or str(d.get("eta") or "").strip()
-            if len(estado["grupos"]) == 1:
-                t_cont.value = estado["grupos"][0]["contenedor"] or t_cont.value
-            lbl.value = "Revise los datos antes de guardar." if estado["grupos"] else "La IA no encontró líneas en el PDF."
+            if len(grupos) == 1:
+                t_cont.value = grupos[0]["contenedor"] or t_cont.value
+            con_maestra()
+            t_oc.value = t_oc.value or (ref_orden if re.fullmatch(r"(OC|PO)?\s*\d{3,6}", ref_orden.upper()) else "")
+            buscar_oc(" ".join(x for x in (ref_orden, t_ref.value, estado["archivo"]) if x))
+            leidos_malos = [g["leido"] for g in grupos if g["leido"] and not g["contenedor"]]
+            lbl.value = ("Revise los datos antes de guardar."
+                         + (f" La IA leyó «{', '.join(leidos_malos)}» como contenedor, pero no lo es." if leidos_malos else "")
+                         + (f" Referencia de orden en el PL: {ref_orden}." if ref_orden and ref_orden != t_oc.value else "")
+                         if grupos else "La IA no encontró líneas en el PDF.")
             pintar()
 
         async def leer_excel(ruta):
@@ -641,13 +803,15 @@ class LlegadasModulo:
                 if "contenedor" in df.columns:
                     grupos = {}
                     for f in filas:
-                        grupos.setdefault(str(f.get("contenedor") or "").strip().upper().replace(" ", ""), []).append(f)
+                        grupos.setdefault(contenedor_normal(f.get("contenedor")), []).append(f)
                     estado["grupos"] = [{"contenedor": k, "lineas": normalizar(v)} for k, v in grupos.items()]
                 else:
-                    estado["grupos"] = [{"contenedor": (t_cont.value or "").strip().upper(), "lineas": normalizar(filas)}]
+                    estado["grupos"] = [{"contenedor": contenedor_normal(t_cont.value), "lineas": normalizar(filas)}]
                 estado["archivo"] = os.path.basename(ruta)
                 if len(estado["grupos"]) == 1 and estado["grupos"][0]["contenedor"]:
                     t_cont.value = estado["grupos"][0]["contenedor"]
+                con_maestra()
+                buscar_oc(" ".join(x for x in (t_oc.value, t_ref.value, estado["archivo"]) if x))
                 lbl.value = "Revise los datos antes de guardar."
             except Exception as ex:
                 lbl.value = f"No se pudo leer el Excel: {ex}"
@@ -656,13 +820,15 @@ class LlegadasModulo:
         def guardar(e):
             oc = (t_oc.value or "").strip()
             if not oc:
-                self._notificar("Indique la OC.", "#D97706")
+                self._notificar("Indique la OC de NetSuite (o elija una de las sugeridas).", "#D97706")
                 return
             grupos = estado["grupos"] or [{"contenedor": "", "lineas": []}]
             if len(grupos) == 1:
-                grupos[0]["contenedor"] = (t_cont.value or "").strip().upper().replace(" ", "")
+                escrito = (t_cont.value or "").strip().upper()
+                grupos[0]["contenedor"] = contenedor_normal(escrito) or (re.sub(r"\s+", "", escrito) if forzar.value else "")
             if any(not g["contenedor"] for g in grupos):
-                self._notificar("Falta el número de contenedor.", "#D97706")
+                revisar()
+                self._notificar("Falta un número de contenedor válido (4 letras + 7 números).", "#D97706")
                 return
             eta = _fecha_iso(t_eta.value) if (t_eta.value or "").strip() else None
             ok = 0
@@ -689,15 +855,16 @@ class LlegadasModulo:
 
         self._dialogo("Cargar PL informado (antes de la agenda)", ft.Column([
             _t("Ricci informa el packing list antes de la liberación: cárguelo aquí y el contenedor queda «Por agendar». "
-               "Cuando la OC esté cargada en Recepción, el celular verá este PL al elegir el contenedor.", 12, UI["texto_2"]),
+               "El WMS revisa el contenedor, recalcula las unidades con la maestra y sugiere la OC de NetSuite.", 12, UI["texto_2"]),
             ft.Row([ui_boton("PDF del PL (IA)", ft.Icons.AUTO_FIX_HIGH_ROUNDED, lambda e: elegir(["pdf"], leer_pdf), "secundario"),
                     ui_boton("Excel", ft.Icons.TABLE_VIEW_ROUNDED, lambda e: elegir(["xlsx", "xls", "csv"], leer_excel), "secundario")],
                    spacing=8),
             ft.Row([t_oc, t_cont, t_ref], spacing=8, wrap=True),
+            fila_oc,
             ft.Row([t_prov, t_eta], spacing=8, wrap=True),
-            lbl, resumen,
+            lbl, avisos, forzar, resumen,
         ], spacing=10, tight=True, scroll=ft.ScrollMode.AUTO),
-            [ui_boton("Cancelar", None, self._cerrar, "texto"), ui_boton("Guardar PL", ft.Icons.SAVE_ROUNDED, guardar)], 700, 520)
+            [ui_boton("Cancelar", None, self._cerrar, "texto"), ui_boton("Guardar PL", ft.Icons.SAVE_ROUNDED, guardar)], 720, 560)
 
     async def _elegir_archivo(self, exts, al_tener_ruta, lbl=None):
         """Selector de archivo que funciona en escritorio y en la web (Render): bytes, ruta local o subida."""

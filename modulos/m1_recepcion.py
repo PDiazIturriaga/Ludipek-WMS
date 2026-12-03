@@ -4237,11 +4237,16 @@ class RecepcionModulo:
 
                 def _guardar_pl_por_contenedor(numero_oc_pl, asn_pl, mapeo_sku=None):
                     """Una OC puede traer varios contenedores: cada PL queda guardado por contenedor (script 48)."""
-                    cont_pl = str(datos.get("contenedor_referencia") or (txt_contenedor.value or "")).strip().upper()
-                    if cont_pl in ("NONE", "NULL", "CODIGO"):
-                        cont_pl = ""
+                    # Solo números de contenedor reales (4 letras + 7 números): nunca el barco, el viaje ni el BL
+                    cont_pl = ""
+                    for candidato in (datos.get("contenedor_referencia"), txt_contenedor.value):
+                        m_cont = re.search(r"[A-Z]{4}\d{7}", re.sub(r"[\s\-_./]", "", str(candidato or "").upper()))
+                        if m_cont:
+                            cont_pl = m_cont.group(0)
+                            break
                     if not numero_oc_pl or not cont_pl:
-                        return " (PL no guardado por contenedor: falta el N° de contenedor; escríbalo en «Contenedor / Guía» y vuelva a cargar)"
+                        return (" (PL no guardado por contenedor: no hay un N° de contenedor válido (4 letras + 7 números); "
+                                "escríbalo en «Contenedor / Guía» y vuelva a cargar, o cárguelo en Llegadas › Cargar PL)")
                     lineas_pl = []
                     for sku_ia, info in mapa_skus.items():
                         clave_n = sku_ia.replace("-", "").replace(" ", "")
