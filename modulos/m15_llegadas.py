@@ -1,13 +1,21 @@
 """
 LUDIPEK WMS · Llegadas de contenedores (script 82).
-Módulo propio, separado de Recepción:
-  1. Calendario de llegadas: cada día con los contenedores que llegan (hora · contenedor · OC). Clic en un
-     contenedor muestra su OC (NetSuite), el PL contra lo recibido y permite reprogramar o cancelar la cita.
+Módulo propio, separado de Recepción. Sigue el orden real de cada contenedor:
+  PL informado (Ricci, antes de la liberación) → Agendado (Marco da fecha y hora) → Recepcionado (el WMS
+  marca el día y la hora al escanear el primer pallet).
+  1. Calendario de llegadas: arriba los PL informados por agendar (con "Cargar PL" y "Agendar"); en el
+     calendario cada contenedor en su día de cita o, si ya llegó, en el día que se recepcionó. Clic en un
+     contenedor: su OC (NetSuite), la línea de tiempo y el PL contra lo recibido.
   2. Agenda y reportes: el panel de recepciones (agendar desde el correo, lo recibido, lo esperado y el
      reporte automático), el mismo que antes estaba dentro de Recepción.
 """
+import asyncio
 import calendar
+import inspect
+import os
 from datetime import date, datetime, timedelta
+
+import pandas as pd
 
 import flet as ft
 from dependencias import (supabase, UI, ui_boton, ui_tarjeta, ui_tabla, ui_kpi, notificar_global,
@@ -19,11 +27,38 @@ DIAS = ["Lu", "Ma", "Mi", "Ju", "Vi", "Sá", "Do"]
 
 # Estado de la llegada: color + texto (nunca solo color)
 ESTADOS = {
+    "POR_AGENDAR": ("#94A3B8", "PL informado · por agendar"),
     "PROGRAMADO": ("#38BDF8", "Programado"),
     "HOY": ("#A78BFA", "Llega hoy"),
     "ATRASADO": ("#d03b3b", "Atrasado"),
-    "LLEGO": ("#0ca30c", "Llegó"),
+    "LLEGO": ("#0ca30c", "Recepcionado"),
 }
+
+PROMPT_PL = (
+    "Actúa como especialista en comercio exterior. Extrae los datos del packing list adjunto y devuelve SOLO un JSON válido. "
+    "Si el documento separa la mercadería por contenedor, entrega un elemento por contenedor. "
+    "Si no trae lote explícito pon 'S/L' en lote y las fechas solo en vencimiento (DD-MM-YYYY); nunca una fecha como lote. "
+    'Formato: {"proveedor": "", "orden": "número de OC/PO", "referencia_pl": "número de PL o invoice", "eta": "DD-MM-YYYY o vacío", '
+    '"contenedores": [{"contenedor": "4 letras + 7 números", "lineas": [{"sku": "", "descripcion": "", "lote": "S/L", '
+    '"vencimiento": "", "cajas": 0, "multiplo": 1, "unidades": 0}]}]}'
+)
+
+
+def _fecha_iso(txt):
+    t = str(txt or "").strip()
+    for fmt in ("%d-%m-%Y", "%d/%m/%Y", "%Y-%m-%d", "%d.%m.%Y"):
+        try:
+            return datetime.strptime(t[:10], fmt).date().isoformat()
+        except ValueError:
+            pass
+    return None
+
+
+def _entero(v, defecto=0):
+    try:
+        return int(round(float(str(v).replace(",", "."))))
+    except (TypeError, ValueError):
+        return defecto
 
 
 def _t(txt, size=12, color=None, peso=None):
@@ -74,9 +109,13 @@ def leer_llegadas(page, desde: date, hasta: date) -> list:
 
 
 class LlegadasModulo:
-    def __init__(self, page: ft.Page, panel_recepciones=None):
+    def __init__(self, page: ft.Page, panel_recepciones=None, recepcion=None):
         self.page = page
         self.panel_recepciones = panel_recepciones
+        self.recepcion = recepcion           # para leer el PDF del PL con la misma IA de Recepción
+        self._picker = None
+        self._al_archivo = None
+        self._nombre_subida = ""
         hoy = date.today()
         self.anio, self.mes = hoy.year, hoy.month
         self.citas = []
@@ -93,6 +132,12 @@ class LlegadasModulo:
         self.k_hoy, self.k_hoy_d = ft.Text("0"), _t("", 11, UI["texto_3"])
         self.k_prox, self.k_prox_d = ft.Text("0"), _t("próximos 7 días", 11, UI["texto_3"])
         self.k_atr, self.k_atr_d = ft.Text("0"), _t("pasó la cita y no llegan", 11, UI["texto_3"])
+        self.k_pa, self.k_pa_d = ft.Text("0"), _t("PL informado, falta la cita", 11, UI["texto_3"])
+        self.tabla_pa = ft.DataTable(
+            heading_row_height=38, data_row_min_height=40, data_row_max_height=52,
+            columns=[_col("Contenedor"), _col("OC"), _col("Proveedor"), _col("PL"), _col("Unidades", True), _col("Informado"),
+                     _col("ETA"), _col("")], rows=[])
+        self.txt_vacio_pa = _t("No hay PL informados pendientes de agenda.", 12.5, UI["texto_2"])
         self.grilla = ft.Column(spacing=4, tight=True)
         self.tabla = ft.DataTable(
             heading_row_height=38, data_row_min_height=40, data_row_max_height=52, show_checkbox_column=False,
@@ -114,20 +159,28 @@ class LlegadasModulo:
                         ui_boton("Hoy", None, lambda e: self._ir_hoy(), "texto"),
                     ], spacing=4, tight=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
                     ft.Row([self.txt_buscar,
-                            ui_boton("Agendar contenedores", ft.Icons.EVENT_AVAILABLE_OUTLINED, lambda e: self._agendar()),
+                            ui_boton("Cargar PL", ft.Icons.UPLOAD_FILE_ROUNDED, lambda e: self._cargar_pl()),
+                            ui_boton("Agenda de Marco", ft.Icons.EVENT_AVAILABLE_OUTLINED, lambda e: self._agendar(), "secundario"),
                             ui_boton("Actualizar", ft.Icons.REFRESH_ROUNDED, lambda e: self.refrescar(), "secundario")],
                            spacing=8, wrap=True, run_spacing=8),
                 ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN, wrap=True, run_spacing=8,
                    vertical_alignment=ft.CrossAxisAlignment.CENTER),
             ),
             ft.ResponsiveRow([
+                ui_kpi(self.k_pa, "Por agendar", ft.Icons.PENDING_ACTIONS_ROUNDED, ESTADOS["POR_AGENDAR"][0], self.k_pa_d),
                 ui_kpi(self.k_hoy, "Llegan hoy", ft.Icons.TODAY_ROUNDED, ESTADOS["HOY"][0], self.k_hoy_d),
                 ui_kpi(self.k_prox, "Por llegar", ft.Icons.LOCAL_SHIPPING_OUTLINED, ESTADOS["PROGRAMADO"][0], self.k_prox_d),
                 ui_kpi(self.k_atr, "Atrasados", ft.Icons.REPORT_PROBLEM_OUTLINED, ESTADOS["ATRASADO"][0], self.k_atr_d),
                 ui_kpi(self.k_mes, "Contenedores del mes", ft.Icons.CALENDAR_MONTH_OUTLINED, UI["acento"], self.k_mes_d),
             ], spacing=12, run_spacing=12),
-            ui_tarjeta(ft.Column([leyenda, self.grilla], spacing=10, tight=True), titulo="Calendario de llegada de contenedores",
-                       subtitulo="Clic en un contenedor para ver su OC, el packing list y lo recibido; clic en el día para ver todos",
+            ui_tarjeta(ft.Column([ui_tabla(self.tabla_pa, 300), self.txt_vacio_pa], spacing=8, tight=True),
+                       titulo="1 · PL informados por agendar",
+                       subtitulo="Ricci informa el PL antes de la liberación: se carga aquí con «Cargar PL». Cuando Marco da la "
+                                 "hora, «Agendar» (o pegue su correo en «Agenda de Marco»).",
+                       icono=ft.Icons.PENDING_ACTIONS_ROUNDED),
+            ui_tarjeta(ft.Column([leyenda, self.grilla], spacing=10, tight=True), titulo="2 · Calendario de llegada de contenedores",
+                       subtitulo="Agendados en su día de cita; los recepcionados, en el día que el WMS escaneó el primer pallet. "
+                                 "Clic en un contenedor para ver su OC, la línea de tiempo y el PL contra lo recibido.",
                        icono=ft.Icons.CALENDAR_MONTH_OUTLINED),
             ui_tarjeta(ft.Column([ui_tabla(self.tabla, 420), self.txt_vacio], spacing=8, tight=True),
                        titulo="Contenedores del mes", icono=ft.Icons.VIEW_LIST_ROUNDED),
@@ -204,9 +257,27 @@ class LlegadasModulo:
         hoy = date.today()
         self.lbl_mes.value = f"{MESES[self.mes - 1]} {self.anio}"
         todas = self._filtradas()
-        del_mes = [c for c in todas if ini.isoformat() <= str(c.get("fecha_cita"))[:10] <= fin.isoformat()]
-        hoy_l = [c for c in todas if str(c.get("fecha_cita"))[:10] == hoy.isoformat()]
-        prox = [c for c in todas if c.get("estado") == "PROGRAMADO" and str(c.get("fecha_cita"))[:10] <= (hoy + timedelta(days=7)).isoformat()]
+        por_agendar = [c for c in todas if c.get("estado") == "POR_AGENDAR"]
+        todas = [c for c in todas if c.get("estado") != "POR_AGENDAR"]
+        del_mes = [c for c in todas if ini.isoformat() <= str(c.get("fecha"))[:10] <= fin.isoformat()]
+        hoy_l = [c for c in todas if str(c.get("fecha"))[:10] == hoy.isoformat()]
+        prox = [c for c in todas if c.get("estado") == "PROGRAMADO" and str(c.get("fecha"))[:10] <= (hoy + timedelta(days=7)).isoformat()]
+        self.k_pa.value = str(len(por_agendar))
+        self.k_pa_d.value = (f"{_miles(sum(int(c.get('unidades_pl') or 0) for c in por_agendar))} UN en PL · falta la cita"
+                             if por_agendar else "PL informado, falta la cita")
+        self.tabla_pa.rows = [ft.DataRow(
+            on_select_change=lambda e, x=c: self._detalle(x),
+            cells=[
+                ft.DataCell(_t(c.get("contenedor"), 12.5, UI["acento"], ft.FontWeight.W_700)),
+                ft.DataCell(_t(texto_ocs(c), 12)),
+                ft.DataCell(_t(str(c.get("proveedor") or "—")[:28], 12, UI["texto_2"])),
+                ft.DataCell(_t(c.get("referencia") or "—", 12, UI["texto_2"])),
+                ft.DataCell(_t(_miles(c.get("unidades_pl")) if c.get("unidades_pl") else "—", 12)),
+                ft.DataCell(_t(_fecha(c.get("pl_informado_en"))[:10], 12, UI["texto_2"])),
+                ft.DataCell(_t(_fecha(c.get("eta")) if c.get("eta") else "—", 12, UI["texto_2"])),
+                ft.DataCell(ui_boton("Agendar", ft.Icons.EVENT_AVAILABLE_OUTLINED, lambda e, x=c: self._agendar_uno(x), "texto")),
+            ]) for c in por_agendar]
+        self.txt_vacio_pa.visible = not por_agendar
         atr = [c for c in todas if c.get("estado") == "ATRASADO"]
         self.k_hoy.value = str(len(hoy_l))
         llegaron = sum(1 for c in hoy_l if c.get("estado") == "LLEGO")
@@ -219,12 +290,12 @@ class LlegadasModulo:
         self.k_mes_d.value = f"{sum(1 for c in del_mes if c.get('estado') == 'LLEGO')} llegaron"
         por_dia = {}
         for c in del_mes:
-            por_dia.setdefault(str(c.get("fecha_cita"))[:10], []).append(c)
+            por_dia.setdefault(str(c.get("fecha"))[:10], []).append(c)
         self._pintar_grilla(por_dia)
         self.tabla.rows = [ft.DataRow(
             on_select_change=lambda e, x=c: self._detalle(x),
             cells=[
-                ft.DataCell(_t(_fecha(c.get("fecha_cita")), 12)),
+                ft.DataCell(_t(_fecha(c.get("fecha")), 12)),
                 ft.DataCell(_t(c.get("hora_cita") or "—", 12, peso=ft.FontWeight.W_600)),
                 ft.DataCell(_t(c.get("contenedor"), 12.5, UI["acento"], ft.FontWeight.W_700)),
                 ft.DataCell(_t(texto_ocs(c), 12)),
@@ -239,7 +310,7 @@ class LlegadasModulo:
     def _chip_estado(self, c):
         color, nombre = ESTADOS.get(c.get("estado"), (UI["texto_2"], c.get("estado") or ""))
         if c.get("estado") == "LLEGO" and c.get("llego_en"):
-            nombre = f"Llegó {formatear_fecha_hora_chile(c.get('llego_en'))[-5:]}"
+            nombre = f"Recepcionado {formatear_fecha_hora_chile(c.get('llego_en'))[-5:]}"
         return _chip(nombre, color)
 
     def _pintar_grilla(self, por_dia):
@@ -260,7 +331,7 @@ class LlegadasModulo:
                         ink=True, on_click=lambda e, x=c: self._detalle(x),
                         tooltip=f"{nombre} · {c.get('contenedor')} · {texto_ocs(c, 80)} · {c.get('proveedor') or ''}",
                         content=ft.Column([
-                            ft.Text(f"{c.get('hora_cita') or '--:--'}  {c.get('contenedor')}", size=10.5, color=UI["texto"],
+                            ft.Text(f"{(formatear_fecha_hora_chile(c.get('llego_en'))[-5:] if c.get('estado') == 'LLEGO' and c.get('llego_en') else c.get('hora_cita')) or '--:--'}  {c.get('contenedor')}", size=10.5, color=UI["texto"],
                                     weight=ft.FontWeight.W_600, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
                             ft.Text(texto_ocs(c, 30), size=10, color=UI["texto_2"], max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
                         ], spacing=0, tight=True)))
@@ -312,16 +383,38 @@ class LlegadasModulo:
 
     def _detalle(self, c):
         """La OC del contenedor: datos de NetSuite y, por OC, el PL del contenedor contra lo recibido."""
+        def paso(hecho, titulo, valor, nota=""):
+            return ft.Row([
+                ft.Icon(ft.Icons.CHECK_CIRCLE_ROUNDED if hecho else ft.Icons.RADIO_BUTTON_UNCHECKED_ROUNDED, size=18,
+                        color=ESTADOS["LLEGO"][0] if hecho else UI["texto_3"]),
+                ft.Column([_t(titulo, 12.5, peso=ft.FontWeight.W_600),
+                           _t(valor + (f"  ·  {nota}" if nota else ""), 12, UI["texto_2"])], spacing=0, tight=True),
+            ], spacing=8)
+
+        atraso = c.get("dias_atraso_cita")
         bloques = [
-            ft.Row([self._chip_estado(c), _t(f"Cita {_fecha(c.get('fecha_cita'))} {c.get('hora_cita') or ''}", 13, peso=ft.FontWeight.W_600),
-                    _t(f"PL {c.get('referencia')}" if c.get("referencia") else "", 12, UI["texto_2"]),
+            ft.Row([self._chip_estado(c), _t(f"PL {c.get('referencia')}" if c.get("referencia") else "", 12, UI["texto_2"]),
                     _t(f"Naviera {c.get('naviera')}" if c.get("naviera") else "", 12, UI["texto_2"])], spacing=12, wrap=True),
+            paso(c.get("pl_cargado"), "1 · PL informado (Ricci)",
+                 _fecha(c.get("pl_informado_en")) if c.get("pl_cargado") else "Sin PL cargado",
+                 (f"{_miles(c.get('unidades_pl'))} UN en {c.get('lineas_pl') or 0} líneas" if c.get("unidades_pl") else "")
+                 + (f" · ETA {_fecha(c.get('eta'))}" if c.get("eta") else "")),
+            paso(bool(c.get("fecha_cita")), "2 · Agendado (Marco)",
+                 f"{_fecha(c.get('fecha_cita'))} {c.get('hora_cita') or ''}".strip() if c.get("fecha_cita") else "Falta la cita",
+                 f"agendado el {_fecha(c.get('agendado_en'))[:10]}" if c.get("agendado_en") else ""),
+            paso(bool(c.get("llego_en")), "3 · Recepcionado en el CD (primer pallet escaneado)",
+                 formatear_fecha_hora_chile(c.get("llego_en")) if c.get("llego_en") else "Aún no llega",
+                 (f"{_miles(c.get('pallets_recibidos'))} pallets · {_miles(c.get('unidades_recibidas'))} UN"
+                  + (f" · último {formatear_fecha_hora_chile(c.get('ultimo_pallet_en'))[-5:]}" if c.get("ultimo_pallet_en") else "")
+                  + (f" · {atraso} día(s) después de la cita" if atraso and atraso > 0 else (" · el día de la cita" if atraso == 0 else ""))
+                  + (f" · {str(c.get('dias_pl_a_llegada')).replace('.', ',')} d desde el PL" if c.get("dias_pl_a_llegada") is not None else ""))
+                 if c.get("llego_en") else ""),
         ]
         if c.get("observacion"):
             bloques.append(_t(c.get("observacion"), 11.5, UI["texto_3"]))
         ocs = c.get("ocs") or []
         if not ocs:
-            bloques.append(_t("Este contenedor no tiene OC asociada. Agréguela al agendar (columna OC) o cargue su PL en Recepción.",
+            bloques.append(_t("Este contenedor no tiene OC asociada: cárguele el PL con «Cargar PL» o indique la OC al agendar.",
                               12.5, UI["alerta"]))
         for o in ocs:
             num = o.get("numero_oc")
@@ -365,7 +458,11 @@ class LlegadasModulo:
             else:
                 bloques.append(_t("Sin packing list cargado para este contenedor.", 12, UI["texto_3"]))
         acciones = [ui_boton("Cerrar", None, self._cerrar, "texto")]
-        if c.get("estado") != "LLEGO":
+        if c.get("estado") == "POR_AGENDAR":
+            acciones = [ui_boton("Quitar PL", ft.Icons.DELETE_OUTLINE_ROUNDED, lambda e: self._quitar_pl(c), "texto"),
+                        ui_boton("Agendar", ft.Icons.EVENT_AVAILABLE_OUTLINED, lambda e: (self._cerrar(), self._agendar_uno(c)),
+                                 "secundario")] + acciones
+        elif c.get("estado") != "LLEGO" and c.get("id"):
             acciones = [ui_boton("Cancelar cita", ft.Icons.EVENT_BUSY_ROUNDED, lambda e: self._cancelar(c), "texto"),
                         ui_boton("Reprogramar", ft.Icons.EDIT_CALENDAR_ROUNDED, lambda e: self._reprogramar(c), "secundario")] + acciones
         self._dialogo(f"Contenedor {c.get('contenedor')}", ft.Column(bloques, spacing=8, scroll=ft.ScrollMode.AUTO),
@@ -415,3 +512,250 @@ class LlegadasModulo:
             self._notificar("La agenda no está disponible.", "#D97706")
             return
         self.panel_recepciones._dialogo_agenda()
+
+    # ================================================================== agendar uno (cita de Marco)
+    def _agendar_uno(self, c):
+        hoy = date.today()
+        txt_f = ft.TextField(label="Fecha (DD-MM-AAAA)", value=hoy.strftime("%d-%m-%Y"), dense=True, width=180,
+                             bgcolor=UI["input"], color=UI["texto"], border_color=UI["borde"], text_style=ft.TextStyle(size=12))
+        txt_h = ft.TextField(label="Hora (HH:MM)", value="", dense=True, width=120, bgcolor=UI["input"], color=UI["texto"],
+                             border_color=UI["borde"], text_style=ft.TextStyle(size=12))
+        ocs = [o.get("numero_oc") for o in (c.get("ocs") or []) if o.get("numero_oc")]
+
+        def guardar(e):
+            f = _fecha_iso(txt_f.value)
+            if not f:
+                self._notificar("Fecha inválida: use DD-MM-AAAA.", "#D97706")
+                return
+            try:
+                res = supabase.rpc("wms_agenda_guardar", {
+                    "p_filas": [{"contenedor": c.get("contenedor"), "fecha_cita": f, "hora_cita": (txt_h.value or "").strip(),
+                                 "numero_oc": ocs[0] if ocs else "", "referencia": c.get("referencia") or "",
+                                 "proveedor": c.get("proveedor") or ""}],
+                    "p_bodega": obtener_bodega_activa(self.page),
+                    "p_usuario": str(getattr(self.page, "usuario_actual", "") or "PC"), "p_origen": "Agendado en Llegadas"}).execute().data or {}
+                self._cerrar()
+                self._notificar(f"{c.get('contenedor')} agendado el {_fecha(f)} {txt_h.value or ''}.".strip(), "#047857")
+                self.refrescar()
+            except Exception as ex:
+                self._notificar(f"No se pudo agendar: {str(getattr(ex, 'message', None) or ex).replace('WMS: ', '')}", "#B91C1C")
+        self._dialogo(f"Agendar {c.get('contenedor')}", ft.Column([
+            _t(f"{texto_ocs(c, 80)} · {c.get('proveedor') or ''}", 12.5, UI["texto_2"]),
+            ft.Row([txt_f, txt_h], spacing=10)], spacing=10, tight=True),
+            [ui_boton("Cancelar", None, self._cerrar, "texto"), ui_boton("Agendar", ft.Icons.SAVE_ROUNDED, guardar)], 420)
+
+    def _quitar_pl(self, c):
+        self._cerrar()
+
+        def ok(e):
+            try:
+                n = supabase.rpc("wms_pl_preaviso_eliminar", {"p_contenedor": c.get("contenedor")}).execute().data
+                self._cerrar()
+                self._notificar(f"PL de {c.get('contenedor')} quitado ({n} registro(s)).", "#047857")
+                self.refrescar()
+            except Exception as ex:
+                self._notificar(f"No se pudo quitar: {str(getattr(ex, 'message', None) or ex).replace('WMS: ', '')}", "#B91C1C")
+        self._dialogo("Quitar PL informado", _t(f"Se borra el PL del contenedor {c.get('contenedor')} ({texto_ocs(c, 80)}). "
+                                               "Úselo si no va a llegar o se cargó con el contenedor equivocado.", 13),
+                      [ui_boton("Volver", None, self._cerrar, "texto"), ui_boton("Quitar PL", None, ok, "peligro")], 460)
+
+    # ================================================================== cargar PL (Ricci, antes de la liberación)
+    def _cargar_pl(self):
+        estado = {"grupos": [], "archivo": None}
+        campo = lambda label, ancho: ft.TextField(label=label, dense=True, width=ancho, bgcolor=UI["input"], color=UI["texto"],
+                                                  border_color=UI["borde"], focused_border_color=UI["acento"],
+                                                  text_style=ft.TextStyle(size=12))
+        t_oc, t_cont, t_ref = campo("OC *", 120), campo("Contenedor *", 170), campo("N° PL / invoice", 150)
+        t_prov, t_eta = campo("Proveedor", 240), campo("ETA (DD-MM-AAAA)", 150)
+        lbl = _t("", 12, UI["texto_2"])
+        resumen = ft.Column(spacing=4, tight=True)
+
+        def pintar():
+            resumen.controls = []
+            for g in estado["grupos"]:
+                un = sum(_entero(x.get("unidades")) for x in g["lineas"])
+                resumen.controls.append(_t(f"{g.get('contenedor') or '(sin contenedor)'}: {len(g['lineas'])} líneas · {_miles(un)} UN",
+                                           12.5, peso=ft.FontWeight.W_600))
+                for x in g["lineas"][:6]:
+                    resumen.controls.append(_t(f"   {x.get('sku')} · {str(x.get('descripcion') or '')[:34]} · lote {x.get('lote') or 'S/L'}"
+                                               f" · {_entero(x.get('cajas'))} cj · {_miles(_entero(x.get('unidades')))} UN", 11.5, UI["texto_2"]))
+                if len(g["lineas"]) > 6:
+                    resumen.controls.append(_t(f"   … {len(g['lineas']) - 6} líneas más", 11.5, UI["texto_3"]))
+            varios = len(estado["grupos"]) > 1
+            t_cont.disabled = varios
+            if varios:
+                t_cont.value = ", ".join(g.get("contenedor") or "?" for g in estado["grupos"])
+            self._update()
+
+        def normalizar(lineas):
+            out = []
+            for x in lineas or []:
+                sku = str(x.get("sku") or "").strip().upper()
+                if not sku:
+                    continue
+                cajas = _entero(x.get("cajas") or x.get("cajas_esperadas"))
+                mult = max(1, _entero(x.get("multiplo") or x.get("multiplo_empaque"), 1))
+                un = _entero(x.get("unidades") or x.get("unidades_esperadas")) or cajas * mult
+                lote = str(x.get("lote") or x.get("lote_sugerido") or "S/L").strip().upper() or "S/L"
+                out.append({"sku": sku, "descripcion": str(x.get("descripcion") or "").strip(), "lote": lote,
+                            "vencimiento": str(x.get("vencimiento") or x.get("vencimiento_sugerido_cl") or "").strip() or None,
+                            "cajas": cajas, "multiplo": mult, "unidades": un})
+            return out
+
+        async def leer_pdf(ruta):
+            if self.recepcion is None or not hasattr(self.recepcion, "ia_leer_documento"):
+                lbl.value = "La lectura con IA no está disponible: use el Excel."
+                self._update()
+                return
+            lbl.value = f"Leyendo {os.path.basename(ruta)} con IA (puede tardar un minuto)..."
+            self._update()
+            try:
+                texto = await asyncio.to_thread(self.recepcion.ia_leer_documento, ruta, PROMPT_PL)
+                d = self.recepcion.ia_json(texto)
+                d = d[0] if isinstance(d, list) and d else (d if isinstance(d, dict) else {})
+            except Exception as ex:
+                lbl.value = f"No se pudo leer el PDF: {ex}"
+                self._update()
+                return
+            grupos = [{"contenedor": str(g.get("contenedor") or "").strip().upper().replace(" ", ""),
+                       "lineas": normalizar(g.get("lineas"))} for g in (d.get("contenedores") or [])]
+            if not grupos and d.get("lineas"):
+                grupos = [{"contenedor": str(d.get("contenedor_referencia") or "").strip().upper(), "lineas": normalizar(d.get("lineas"))}]
+            estado["grupos"], estado["archivo"] = [g for g in grupos if g["lineas"]], os.path.basename(ruta)
+            t_oc.value = t_oc.value or str(d.get("orden") or "").strip()
+            t_ref.value = t_ref.value or str(d.get("referencia_pl") or "").strip()
+            t_prov.value = t_prov.value or str(d.get("proveedor") or "").strip()
+            t_eta.value = t_eta.value or str(d.get("eta") or "").strip()
+            if len(estado["grupos"]) == 1:
+                t_cont.value = estado["grupos"][0]["contenedor"] or t_cont.value
+            lbl.value = "Revise los datos antes de guardar." if estado["grupos"] else "La IA no encontró líneas en el PDF."
+            pintar()
+
+        async def leer_excel(ruta):
+            try:
+                df = pd.read_csv(ruta, dtype=str) if ruta.lower().endswith(".csv") else pd.read_excel(ruta, dtype=str)
+                df.columns = [str(c).strip().lower().replace(" ", "_") for c in df.columns]
+                if "sku" not in df.columns:
+                    raise ValueError("falta la columna 'sku' (y cajas / multiplo / unidades, lote, vencimiento, descripcion)")
+                filas = [{k: (None if pd.isna(v) else v) for k, v in r.items()} for r in df.to_dict("records")]
+                if "contenedor" in df.columns:
+                    grupos = {}
+                    for f in filas:
+                        grupos.setdefault(str(f.get("contenedor") or "").strip().upper().replace(" ", ""), []).append(f)
+                    estado["grupos"] = [{"contenedor": k, "lineas": normalizar(v)} for k, v in grupos.items()]
+                else:
+                    estado["grupos"] = [{"contenedor": (t_cont.value or "").strip().upper(), "lineas": normalizar(filas)}]
+                estado["archivo"] = os.path.basename(ruta)
+                if len(estado["grupos"]) == 1 and estado["grupos"][0]["contenedor"]:
+                    t_cont.value = estado["grupos"][0]["contenedor"]
+                lbl.value = "Revise los datos antes de guardar."
+            except Exception as ex:
+                lbl.value = f"No se pudo leer el Excel: {ex}"
+            pintar()
+
+        def guardar(e):
+            oc = (t_oc.value or "").strip()
+            if not oc:
+                self._notificar("Indique la OC.", "#D97706")
+                return
+            grupos = estado["grupos"] or [{"contenedor": "", "lineas": []}]
+            if len(grupos) == 1:
+                grupos[0]["contenedor"] = (t_cont.value or "").strip().upper().replace(" ", "")
+            if any(not g["contenedor"] for g in grupos):
+                self._notificar("Falta el número de contenedor.", "#D97706")
+                return
+            eta = _fecha_iso(t_eta.value) if (t_eta.value or "").strip() else None
+            ok = 0
+            for g in grupos:
+                try:
+                    supabase.rpc("wms_pl_preaviso", {
+                        "p_numero_oc": oc, "p_contenedor": g["contenedor"], "p_lineas": g["lineas"],
+                        "p_referencia": (t_ref.value or "").strip() or None, "p_proveedor": (t_prov.value or "").strip() or None,
+                        "p_eta": eta, "p_bodega": obtener_bodega_activa(self.page), "p_nota": None,
+                        "p_archivo": estado["archivo"], "p_usuario": str(getattr(self.page, "usuario_actual", "") or "PC")}).execute()
+                    ok += 1
+                except Exception as ex:
+                    msg = str(getattr(ex, "message", None) or ex)
+                    if "wms_pl_preaviso" in msg or "PGRST202" in msg:
+                        msg = "falta ejecutar 82_llegadas_contenedores.sql"
+                    self._notificar(f"No se guardó el PL de {g['contenedor']}: {msg.replace('WMS: ', '')}", "#B91C1C")
+            if ok:
+                self._cerrar()
+                self._notificar(f"PL de {ok} contenedor(es) cargado(s): quedan «Por agendar».", "#047857")
+                self.refrescar()
+
+        def elegir(exts, fn):
+            self.page.run_task(self._elegir_archivo, exts, fn, lbl)
+
+        self._dialogo("Cargar PL informado (antes de la agenda)", ft.Column([
+            _t("Ricci informa el packing list antes de la liberación: cárguelo aquí y el contenedor queda «Por agendar». "
+               "Cuando la OC esté cargada en Recepción, el celular verá este PL al elegir el contenedor.", 12, UI["texto_2"]),
+            ft.Row([ui_boton("PDF del PL (IA)", ft.Icons.AUTO_FIX_HIGH_ROUNDED, lambda e: elegir(["pdf"], leer_pdf), "secundario"),
+                    ui_boton("Excel", ft.Icons.TABLE_VIEW_ROUNDED, lambda e: elegir(["xlsx", "xls", "csv"], leer_excel), "secundario")],
+                   spacing=8),
+            ft.Row([t_oc, t_cont, t_ref], spacing=8, wrap=True),
+            ft.Row([t_prov, t_eta], spacing=8, wrap=True),
+            lbl, resumen,
+        ], spacing=10, tight=True, scroll=ft.ScrollMode.AUTO),
+            [ui_boton("Cancelar", None, self._cerrar, "texto"), ui_boton("Guardar PL", ft.Icons.SAVE_ROUNDED, guardar)], 700, 520)
+
+    async def _elegir_archivo(self, exts, al_tener_ruta, lbl=None):
+        """Selector de archivo que funciona en escritorio y en la web (Render): bytes, ruta local o subida."""
+        if self._picker is None:
+            kw = {}
+            sig = inspect.signature(ft.FilePicker.__init__).parameters
+            if "on_upload" in sig:
+                kw["on_upload"] = self._al_subir
+            self._picker = ft.FilePicker(**kw)
+            try:
+                if self._picker not in self.page.services:
+                    self.page.services.append(self._picker)
+            except Exception:
+                self.page.overlay.append(self._picker)
+        self._al_archivo = al_tener_ruta
+        kw = {"allow_multiple": False, "allowed_extensions": exts}
+        if "with_data" in inspect.signature(self._picker.pick_files).parameters:
+            kw["with_data"] = True
+        res = self._picker.pick_files(**kw)
+        if inspect.iscoroutine(res):
+            res = await res
+        archivos = getattr(res, "files", res) if res is not None else None
+        if not archivos:
+            return
+        f = archivos[0]
+        nombre = os.path.basename(getattr(f, "name", "documento"))
+        os.makedirs(os.path.join("assets", "uploads"), exist_ok=True)
+        destino = os.path.join("assets", "uploads", nombre)
+        datos = getattr(f, "bytes", None)
+        if datos:
+            with open(destino, "wb") as fh:
+                fh.write(bytes(datos))
+            await al_tener_ruta(destino)
+            return
+        ruta = getattr(f, "path", None)
+        if ruta and os.path.exists(ruta):
+            await al_tener_ruta(ruta)
+            return
+        if lbl is not None:
+            lbl.value = f"Subiendo {nombre}..."
+            self._update()
+        self._nombre_subida = nombre
+        kw_up = {"upload_url": self.page.get_upload_url(nombre, 600)}
+        sig_up = inspect.signature(ft.FilePickerUploadFile.__init__).parameters
+        if "name" in sig_up:
+            kw_up["name"] = nombre
+        if "id" in sig_up and hasattr(f, "id"):
+            kw_up["id"] = f.id
+        r = self._picker.upload([ft.FilePickerUploadFile(**kw_up)])
+        if inspect.iscoroutine(r):
+            await r
+
+    async def _al_subir(self, e):
+        if getattr(e, "error", None):
+            self._notificar(f"Error al subir el archivo: {e.error}", "#B91C1C")
+            return
+        if getattr(e, "progress", None) is not None and e.progress < 1.0:
+            return
+        ruta = os.path.join("assets", "uploads", os.path.basename(getattr(e, "file_name", None) or self._nombre_subida))
+        if os.path.exists(ruta) and self._al_archivo:
+            await self._al_archivo(ruta)

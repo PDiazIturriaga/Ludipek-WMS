@@ -1189,7 +1189,7 @@ def main(page: ft.Page):
         _tiempos_mod.append(('invgen', time.perf_counter()))
         calidad_aql = m13_calidad_aql.CalidadAqlModulo(page, tarjetas_adaptables, kpis_adaptables)
         _tiempos_mod.append(('calidad_aql', time.perf_counter()))
-        llegadas = m15_llegadas.LlegadasModulo(page, getattr(recep, "panel_recepciones", None))
+        llegadas = m15_llegadas.LlegadasModulo(page, getattr(recep, "panel_recepciones", None), recep)
         _tiempos_mod.append(('llegadas', time.perf_counter()))
         try:   # cuánto tarda armar los módulos al iniciar sesión (registros de Render)
             _previo, _det = _t_armado, []

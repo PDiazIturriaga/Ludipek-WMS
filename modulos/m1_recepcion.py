@@ -4151,6 +4151,10 @@ class RecepcionModulo:
                     return json.loads(m.group(1))
                 raise
 
+        # El módulo Llegadas de contenedores (m15) lee el PL informado con la misma IA
+        self.ia_leer_documento = _llamar_gemini_rest_sincrono
+        self.ia_json = _extraer_json_limpio_ia
+
         modo_carga_ia_actual = {"tipo": "PACKING", "ultimo_nombre": ""}
 
         async def procesar_packing_ia_desde_ruta(ruta_pdf: str):

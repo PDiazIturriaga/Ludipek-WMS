@@ -428,18 +428,20 @@ class DashboardModulo:
             return _tarjeta("Próximas llegadas de contenedores", "Agenda de contenedores",
                             _vacio("Falta ejecutar 82_llegadas_contenedores.sql en Supabase."), col=col)
         hoy = date.today().isoformat()
+        por_agendar = sum(1 for c in self.llegadas if c.get("estado") == "POR_AGENDAR")
         lista = [c for c in self.llegadas
-                 if c.get("estado") in ("ATRASADO", "HOY", "PROGRAMADO") or (c.get("estado") == "LLEGO" and str(c.get("fecha_cita"))[:10] == hoy)]
-        lista.sort(key=lambda c: (str(c.get("fecha_cita"))[:10], str(c.get("hora_cita") or "99:99")))
+                 if c.get("estado") in ("ATRASADO", "HOY", "PROGRAMADO") or (c.get("estado") == "LLEGO" and str(c.get("fecha"))[:10] == hoy)]
+        lista.sort(key=lambda c: (str(c.get("fecha"))[:10], str(c.get("hora_cita") or "99:99")))
         if not lista:
-            return _tarjeta("Próximas llegadas de contenedores", "Atrasados, hoy y próximos 14 días",
+            return _tarjeta("Próximas llegadas de contenedores",
+                            "Atrasados, hoy y próximos 14 días" + (f" · {por_agendar} PL informado(s) por agendar" if por_agendar else ""),
                             _vacio("No hay contenedores agendados."), col=col, accion=ver)
-        estados = {"ATRASADO": ("critico", "Atrasado"), "HOY": ("advertencia", "Llega hoy"), "LLEGO": ("bueno", "Llegó"),
+        estados = {"ATRASADO": ("critico", "Atrasado"), "HOY": ("advertencia", "Llega hoy"), "LLEGO": ("bueno", "Recepcionado"),
                    "PROGRAMADO": (None, "Programado")}
         manana = (date.today() + timedelta(days=1)).isoformat()
 
         def dia(c):
-            f = str(c.get("fecha_cita"))[:10]
+            f = str(c.get("fecha"))[:10]
             if f == hoy:
                 return "Hoy"
             if f == manana:
@@ -457,7 +459,7 @@ class DashboardModulo:
         def celda_estado(c):
             nivel, txt = estados.get(c.get("estado"), (None, c.get("estado") or ""))
             if c.get("estado") == "LLEGO" and c.get("llego_en"):
-                txt = f"Llegó {formatear_fecha_hora_chile(c.get('llego_en'))[-5:]}"
+                txt = f"Recibido {formatear_fecha_hora_chile(c.get('llego_en'))[-5:]}"
             if nivel:
                 return chip_estado(nivel, txt)
             return ft.Row([ft.Icon(ft.Icons.SCHEDULE_ROUNDED, size=14, color=INK_3), ft.Text(txt, size=11, color=INK_2)],
@@ -479,9 +481,10 @@ class DashboardModulo:
                     ft.DataCell(celda_estado(c)),
                 ]) for c in lista[:10]],
         )
-        n_hoy = sum(1 for c in lista if str(c.get("fecha_cita"))[:10] == hoy)
+        n_hoy = sum(1 for c in lista if str(c.get("fecha"))[:10] == hoy)
         n_atr = sum(1 for c in lista if c.get("estado") == "ATRASADO")
-        sub = f"{n_hoy} hoy · {len(lista) - n_hoy - n_atr} próximos 14 días" + (f" · {n_atr} atrasado(s)" if n_atr else "")
+        sub = (f"{n_hoy} hoy · {len(lista) - n_hoy - n_atr} próximos 14 días" + (f" · {n_atr} atrasado(s)" if n_atr else "")
+               + (f" · {por_agendar} PL por agendar" if por_agendar else ""))
         if len(lista) > 10:
             sub += f" · mostrando 10 de {len(lista)}"
         return _tarjeta("Próximas llegadas de contenedores", sub, ft.Row([tabla], scroll=ft.ScrollMode.AUTO), col=col, accion=ver)
