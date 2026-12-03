@@ -1,13 +1,3 @@
-"""
-LUDIPEK WMS · PERÚ (script 80). Portal propio del PC para los usuarios con bodega 'Bodega Peru':
-solo se ve el Inventario Perú, con datos en el esquema "peru" (separado de Chile).
-  1. Productos y ubicaciones: productos desde NetSuite (o Excel), unidades por caja, ubicaciones (generador o Excel)
-     y etiquetas PDF de ubicaciones y productos.
-  2. Preparación: crear el inventario, generar las tareas (una por ubicación), foto de NetSuite y asignar pasillos.
-  3. Avance en vivo.
-  4. Conciliación y cierre: físico vs NetSuite, reconteo dirigido por SKU, Excel, CSV de ajuste para NetSuite
-     y carga del físico como stock inicial del WMS Perú.
-"""
 import csv
 import os
 import threading
@@ -114,8 +104,8 @@ class InventarioPeruModulo:
                 ft.Row([self.txt_buscar_sku, self.lbl_maestra], spacing=12, wrap=True,
                        vertical_alignment=ft.CrossAxisAlignment.CENTER),
                 ui_tabla(self.t_maestra, 380, encabezado_fijo=True),
-            ], spacing=10), titulo="Productos de Perú", icono=_ic("INVENTORY_2_OUTLINED", "CATEGORY_OUTLINED"),
-                subtitulo="Vienen de NetSuite (subsidiaria Perú). Revise las unidades por caja: el celular cuenta cajas + unidades sueltas.",
+            ], spacing=10), titulo="Productos", icono=_ic("INVENTORY_2_OUTLINED", "CATEGORY_OUTLINED"),
+                subtitulo="Vienen de NetSuite. Revise las unidades por caja: el celular cuenta cajas + unidades sueltas.",
                 acciones=[ui_boton("Traer de NetSuite", _ic("CLOUD_DOWNLOAD_ROUNDED", "CLOUD_ROUNDED"), self._maestra_netsuite),
                           ui_boton("Importar Excel", ft.Icons.UPLOAD_FILE_ROUNDED, lambda e: self._importar_excel("MAESTRA"), "secundario"),
                           ui_boton("Etiquetas de productos", _ic("QR_CODE_2_ROUNDED", "QR_CODE_ROUNDED"), self._etiquetas_productos, "secundario")]),
@@ -126,7 +116,7 @@ class InventarioPeruModulo:
                         ui_boton("Crear ubicaciones", ft.Icons.ADD_LOCATION_ALT_ROUNDED, self._generar_ubicaciones)], spacing=10, wrap=True),
                 self.lbl_ubic,
                 ui_tabla(self.t_ubic, 300),
-            ], spacing=10), titulo="Ubicaciones de Perú", icono=_ic("GRID_VIEW_ROUNDED", "VIEW_COLUMN_OUTLINED"),
+            ], spacing=10), titulo="Ubicaciones", icono=_ic("GRID_VIEW_ROUNDED", "VIEW_COLUMN_OUTLINED"),
                 acciones=[ui_boton("Importar Excel", ft.Icons.UPLOAD_FILE_ROUNDED, lambda e: self._importar_excel("UBICACIONES"), "secundario"),
                           ui_boton("Etiquetas de ubicaciones", _ic("QR_CODE_2_ROUNDED", "QR_CODE_ROUNDED"),
                                    lambda e: self._etiquetas_ubicaciones(None), "secundario"),
@@ -209,7 +199,7 @@ class InventarioPeruModulo:
         self.dd_filtro.value = "DIF"
         self.t_conc = tabla(["SKU", "Descripción", "Lote", "Físico", "Zona gris", "NetSuite", "Dif.", "Valor dif.", "Dónde se contó",
                              "Documentos", "Clasificación"], numericas=(3, 4, 5, 6, 7))
-        self.chk_stock = ft.Checkbox(value=True, label="Al cerrar, dejar el físico como stock inicial del WMS Perú",
+        self.chk_stock = ft.Checkbox(value=True, label="Al cerrar, dejar el físico como stock inicial del WMS",
                                      label_style=ft.TextStyle(size=12, color=UI["texto"]))
         self.vista_conc = ft.Column([
             ft.ResponsiveRow([
@@ -243,8 +233,8 @@ class InventarioPeruModulo:
 
         self.cab_evento = ui_tarjeta(
             ft.Row([self.dd_evento, self.lbl_evento], spacing=14, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
-            titulo="Inventario Perú", icono=_ic("INVENTORY_ROUNDED", "INVENTORY_2_OUTLINED"),
-            subtitulo="Datos de Perú en su propio esquema (separado de Chile) · conteo ciego en el celular",
+            titulo="Inventario", icono=_ic("INVENTORY_ROUNDED", "INVENTORY_2_OUTLINED"),
+            subtitulo="Ingreso de Inventario - Conteo ciego en el celular",
             acciones=[ui_boton("Actualizar", ft.Icons.SYNC_ROUNDED, lambda e: self.refrescar(), "texto"),
                       ui_boton("Nuevo inventario", ft.Icons.ADD_ROUNDED, self._nuevo, "secundario")])
         self.contenedor = ft.Container(content=self.vista_maestros)
@@ -484,12 +474,12 @@ class InventarioPeruModulo:
             filas = [{k: (None if v in ("", "None", "nan") else v) for k, v in f.items()} for f in filas]
             try:
                 r = self._rpc("pe_maestra_cargar", {"p_filas": filas})
-                self._notificar(f"Productos de Perú actualizados: {_n(r.get('cargados'))} desde NetSuite ({_n(r.get('total'))} en total).", "#047857")
+                self._notificar(f"Productos actualizados: {_n(r.get('cargados'))} desde NetSuite ({_n(r.get('total'))} en total).", "#047857")
             except Exception as ex:
                 self._notificar(f"No se guardaron los productos: {_error(ex)}", "#B91C1C")
             self._cargar_maestros()
             self._update()
-        self._elegir_ubicaciones_ns(totales, "Productos de Perú desde NetSuite", cargar)
+        self._elegir_ubicaciones_ns(totales, "Productos desde NetSuite", cargar)
 
     def _importar_excel(self, que):
         selector = ft.FilePicker()

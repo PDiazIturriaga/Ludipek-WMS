@@ -268,7 +268,7 @@ class PanelRecepciones:
                 ft.DataCell(_t(_fecha_txt(r.get("inicio")), 11.5, UI["texto_2"])),
                 ft.DataCell(_t(r.get("cita") or "—", 11.5, UI["texto_2"])),
                 ft.DataCell(ft.Row([celda_rep, ft.IconButton(icon=ft.Icons.TABLE_VIEW_ROUNDED, icon_size=18, icon_color=UI["acento"],
-                                                             tooltip="Resumen ejecutivo en Excel",
+                                                             tooltip="Resumen en Excel",
                                                              on_click=lambda e, x=r: self._resumen_excel(x))],
                                    spacing=2, tight=True)),
             ]))
@@ -345,6 +345,16 @@ class PanelRecepciones:
             self._notificar(f"No se pudo cancelar: {self._error(ex)}", "#B91C1C")
             return
         self.refrescar()
+        self._avisar_agenda()
+
+    def _avisar_agenda(self):
+        """Avisa a quien muestre la agenda (calendario de llegadas) que cambió."""
+        cb = getattr(self, "al_guardar_agenda", None)
+        if cb:
+            try:
+                cb()
+            except Exception:
+                pass
 
     # ---------------- Agenda (correo de Marco) ----------------
     def _dialogo_agenda(self):
@@ -405,6 +415,7 @@ class PanelRecepciones:
             self._cerrar()
             self._notificar(f"{res.get('guardadas', 0)} cita(s) agendada(s).", "#047857")
             self.refrescar()
+            self._avisar_agenda()
 
         self._dialogo("Agendar contenedores", ft.Column([
             _t("Pegue el correo de la agenda y presione «Leer correo». Revise lo que encontró antes de guardar.", 12, UI["texto_2"]),

@@ -1,15 +1,3 @@
-"""Resumen ejecutivo en Excel (mismo formato para recepciones y despachos).
-
-Hojas:
-  · Resumen: indicadores, datos generales, resumen por fecha de recepción (o por pallet en un despacho),
-    resumen por vencimiento y gráfico de unidades por SKU.
-  · Consolidado por SKU: una fila por SKU con lotes, vencimientos, cajas, unidades y estatus.
-  · Detalle: una fila por SKU / lote / fecha (o por LPN en un despacho).
-Las sumas del Resumen y del Consolidado son fórmulas sobre el Detalle (si alguien corrige el
-Detalle a mano, todo se recalcula). Uso:
-    reporte_recepcion(datos, ruta)   datos = rpc wms_reporte_recepcion (script 51)
-    reporte_despacho(detalle, ruta)  detalle = rpc wms_despacho_detalle (script 50)
-"""
 import re
 from datetime import date, datetime
 
@@ -445,7 +433,7 @@ def reporte_recepcion(datos: dict, ruta: str, emitido: datetime = None) -> str:
     wc.freeze_panes = "A5"
 
     # ---------------- Resumen ----------------
-    _titulo(ws, "H", f"RESUMEN EJECUTIVO DE RECEPCIÓN — {doc}" + (f" · CONTENEDOR {contenedor}" if solo_contenedor else ""),
+    _titulo(ws, "H", f"RESUMEN DE RECEPCIÓN — {doc}" + (f" · CONTENEDOR {contenedor}" if solo_contenedor else ""),
             f"LUDIPEK WMS | Proveedor: {proveedor} | Contenedor / Guía: {contenedor} | Fecha de Emisión: {emitido:%d/%m/%Y}")
     _kpis(ws, 4, [("TOTAL UNIDADES RECIBIDAS", f"='Detalle Recepciones'!L{rt}", FMT_MILES),
                   ("TOTAL CAJAS RECIBIDAS", f"='Detalle Recepciones'!K{rt}", FMT_MILES),

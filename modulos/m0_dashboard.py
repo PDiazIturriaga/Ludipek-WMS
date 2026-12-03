@@ -14,7 +14,7 @@ visualización profesional:
   · colores de estado (bueno/advertencia/serio/crítico) reservados y siempre con ícono + texto
   · tooltip al pasar el mouse con los valores exactos
 """
-from datetime import datetime
+from datetime import date, datetime, timedelta
 
 import flet as ft
 
@@ -216,6 +216,8 @@ class DashboardModulo:
         self.datos = None
         self.sub_actual = 0
         self.ultimo_id_recepcion = None
+        self.llegadas = []
+        self.indice_llegadas = None      # módulo Llegadas de contenedores (lo fija main.py)
 
         self.lbl_actualizado = ft.Text("", size=11, color=INK_3)
         self.contenedor = ft.Container()
@@ -248,6 +250,13 @@ class DashboardModulo:
             self.page.update()
             return
         self.lbl_actualizado.value = f"{self.datos.get('bodega', bodega)} · actualizado {self.datos.get('generado', '')}"
+        try:   # próximas llegadas de contenedores (script 82)
+            hoy = date.today()
+            self.llegadas = list(supabase.rpc("wms_llegadas_contenedores", {
+                "p_bodega": bodega, "p_desde": (hoy - timedelta(days=7)).isoformat(),
+                "p_hasta": (hoy + timedelta(days=14)).isoformat()}).execute().data or [])
+        except Exception:
+            self.llegadas = None
         self._aviso_recepcion_nueva(bodega)
         self.contenedor.content = self._construir(self.sub_actual)
         self.page.update()
@@ -410,6 +419,73 @@ class DashboardModulo:
         return _tarjeta("Recepciones abiertas", "Órdenes de compra con pallets en recepción",
                         ft.Row([tabla], scroll=ft.ScrollMode.AUTO), col=col)
 
+    def _card_llegadas(self, col):
+        """Qué contenedor llega, a qué hora y con qué OC: atrasados, hoy y próximos 14 días."""
+        ver = ui_boton("Ver calendario", ft.Icons.CALENDAR_MONTH_OUTLINED,
+                       (lambda e: self.navegar_callback(self.indice_llegadas, 0)) if self.indice_llegadas is not None else None,
+                       "texto")
+        if self.llegadas is None:
+            return _tarjeta("Próximas llegadas de contenedores", "Agenda de contenedores",
+                            _vacio("Falta ejecutar 82_llegadas_contenedores.sql en Supabase."), col=col)
+        hoy = date.today().isoformat()
+        lista = [c for c in self.llegadas
+                 if c.get("estado") in ("ATRASADO", "HOY", "PROGRAMADO") or (c.get("estado") == "LLEGO" and str(c.get("fecha_cita"))[:10] == hoy)]
+        lista.sort(key=lambda c: (str(c.get("fecha_cita"))[:10], str(c.get("hora_cita") or "99:99")))
+        if not lista:
+            return _tarjeta("Próximas llegadas de contenedores", "Atrasados, hoy y próximos 14 días",
+                            _vacio("No hay contenedores agendados."), col=col, accion=ver)
+        estados = {"ATRASADO": ("critico", "Atrasado"), "HOY": ("advertencia", "Llega hoy"), "LLEGO": ("bueno", "Llegó"),
+                   "PROGRAMADO": (None, "Programado")}
+        manana = (date.today() + timedelta(days=1)).isoformat()
+
+        def dia(c):
+            f = str(c.get("fecha_cita"))[:10]
+            if f == hoy:
+                return "Hoy"
+            if f == manana:
+                return "Mañana"
+            try:
+                d = date.fromisoformat(f)
+                return f"{DIAS[d.isoweekday()]} {d.strftime('%d-%m')}"
+            except ValueError:
+                return f
+
+        def ocs(c):
+            l = [str(o.get("tranid") or o.get("numero_oc")) for o in (c.get("ocs") or []) if o.get("numero_oc")]
+            return ", ".join(l) if l else "Sin OC"
+
+        def celda_estado(c):
+            nivel, txt = estados.get(c.get("estado"), (None, c.get("estado") or ""))
+            if c.get("estado") == "LLEGO" and c.get("llego_en"):
+                txt = f"Llegó {formatear_fecha_hora_chile(c.get('llego_en'))[-5:]}"
+            if nivel:
+                return chip_estado(nivel, txt)
+            return ft.Row([ft.Icon(ft.Icons.SCHEDULE_ROUNDED, size=14, color=INK_3), ft.Text(txt, size=11, color=INK_2)],
+                          spacing=4, tight=True, width=96)
+
+        tabla = ft.DataTable(
+            heading_row_height=34, data_row_min_height=36, data_row_max_height=40, column_spacing=18,
+            heading_row_color=UI["card_alt"], divider_thickness=0.5,
+            columns=[ft.DataColumn(ft.Text(c, size=11, weight=ft.FontWeight.W_600, color=INK_2))
+                     for c in ("DÍA", "HORA", "CONTENEDOR", "OC", "PROVEEDOR", "ESTADO")],
+            rows=[ft.DataRow(
+                on_select_change=(lambda e: self.navegar_callback(self.indice_llegadas, 0)) if self.indice_llegadas is not None else None,
+                cells=[
+                    ft.DataCell(ft.Text(dia(c), size=12, color=INK, weight=ft.FontWeight.W_600 if dia(c) == "Hoy" else None)),
+                    ft.DataCell(ft.Text(c.get("hora_cita") or "—", size=12, color=INK, weight=ft.FontWeight.W_600)),
+                    ft.DataCell(ft.Text(c.get("contenedor") or "", size=12, weight=ft.FontWeight.W_600, color=INK)),
+                    ft.DataCell(ft.Text(ocs(c)[:24], size=12, color=INK)),
+                    ft.DataCell(ft.Text(str(c.get("proveedor") or "—")[:26], size=12, color=INK_2)),
+                    ft.DataCell(celda_estado(c)),
+                ]) for c in lista[:10]],
+        )
+        n_hoy = sum(1 for c in lista if str(c.get("fecha_cita"))[:10] == hoy)
+        n_atr = sum(1 for c in lista if c.get("estado") == "ATRASADO")
+        sub = f"{n_hoy} hoy · {len(lista) - n_hoy - n_atr} próximos 14 días" + (f" · {n_atr} atrasado(s)" if n_atr else "")
+        if len(lista) > 10:
+            sub += f" · mostrando 10 de {len(lista)}"
+        return _tarjeta("Próximas llegadas de contenedores", sub, ft.Row([tabla], scroll=ft.ScrollMode.AUTO), col=col, accion=ver)
+
     # ------------------------------------------------------------------
     def _construir(self, idx: int):
         if not self.datos:
@@ -428,8 +504,9 @@ class DashboardModulo:
             ]
         else:             # Resumen
             cuerpo = [
-                ft.ResponsiveRow([self._card_movimientos({"xs": 12, "lg": 8}), self._card_alertas({"xs": 12, "lg": 4})],
+                ft.ResponsiveRow([self._card_llegadas({"xs": 12, "lg": 8}), self._card_alertas({"xs": 12, "lg": 4})],
                                  spacing=12, run_spacing=12, vertical_alignment=ft.CrossAxisAlignment.START),
+                ft.ResponsiveRow([self._card_movimientos({"xs": 12})], spacing=12, run_spacing=12),
                 ft.ResponsiveRow([self._card_embudo({"xs": 12, "lg": 4}), self._card_ocupacion({"xs": 12, "lg": 4}),
                                   self._card_vencimientos({"xs": 12, "lg": 4})],
                                  spacing=12, run_spacing=12, vertical_alignment=ft.CrossAxisAlignment.START),

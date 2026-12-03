@@ -2860,7 +2860,7 @@ class RecepcionModulo:
 
             def descargar_resumen(ev=None):
                 try:
-                    descargar_archivo_web(_generar_resumen(), f"Resumen ejecutivo OC {cod_po_str}")
+                    descargar_archivo_web(_generar_resumen(), f"Resumen OC {cod_po_str}")
                 except Exception as ex_r:
                     msg_r = str(ex_r)
                     if "PGRST202" in msg_r or "Could not find" in msg_r:
@@ -3077,7 +3077,7 @@ class RecepcionModulo:
                     ui_boton("Cancelar", None, lambda ev: page.pop_dialog(), "texto"),
                     ui_boton("Descargar acta", ft.Icons.DOWNLOAD_ROUNDED, descargar_acta, "secundario"),
                     ui_boton("Resumen Excel", ft.Icons.TABLE_VIEW_ROUNDED, descargar_resumen, "secundario",
-                             tooltip="Resumen ejecutivo de toda la OC: por fecha, por vencimiento y por SKU"),
+                             tooltip="Resumen de toda la OC: por fecha, por vencimiento y por SKU"),
                     *([btn_outlook] if smtp_listo else []),
                     btn_enviar,
                 ],
@@ -5033,11 +5033,14 @@ class RecepcionModulo:
         # ---------- PANTALLA 6: CALENDARIO DE OC (NetSuite) Y TIEMPOS ----------
         panel_calendario = PanelCalendarioOc(page)
 
-        # ---------- PANTALLA 7: PANEL DE RECEPCIONES (agenda, NetSuite y reporte automático) ----------
+        # ---------- PANEL DE RECEPCIONES (agenda, NetSuite y reporte automático) ----------
+        # Se muestra en el módulo propio "Llegadas de contenedores" (m15, script 82), junto al calendario de
+        # llegadas. Aquí queda solo "OC por proveedor" en Seguimiento de OC.
         panel_recepciones = PanelRecepciones(page, panel_calendario.sincronizar)
         panel_calendario.despues_de_sincronizar = panel_recepciones.refrescar_sin_revisar
-        panel_calendario.agregar_modo("LLEGADAS", "Llegadas, agenda y reportes", ft.Icons.MOVE_TO_INBOX_ROUNDED,
-                                      panel_recepciones.vista, panel_recepciones.refrescar, despues_de="MARCA")
+        panel_calendario.modo = "MARCA"
+        panel_calendario.selector_modo.visible = False
+        panel_calendario._pintar_modo()
 
         # ---------- Armado del módulo ----------
         contenedor_subvista_inbound = ft.Container(content=subvista_inb_recepcion)
@@ -5068,10 +5071,8 @@ class RecepcionModulo:
 
     def sel_sub_inb(self, idx: int):
         """0 Recepción y validación · 1 Indicadores · 2 Historial · 3 Calidad · 4 Ajustes · 5 Conciliar sin OC
-        · 6 Seguimiento de OC (por proveedor, llegadas/agenda/reportes y calendario). 7 = 6 en "Llegadas" (compatibilidad)."""
-        if idx == 7:
-            self.panel_calendario.modo = "LLEGADAS"
-            self.panel_calendario._pintar_modo()
+        · 6 Seguimiento de OC (por proveedor). La agenda, las llegadas y el calendario están en m15_llegadas."""
+        if idx == 7:      # la agenda ahora está en el módulo Llegadas de contenedores
             idx = 6
         idx = idx if 0 <= idx < len(self.subvistas) else 0
         self.contenedor.content = self.subvistas[idx]

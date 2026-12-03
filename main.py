@@ -9,7 +9,7 @@ import traceback
 import flet as ft
 from datetime import datetime
 from dependencias import *
-from modulos import m0_dashboard, m1_recepcion, m2_putaway, m3_picking, m4_inventario, m5_maestra, m6_impresion, m7_ruteo_facturacion, m8_recepcion_ccp, m9_desarrollador, m10_cargas, m11_despachos, m12_inventario_general, m13_calidad_aql, m14_peru
+from modulos import m0_dashboard, m1_recepcion, m2_putaway, m3_picking, m4_inventario, m5_maestra, m6_impresion, m7_ruteo_facturacion, m8_recepcion_ccp, m9_desarrollador, m10_cargas, m11_despachos, m12_inventario_general, m13_calidad_aql, m14_peru, m15_llegadas
 os.environ["TZ"] = "America/Santiago"
 if hasattr(time, "tzset"):
     time.tzset()
@@ -1189,6 +1189,8 @@ def main(page: ft.Page):
         _tiempos_mod.append(('invgen', time.perf_counter()))
         calidad_aql = m13_calidad_aql.CalidadAqlModulo(page, tarjetas_adaptables, kpis_adaptables)
         _tiempos_mod.append(('calidad_aql', time.perf_counter()))
+        llegadas = m15_llegadas.LlegadasModulo(page, getattr(recep, "panel_recepciones", None))
+        _tiempos_mod.append(('llegadas', time.perf_counter()))
         try:   # cuánto tarda armar los módulos al iniciar sesión (registros de Render)
             _previo, _det = _t_armado, []
             for _nom, _t in _tiempos_mod:
@@ -1394,6 +1396,22 @@ def main(page: ft.Page):
             )
         )
 
+        # Llegadas de contenedores (script 82): calendario de llegadas, agenda y reportes (antes dentro de Recepción)
+        vistas_mapa.append(
+            (
+                "Llegadas de\ncontenedores",
+                _ico("LOCAL_SHIPPING_OUTLINED", "DIRECTIONS_BOAT_OUTLINED", "CALENDAR_MONTH_OUTLINED"),
+                llegadas.vista,
+                llegadas.refrescar,
+                llegadas.sel_sub,
+                [
+                    ("1. Calendario de llegadas", _ico("CALENDAR_MONTH_OUTLINED", "EVENT_NOTE_OUTLINED")),
+                    ("2. Agenda y reportes", _ico("MOVE_TO_INBOX_ROUNDED", "EVENT_AVAILABLE_OUTLINED")),
+                ],
+            )
+        )
+        dash.indice_llegadas = len(vistas_mapa) - 1
+
         if es_bodega_concepcion and recep_ccp is not None:
             vistas_mapa.append(
                 (
@@ -1467,10 +1485,11 @@ def main(page: ft.Page):
             "Despachos de exportación": "Exportación",
             "Inventario general": "Inventario general",
             "Calidad AQL (Military Std.)": "Calidad AQL",
+            "Llegadas de contenedores": "Llegadas de contenedores",
             "Recepción Traslados (Concepción)": "Traslados Concepción",
         }
         GRUPOS_RAIL = [
-            ("Operación", {"PC_RECEPCION", "PC_RECEPCION_CCP", "PC_ALMACENAMIENTO", "PC_OLAS", "PC_INVENTARIO",
+            ("Operación", {"PC_RECEPCION", "PC_LLEGADAS", "PC_RECEPCION_CCP", "PC_ALMACENAMIENTO", "PC_OLAS", "PC_INVENTARIO",
                            "PC_INVENTARIO_GENERAL", "PC_CALIDAD_AQL", "PC_CARGAS", "PC_DESPACHOS"}),
             ("Gestión", {"PC_DASHBOARD", "PC_RUTEO", "PC_IMPRESION"}),
             ("Administración", {"PC_ADMIN_MAESTRA", "PC_DESARROLLADOR"}),
@@ -1535,7 +1554,9 @@ def main(page: ft.Page):
                            if (codigos_mod[i] if i < len(codigos_mod) else "PC_RECEPCION_CCP") in cods])
                       for t, cods in GRUPOS_RAIL]
             for titulo_g, idxs in grupos:
-                idxs = [i for i in idxs if i not in usados]
+                # Llegadas de contenedores va justo después de Recepción
+                idxs = sorted([i for i in idxs if i not in usados],
+                              key=lambda i: 1.5 if i < len(codigos_mod) and codigos_mod[i] == "PC_LLEGADAS" else i)
                 if not idxs:
                     continue
                 if comp:
@@ -1632,6 +1653,7 @@ def main(page: ft.Page):
             "PC_DESPACHOS",
             "PC_INVENTARIO_GENERAL",
             "PC_CALIDAD_AQL",
+            "PC_LLEGADAS",
         ]
         if es_bodega_concepcion:
             codigos_mod.append("PC_RECEPCION_CCP")
@@ -1654,6 +1676,8 @@ def main(page: ft.Page):
                 if p.strip()
             }
             # Comparación exacta por código. Sin permisos configurados = acceso completo (compatibilidad).
+            if cod_req == "PC_LLEGADAS" and "PC_RECEPCION" in permisos_set:
+                return True       # la agenda de contenedores salió de Recepción: quien veía Recepción la sigue viendo
             return "ADMIN" in rol_usr or not permisos_set or cod_req in permisos_set
 
         def avisar_sin_permiso(e=None):
@@ -1801,6 +1825,7 @@ def main(page: ft.Page):
             "Exportación: LPN y packing list",
             "Toma total por pasillo y conciliación",
             "Military Standard sobre stock en rack",
+            "Calendario, agenda y reportes de llegada",
             "Recepción de traslados en CCP",
         ]
         if dev is not None:
