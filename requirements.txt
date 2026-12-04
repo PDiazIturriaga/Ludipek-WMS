@@ -1,4 +1,8 @@
-flet>=0.25.0
+flet==1.1.4
+# Servidor web de Flet fijado: si no, Flet lo instala al arrancar con la última FastAPI.
+# FastAPI 0.142+ trae telemetría (OpenTelemetry) que rompe el arranque ("Internal Server Error").
+flet-web==1.1.4
+fastapi>=0.115.12,<0.142
 supabase>=2.10.0
 pandas>=2.1.0
 openpyxl>=3.1.2
