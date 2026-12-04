@@ -26,6 +26,17 @@ import reportlab.graphics.barcode.ecc200datamatrix  # noqa: F401
 import reportlab.graphics.barcode.qr  # noqa: F401
 
 PREFIJO_LPN = "LPN-"
+PREFIJO_LPN_CCP = "LPN-CCP-"
+BASE_LPN_CCP = 500000   # el correlativo de Concepción parte en 500001 → LPN-CCP-0001
+
+
+def codigo_lpn(numero: int, bodega: str = "") -> str:
+    """Texto del LPN según la bodega: Santiago LPN-100805 · Concepción LPN-CCP-0001.
+    Concepción usa su mismo correlativo (500001, 500002…) mostrado como LPN-CCP-0001, LPN-CCP-0002…"""
+    n = int(numero)
+    if "CONCEP" in str(bodega or "").upper():
+        return f"{PREFIJO_LPN_CCP}{(n - BASE_LPN_CCP if n > BASE_LPN_CCP else n):04d}"
+    return f"{PREFIJO_LPN}{n}"
 
 # Datos fijos de la etiqueta Cencosud (iguales a la aplicación anterior)
 CENCOSUD_RAZON_SOCIAL = "IMPORTADORA SOUTHERNKING LTDA"
@@ -36,7 +47,7 @@ CENCOSUD_SECCION = "38"
 # =====================================================================
 # ETIQUETAS LPN (100 x 200 mm vertical)
 # =====================================================================
-def generar_pdf_lpn(desde: int, hasta: int, bodega: str, ruta_salida: str) -> int:
+def generar_pdf_lpn(desde: int, hasta: int, bodega: str, ruta_salida: str, prefijo_bodega: bool = False) -> int:
     """Una página por LPN desde..hasta. Mismo diseño de app_lpn.py (100 x 200 mm), con la bodega
     en el encabezado. Usa reportlab (QR incluido) para no depender de otras librerías."""
     from reportlab.lib.units import mm
@@ -54,7 +65,8 @@ def generar_pdf_lpn(desde: int, hasta: int, bodega: str, ruta_salida: str) -> in
 
     n = 0
     for numero in range(int(desde), int(hasta) + 1):
-        codigo = f"{PREFIJO_LPN}{numero}"
+        # prefijo_bodega=True (Etiquetas LPN): Concepción imprime LPN-CCP-0001. Sin él, siempre LPN-<número>.
+        codigo = codigo_lpn(numero, bodega) if prefijo_bodega else f"{PREFIJO_LPN}{numero}"
         # Encabezado corporativo (rect 5,5 90x15)
         c.setFillColorRGB(30 / 255, 30 / 255, 30 / 255)
         c.rect(5 * mm, y(20), 90 * mm, 15 * mm, stroke=0, fill=1)
@@ -72,7 +84,7 @@ def generar_pdf_lpn(desde: int, hasta: int, bodega: str, ruta_salida: str) -> in
         renderPDF.draw(d, c, 15 * mm, y(105))
         # Código visible
         c.setFillColorRGB(0, 0, 0)
-        c.setFont("Helvetica-Bold", 40 if len(codigo) <= 10 else 34)
+        c.setFont("Helvetica-Bold", 40 if len(codigo) <= 10 else (34 if len(codigo) <= 11 else 28))
         c.drawCentredString(50 * mm, y(132), codigo)
         # Línea separadora y fecha
         c.setStrokeColorRGB(180 / 255, 180 / 255, 180 / 255)

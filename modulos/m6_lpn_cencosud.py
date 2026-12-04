@@ -64,7 +64,7 @@ class PanelesLpnCencosud:
         return self._tarjeta(ft.Column([
             self._titulo_seccion(ft.Icons.QR_CODE_2_ROUNDED, "GENERAR ETIQUETAS LPN NUEVAS",
                                  "Etiqueta 10 × 20 cm con QR. Cada bodega tiene su propio correlativo "
-                                 "(Santiago LPN-1xxxxx · Concepción LPN-5xxxxx) y nunca se repite."),
+                                 "(Santiago LPN-1xxxxx · Concepción LPN-CCP-0001) y nunca se repite."),
             ft.Divider(color=self.BORDER, height=2),
             ft.Row([ft.Text("Bodega:", size=12, color=self.MUTED), self.pestanas_lpn], spacing=10, wrap=True),
             ft.ResponsiveRow([
@@ -101,13 +101,13 @@ class PanelesLpnCencosud:
             return
         if fila:
             ultimo = int(fila[0]["ultimo"])
-            self.lbl_lpn_ultimo.value = f"{EI.PREFIJO_LPN}{ultimo}"
-            self.lbl_lpn_proximo.value = f"El próximo lote comenzará en {EI.PREFIJO_LPN}{ultimo + 1}"
+            self.lbl_lpn_ultimo.value = EI.codigo_lpn(ultimo, self.bodega_lpn)
+            self.lbl_lpn_proximo.value = f"El próximo lote comenzará en {EI.codigo_lpn(ultimo + 1, self.bodega_lpn)}"
         filas = []
         for l in lotes:
             filas.append(ft.DataRow(cells=[
                 ft.DataCell(ft.Text(formatear_fecha_hora_chile(l.get("creado_en")), size=11, color=self.WHITE)),
-                ft.DataCell(ft.Text(f"{EI.PREFIJO_LPN}{l['desde']} → {EI.PREFIJO_LPN}{l['hasta']}", size=11,
+                ft.DataCell(ft.Text(f"{EI.codigo_lpn(l['desde'], self.bodega_lpn)} → {EI.codigo_lpn(l['hasta'], self.bodega_lpn)}", size=11,
                                     weight=ft.FontWeight.BOLD, color=self.CYAN)),
                 ft.DataCell(ft.Text(str(l.get("cantidad")), size=11, color=self.WHITE)),
                 ft.DataCell(ft.Text(str(l.get("usuario") or ""), size=11, color=self.MUTED)),
@@ -147,13 +147,13 @@ class PanelesLpnCencosud:
             carpeta.mkdir(parents=True, exist_ok=True)
             sufijo = "CCP" if "CONCEP" in self.bodega_lpn.upper() else "STGO"
             ruta = carpeta / f"LPN_{sufijo}_{desde}_al_{hasta}.pdf"
-            n = EI.generar_pdf_lpn(desde, hasta, self.bodega_lpn, str(ruta))
+            n = EI.generar_pdf_lpn(desde, hasta, self.bodega_lpn, str(ruta), prefijo_bodega=True)
             destino = await self._descargar(str(ruta), "Guardar etiquetas LPN", "pdf")
             self.lbl_lpn_resultado.value = (f"{'Reimpresión' if reimpresion else 'Listo'}: {n} etiquetas "
-                                            f"{EI.PREFIJO_LPN}{desde} a {EI.PREFIJO_LPN}{hasta}. {destino}")
+                                            f"{EI.codigo_lpn(desde, self.bodega_lpn)} a {EI.codigo_lpn(hasta, self.bodega_lpn)}. {destino}")
             self.lbl_lpn_resultado.color = self.GREEN
             self.page.update()
-            self._notificar(f"{n} etiquetas LPN generadas ({EI.PREFIJO_LPN}{desde} → {EI.PREFIJO_LPN}{hasta}).", "#047857")
+            self._notificar(f"{n} etiquetas LPN generadas ({EI.codigo_lpn(desde, self.bodega_lpn)} → {EI.codigo_lpn(hasta, self.bodega_lpn)}).", "#047857")
         except Exception as ex:
             self.lbl_lpn_resultado.value = f"Error generando el PDF: {ex}"
             self.lbl_lpn_resultado.color = self.RED

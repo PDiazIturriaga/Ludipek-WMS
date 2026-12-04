@@ -75,6 +75,7 @@ class CargasCamionModulo:
         self.sel_cajas = set()         # ids de cajas elegidas
         self.cargas = []               # wms_cargas_lista
         self.carga = None              # wms_carga_detalle abierta
+        self.avance = None             # 3. Avance OT Concepción (modulos/m16_avance_ot.py, script 93), se crea al abrirlo
 
         # ---------------- Indicadores ----------------
         self.k_ots = ft.Text("0")
@@ -1007,6 +1008,24 @@ class CargasCamionModulo:
     # Navegación (submenú del portal)
     # ==================================================================
     def sel_sub_cargas(self, idx: int):
+        if idx == 2:   # Avance de la OT a Concepción: pantalla aparte
+            self.vista_actual = 2
+            try:
+                if self.avance is None:
+                    from modulos.m16_avance_ot import AvanceOtPanel
+                    self.avance = AvanceOtPanel(self.page)
+                self.avance.activo = True
+                self.contenedor.content = self.avance.vista
+                self.avance.refrescar()
+            except Exception as ex:
+                self._notificar(f"No se pudo abrir el avance de la OT: {_error(ex)}", "#B91C1C")
+            try:
+                self.page.update()
+            except Exception:
+                pass
+            return
+        if self.avance is not None:
+            self.avance.activo = False
         self.vista_actual = 1 if idx == 1 else 0
         self.cargar_todo()
         self.contenedor.content = self.sub_cargas if self.vista_actual == 1 else self.sub_ots
@@ -1016,6 +1035,9 @@ class CargasCamionModulo:
             pass
 
     def refrescar(self, e=None):
+        if self.vista_actual == 2 and self.avance is not None and self.contenedor.content is self.avance.vista:
+            self.avance.refrescar()
+            return
         if self.contenedor.content is self.sub_ot and self.ot:
             self._recargar_ot()
         elif self.contenedor.content is self.sub_carga and self.carga:

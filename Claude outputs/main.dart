@@ -186,7 +186,7 @@ const bool kDescontarStockAlPickear = true;
 
 /// Versión de esta app (AAAA.MM.DD). Debe ser >= wms_config.version_minima_rf (script 12);
 /// si no, la app pide recargar para que nadie trabaje con una versión antigua.
-const String kVersionApp = '2026.12.03.3';
+const String kVersionApp = '2026.12.04.3';
 
 /// Bodega Perú (script 80): sus usuarios solo ven el Inventario Perú (esquema "peru").
 const String kBodegaPeru = 'Bodega Peru';
@@ -6606,9 +6606,34 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
     }
     double progreso = totalSolicitado > 0 ? (totalPickeado / totalSolicitado) : 0.0;
 
+    // Picking OT por pasos (solo módulo OT): 1 OT → 2 pallet → 3 productos
+    final int pasoOt = moduloOt ? _pasoOt : 0;
+
     return ListView(
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 86),
       children: [
+        if (moduloOt) _indicadorPasosOt(),
+        if (moduloOt && pasoOt >= 2)
+          _TarjetaMovil(
+            borderColor: colorBorde,
+            child: Row(children: [
+              Icon(Icons.local_shipping_outlined, color: colorTema),
+              const SizedBox(width: 8),
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('${_ovCabeceraActiva?['numero_ov'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15)),
+                Text('${_ovCabeceraActiva?['cliente_nombre'] ?? ''}', style: const TextStyle(fontSize: 11, color: Color(0xFF475569))),
+              ])),
+              TextButton(
+                onPressed: () => setState(() { _otBuscarOtra = true; _txtBuscarOvPicking.clear(); }),
+                child: const Text('CAMBIAR OT', style: TextStyle(fontSize: 11)),
+              ),
+            ]),
+          ),
+        if (moduloOt && pasoOt == 2) ...[
+          const SizedBox(height: 10),
+          _pasoPalletOt(totalPickeado),
+        ],
+        if (!moduloOt || pasoOt == 1)
         _TarjetaMovil(
           borderColor: colorBorde,
           child: Column(
@@ -6674,14 +6699,15 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
                     style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
                   ),
                 ),
-                if (esModoFarmacia && _ovActivaEsOt && _otEstado != null) _tarjetaPalletOt(),
+                if (esModoFarmacia && _ovActivaEsOt && _otEstado != null && !moduloOt) _tarjetaPalletOt(),
               ],
             ],
           ),
         ),
         if (_cargandoOv)
           const Padding(padding: EdgeInsets.all(20), child: Center(child: CircularProgressIndicator())),
-        if (!_cargandoOv && _lineasOvFarmacia.isNotEmpty) ...[
+        if (!_cargandoOv && _lineasOvFarmacia.isNotEmpty && (!moduloOt || pasoOt == 3)) ...[
+          if (moduloOt) _tarjetaPalletOt(),
           const SizedBox(height: 10),
           _TarjetaMovil(
             borderColor: colorTema,
@@ -6777,6 +6803,10 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
                                     Text('Ir a ${l['ubicacion_picking']}',
                                         style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900, color: Color(0xFFB91C1C))),
                                   ]),
+                                if (_ovActivaEsOt && _multCajaLinea(l) > 1)
+                                  Text('Pickear ${_textoCajas(solVal, _multCajaLinea(l))} (caja de ${_multCajaLinea(l)})'
+                                      '${pickVal > 0 && !completo ? ' · faltan ${_textoCajas(solVal - pickVal, _multCajaLinea(l))}' : ''}',
+                                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900, color: Color(0xFF9A3412))),
                                 Builder(
                                   builder: (context) {
                                     final Map lotesMap = (l['lotes_pickeados'] as Map?) ?? {};
@@ -7084,6 +7114,9 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
   // ---------------- OT A CONCEPCIÓN: PALLET LPN Y FOTO DE LA FECHA EN EL PICKING (script 38) ----------------
   Map<String, dynamic>? _otEstado;          // {lpn_abierto, pallets:[{lpn, estado, cajas, unidades, lineas}]}
   bool _otOcupado = false;
+  // Picking OT por pasos: 1 OT → 2 pallet (escanear LPN) → 3 productos
+  final TextEditingController _txtLpnOt = TextEditingController();
+  bool _otBuscarOtra = false;
 
   // Solo en el módulo Picking OT (índice 12)
   bool get _ovActivaEsOt =>
@@ -7101,7 +7134,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
     if (id == null) return;
     try {
       final r = await supabase.rpc('wms_ot_estado', params: {'p_orden_id': id, 'p_usuario': _usuarioRf()});
-      if (mounted) setState(() => _otEstado = Map<String, dynamic>.from(r as Map));
+      if (mounted) setState(() { _otEstado = Map<String, dynamic>.from(r as Map); _otBuscarOtra = false; });
     } catch (e) {
       if (mounted) setState(() => _otEstado = null);
       final m = e.toString();
@@ -7178,7 +7211,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('¿Cerrar el pallet $lpn?', style: const TextStyle(fontWeight: FontWeight.bold)),
-        content: const Text('Se imprime su etiqueta de contenido y se abre un pallet nuevo con otro LPN.'),
+        content: const Text('Se imprime su etiqueta de contenido. Para seguir, escanee la etiqueta LPN del próximo pallet.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('CANCELAR')),
           ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('CERRAR PALLET')),
@@ -7191,7 +7224,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
       final r = Map<String, dynamic>.from(await supabase.rpc('wms_ot_cerrar_pallet',
           params: {'p_orden_id': id, 'p_usuario': _usuarioRf()}) as Map);
       await _cargarEstadoOt();
-      _notificar('Pallet ${r['lpn_cerrado']} cerrado. Nuevo pallet: ${r['lpn_nuevo']}', color: const Color(0xFF047857));
+      _notificar('Pallet ${r['lpn_cerrado']} cerrado. Escanee la etiqueta LPN del próximo pallet.', color: const Color(0xFF047857));
       if (r['pallet'] is Map) await _imprimirPalletOt(r['pallet'] as Map);
     } catch (e) {
       _notificar('No se cerró el pallet: ${_mensajeError(e)}', color: Colors.red);
@@ -7201,45 +7234,200 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
   }
 
   /// Sube la foto (si hay) y registra la caja en el pallet abierto. Si no se registra, el pick no se suma.
-  Future<bool> _registrarCajaOt(Map linea, String loteVenc, int unidades, Map<String, String>? foto, String? ubicacion) async {
+  /// Unidades por caja de la línea: el mayor múltiplo entre sus códigos de barra (la caja / DUN14).
+  int _multCajaLinea(Map linea) {
+    int m = 1;
+    for (final b in ((linea['barcodes'] as List?) ?? const [])) {
+      final v = ((b as Map)['multiplo'] as num?)?.toInt() ?? 1;
+      if (v > m) m = v;
+    }
+    return m;
+  }
+
+  /// 130 UN con caja de 48 → "2 cj + 34 UN".
+  String _textoCajas(int unidades, int mult) {
+    if (mult <= 1) return '$unidades UN';
+    final cj = unidades ~/ mult, su = unidades % mult;
+    if (cj == 0) return '$su UN';
+    return su == 0 ? '$cj cj' : '$cj cj + $su UN';
+  }
+
+  /// OT a Concepción: abre el pallet con la etiqueta LPN escaneada (script 90).
+  Future<void> _abrirPalletOt(String codigo) async {
     final id = _ordenActivaId;
-    if (id == null) return false;
+    if (id == null || _otOcupado) return;
+    setState(() => _otOcupado = true);
+    try {
+      final r = Map<String, dynamic>.from(await supabase.rpc('wms_ot_abrir_pallet',
+          params: {'p_orden_id': id, 'p_lpn': codigo, 'p_usuario': _usuarioRf()}) as Map);
+      await _cargarEstadoOt();
+      _notificar(r['nuevo'] == true
+              ? 'Pallet ${r['lpn']} abierto. Ya puede pickear.'
+              : 'El pallet ${r['lpn']} ya estaba abierto.',
+          color: const Color(0xFF047857));
+    } catch (e) {
+      final m = e.toString();
+      _notificar(m.contains('wms_ot_abrir_pallet') && (m.contains('PGRST202') || m.contains('Could not find'))
+          ? 'Falta ejecutar 90_ot_lpn_escaneado.sql en Supabase.'
+          : _mensajeError(e), color: Colors.red);
+    } finally {
+      if (mounted) setState(() => _otOcupado = false);
+    }
+  }
+
+  /// Registra en el pallet abierto una caja por registro (piezas = unidades de cada caja), todas con la
+  /// misma foto de la fecha. La foto es obligatoria: sin foto guardada no se registra nada.
+  /// Devuelve las unidades registradas (0 si no se registró ninguna).
+  Future<int> _registrarCajaOt(Map linea, String loteVenc, List<int> piezas, Map<String, String>? foto, String? ubicacion) async {
+    final id = _ordenActivaId;
+    if (id == null || piezas.isEmpty) return 0;
     final numero = ((_ovCabeceraActiva ?? const {})['numero_ov'] ?? 'OT').toString().toUpperCase().replaceAll(RegExp(r'[^A-Z0-9-]'), '');
     final partes = loteVenc.split(' / ');
     final lote = partes.first.trim().isEmpty ? 'S/L' : partes.first.trim().toUpperCase();
     final venc = partes.length > 1 ? partes.sublist(1).join(' / ').trim() : '';
-    String? ruta;
-    if (foto != null && (foto['b64'] ?? '').isNotEmpty) {
+    if (foto == null || (foto['b64'] ?? '').isEmpty) {
+      _notificar('Falta la foto de la fecha: la caja NO se registró.', color: Colors.red);
+      return 0;
+    }
+    String ruta;
+    try {
+      ruta = '$numero/${linea['id_detalle']}_${DateTime.now().millisecondsSinceEpoch}.jpg';
+      await supabase.storage.from('fotos-picking').uploadBinary(
+            ruta,
+            base64Decode(foto['b64']!),
+            fileOptions: const FileOptions(contentType: 'image/jpeg'),
+          );
+    } catch (e) {
+      _notificar('La foto no se pudo guardar, la caja NO se registró. Revise la señal y confirme de nuevo: ${_mensajeError(e)}',
+          color: Colors.red);
+      return 0;
+    }
+    int registradas = 0;
+    for (final un in piezas) {
       try {
-        ruta = '$numero/${linea['id_detalle']}_${DateTime.now().millisecondsSinceEpoch}.jpg';
-        await supabase.storage.from('fotos-picking').uploadBinary(
-              ruta,
-              base64Decode(foto['b64']!),
-              fileOptions: const FileOptions(contentType: 'image/jpeg'),
-            );
+        await supabase.rpc('wms_ot_registrar_caja', params: {
+          'p_orden_id': id,
+          'p_id_detalle': (linea['id_detalle'] as num).toInt(),
+          'p_lote': lote,
+          'p_vencimiento': venc.isEmpty ? null : venc,
+          'p_unidades': un,
+          'p_fecha_leida': foto['venc'],
+          'p_foto_path': ruta,
+          'p_ubicacion': ubicacion,
+          'p_usuario': _usuarioRf(),
+        });
+        registradas += un;
       } catch (e) {
-        ruta = null;
-        _notificar('La foto no se pudo guardar (se registra la caja igual): ${_mensajeError(e)}', color: Colors.orange);
+        _notificar('Se registraron $registradas UN; el resto NO: ${_mensajeError(e)}', color: Colors.red);
+        break;
       }
     }
-    try {
-      await supabase.rpc('wms_ot_registrar_caja', params: {
-        'p_orden_id': id,
-        'p_id_detalle': (linea['id_detalle'] as num).toInt(),
-        'p_lote': lote,
-        'p_vencimiento': venc.isEmpty ? null : venc,
-        'p_unidades': unidades,
-        'p_fecha_leida': foto?['venc'],
-        'p_foto_path': ruta,
-        'p_ubicacion': ubicacion,
-        'p_usuario': _usuarioRf(),
-      });
-      await _cargarEstadoOt();
-      return true;
-    } catch (e) {
-      _notificar('La caja NO se registró en el pallet: ${_mensajeError(e)}', color: Colors.red);
-      return false;
+    await _cargarEstadoOt();
+    return registradas;
+  }
+
+  /// Paso actual del picking OT: 1 OT, 2 pallet, 3 productos.
+  int get _pasoOt {
+    if (!_ovActivaEsOt || _otEstado == null || _otBuscarOtra) return 1;
+    return (_otEstado?['lpn_abierto'] ?? '').toString().isEmpty ? 2 : 3;
+  }
+
+  Widget _indicadorPasosOt() {
+    final paso = _pasoOt;
+    Widget chip(int n, String txt) {
+      final hecho = n < paso, actual = n == paso;
+      final color = hecho ? const Color(0xFF047857) : (actual ? const Color(0xFF6D28D9) : const Color(0xFF94A3B8));
+      return Expanded(child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        decoration: BoxDecoration(
+          color: actual ? const Color(0xFFF5F3FF) : (hecho ? const Color(0xFFECFDF5) : Colors.white),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: color, width: actual ? 2 : 1),
+        ),
+        child: Column(children: [
+          Icon(hecho ? Icons.check_circle : Icons.radio_button_unchecked, size: 18, color: color),
+          Text('$n · $txt', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900, color: color)),
+        ]),
+      ));
     }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(children: [chip(1, 'OT'), const SizedBox(width: 6), chip(2, 'PALLET'), const SizedBox(width: 6), chip(3, 'PRODUCTOS')]),
+    );
+  }
+
+  /// Paso 2: escanear la etiqueta LPN del pallet (campo propio, cámara o pistola).
+  Widget _pasoPalletOt(int totalPickeado) {
+    final cerrados = ((_otEstado?['pallets'] as List?) ?? const [])
+        .where((p) => (p as Map)['estado'] != 'ABIERTO').map((p) => p as Map).toList();
+    Future<void> abrir() async {
+      final cod = _txtLpnOt.text.trim().toUpperCase();
+      if (cod.isEmpty) return;
+      _txtLpnOt.clear();
+      await _abrirPalletOt(cod);
+    }
+    return _TarjetaMovil(
+      borderColor: const Color(0xFFEA580C),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('2. ESCANEE LA ETIQUETA LPN DEL PALLET',
+            style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14, color: Color(0xFF9A3412))),
+        const SizedBox(height: 4),
+        Text(cerrados.isEmpty
+                ? 'Pegue una etiqueta LPN en el pallet vacío y escanéela para empezar.'
+                : 'Pallet anterior cerrado. Escanee la etiqueta LPN del próximo pallet.',
+            style: const TextStyle(fontSize: 11.5, color: Color(0xFF7C2D12))),
+        const SizedBox(height: 10),
+        Row(children: [
+          Expanded(child: TextField(
+            controller: _txtLpnOt,
+            autofocus: true,
+            textCapitalization: TextCapitalization.characters,
+            inputFormatters: [UpperCaseTextFormatter()],
+            onSubmitted: (_) => abrir(),
+            decoration: const InputDecoration(
+              labelText: 'Etiqueta LPN (ej: LPN-CCP-0001)',
+              prefixIcon: Icon(Icons.pallet, color: Color(0xFFEA580C)),
+              border: OutlineInputBorder(),
+            ),
+          )),
+          const SizedBox(width: 8),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFEA580C), foregroundColor: Colors.white, minimumSize: const Size(0, 52)),
+            onPressed: _otOcupado ? null : () async {
+              await _escanearParaCampo(_txtLpnOt, 'Escanear etiqueta LPN');
+              await abrir();
+            },
+            child: const Icon(Icons.qr_code_scanner_rounded),
+          ),
+        ]),
+        const SizedBox(height: 8),
+        SizedBox(width: double.infinity, height: 46, child: ElevatedButton.icon(
+          style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFEA580C), foregroundColor: Colors.white),
+          onPressed: _otOcupado ? null : abrir,
+          icon: const Icon(Icons.check),
+          label: Text(_otOcupado ? 'ABRIENDO...' : 'ABRIR PALLET', style: const TextStyle(fontWeight: FontWeight.bold)),
+        )),
+        if (cerrados.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Text('${cerrados.length} pallet(s) cerrado(s) · toque uno para reimprimir su etiqueta:',
+              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 4),
+          Wrap(spacing: 6, runSpacing: 4, children: cerrados.map((p) => ActionChip(
+                avatar: const Icon(Icons.check_circle, size: 16, color: Color(0xFF047857)),
+                label: Text('${p['lpn']} · ${p['cajas']} cj', style: const TextStyle(fontSize: 11)),
+                onPressed: () => _imprimirPalletOt(p),
+              )).toList()),
+        ],
+        if (totalPickeado > 0) ...[
+          const SizedBox(height: 12),
+          SizedBox(width: double.infinity, height: 48, child: OutlinedButton.icon(
+            onPressed: _finalizandoPicking ? null : () => _finalizarPickingOv(esModoFarmacia: true),
+            icon: const Icon(Icons.check_circle_outline_rounded, color: Color(0xFF047857)),
+            label: const Text('TERMINÉ LA OT: FINALIZAR PICKING', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF047857))),
+          )),
+        ],
+      ]),
+    );
   }
 
   Widget _tarjetaPalletOt() {
@@ -7261,8 +7449,12 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
           const SizedBox(width: 8),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             const Text('PALLET EN ARMADO (OT A CONCEPCIÓN)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF9A3412))),
-            Text(lpn.isEmpty ? 'Sin pallet' : lpn, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
-            Text('${actual?['cajas'] ?? 0} cajas · ${actual?['unidades'] ?? 0} UN · cada caja pide FOTO DE LA FECHA',
+            Text(lpn.isEmpty ? 'ESCANEE LA ETIQUETA LPN' : lpn,
+                style: TextStyle(fontSize: lpn.isEmpty ? 16 : 20, fontWeight: FontWeight.w900,
+                    color: lpn.isEmpty ? const Color(0xFFB91C1C) : null)),
+            Text(lpn.isEmpty
+                    ? 'Escanee en el campo de producto la etiqueta LPN del pallet que va a armar.'
+                    : '${actual?['cajas'] ?? 0} cajas · ${actual?['unidades'] ?? 0} UN · cada caja pide FOTO DE LA FECHA',
                 style: const TextStyle(fontSize: 11.5, color: Color(0xFF7C2D12))),
           ])),
         ]),
@@ -7272,7 +7464,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
             style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFEA580C), foregroundColor: Colors.white),
             onPressed: _otOcupado || ((actual?['cajas'] as num?) ?? 0) == 0 ? null : _cerrarPalletOt,
             icon: const Icon(Icons.inventory_2_outlined),
-            label: const Text('CERRAR PALLET Y ABRIR OTRO', style: TextStyle(fontSize: 12)),
+            label: const Text('CERRAR PALLET', style: TextStyle(fontSize: 12)),
           )),
           const SizedBox(width: 6),
           IconButton(
@@ -7297,6 +7489,12 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
     final rawScan = _txtScanFarmacia.text.trim().toUpperCase();
     if (rawScan.isEmpty) return;
     _txtScanFarmacia.clear();
+
+    // OT a Concepción: la etiqueta LPN escaneada abre el pallet (el WMS ya no genera LPN solo)
+    if (_ovActivaEsOt && RegExp(r'^LPN-?(CCP-?)?\d+$').hasMatch(rawScan)) {
+      await _abrirPalletOt(rawScan);
+      return;
+    }
 
     if (_lineasOvFarmacia.isEmpty) {
       _notificar('Primero llame una OV escribiendo su número arriba.', color: Colors.orange);
@@ -7393,10 +7591,45 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
 
       // OT a Concepción: cada caja va al pallet LPN abierto y pide la foto de la fecha
       final bool esOt = _ovActivaEsOt;
+      // OT: el lote se elige por LOTE y FECHA, sin ubicación (se suma el stock de todas las ubicaciones).
+      // Al cerrar el picking el stock se descuenta del picking nivel 01 y luego por vencimiento (FEFO).
+      if (esOt && lotesDisponibles.isNotEmpty) {
+        final Map<String, int> porLote = {};
+        final Set<String> conInventario = {};
+        for (final e in lotesDisponibles) {
+          final k = (e as Map)['lote_venc'].toString();
+          if (k.contains(' [Rack:')) conInventario.add(k.split(' [Rack:').first.trim());
+        }
+        for (final e in lotesDisponibles) {
+          final k = (e as Map)['lote_venc'].toString();
+          final base = k.split(' [Rack:').first.trim();
+          // un lote que solo figura en recepción cuenta solo si no está en ninguna ubicación (como antes)
+          if (!k.contains(' [Rack:') && conInventario.contains(base)) continue;
+          porLote[base] = (porLote[base] ?? 0) + ((e['stock'] as num?)?.toInt() ?? 0);
+        }
+        DateTime? vencDeOpcion(String k) {
+          final m = RegExp(r'(\d{1,2})[-/](\d{1,2})[-/](\d{4})').firstMatch(k.split(' / ').length > 1 ? k.split(' / ').sublist(1).join(' / ') : '');
+          if (m == null) return null;
+          return DateTime.tryParse('${m.group(3)}-${m.group(2)!.padLeft(2, '0')}-${m.group(1)!.padLeft(2, '0')}');
+        }
+        lotesDisponibles = porLote.entries.map((e) => {'lote_venc': e.key, 'stock': e.value}).toList();
+        lotesDisponibles.sort((a, b) {
+          final fa = vencDeOpcion((a as Map)['lote_venc'].toString()), fb = vencDeOpcion((b as Map)['lote_venc'].toString());
+          if (fa != null && fb != null && fa != fb) return fa.compareTo(fb);   // vence antes, primero
+          if (fa == null && fb != null) return 1;
+          if (fa != null && fb == null) return -1;
+          return (b['stock'] as int).compareTo(a['stock'] as int);
+        });
+      }
       if (esOt && _otEstado == null) {
         await _cargarEstadoOt();
         if (_otEstado == null) return;
       }
+      if (esOt && (_otEstado?['lpn_abierto'] ?? '').toString().isEmpty) {
+        _notificar('Escanee primero la etiqueta LPN del pallet que va a armar.', color: Colors.orange);
+        return;
+      }
+      final int multCaja = esOt ? _multCajaLinea(linea) : 1;
 
       if (!mounted) return;
       final resultado = await showDialog(
@@ -7413,8 +7646,11 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
           int faltante = cantSolicitada - cantPickeada;
           if (faltante < cantSugerida) cantSugerida = faltante;
           final txtCant = TextEditingController(text: cantSugerida.toString());
+          // OT: se pickea en cajas (múltiplo de la caja) + unidades sueltas
+          final txtCajasOt = TextEditingController(text: (faltante >= multCaja ? 1 : 0).toString());
+          final txtSueltasOt = TextEditingController(text: (faltante >= multCaja ? 0 : faltante).toString());
+          int totalOt() => (int.tryParse(txtCajasOt.text.trim()) ?? 0) * multCaja + (int.tryParse(txtSueltasOt.text.trim()) ?? 0);
           Map<String, String>? fotoOt;
-          bool sinFotoOt = false;
           String avisoOt = '';
           Color colorAvisoOt = const Color(0xFF047857);
 
@@ -7445,8 +7681,13 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
                           margin: const EdgeInsets.only(bottom: 8),
                           decoration: BoxDecoration(color: const Color(0xFFFFF7ED), borderRadius: BorderRadius.circular(6),
                               border: Border.all(color: const Color(0xFFEA580C))),
-                          child: Text('Va al pallet ${_otEstado?['lpn_abierto'] ?? '-'}',
-                              style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF9A3412), fontSize: 13)),
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            Text('Va al pallet ${_otEstado?['lpn_abierto'] ?? '-'}',
+                                style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF9A3412), fontSize: 13)),
+                            if (multCaja > 1)
+                              Text('Caja de $multCaja UN · faltan ${_textoCajas(faltante, multCaja)}',
+                                  style: const TextStyle(fontWeight: FontWeight.w900, color: Color(0xFF7C2D12), fontSize: 14)),
+                          ]),
                         ),
                         SizedBox(
                           width: double.infinity,
@@ -7457,10 +7698,15 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
                             icon: Icon(fotoOt != null ? Icons.check_circle : Icons.photo_camera),
                             label: Text(fotoOt != null ? 'FOTO TOMADA · REPETIR' : 'FOTO DE LA FECHA (OBLIGATORIA)'),
                             onPressed: () async {
-                              final r = await _leerLoteVencConFoto();
+                              final r = await _leerLoteVencConFoto(guardarSinLectura: true);
                               if (r == null) return;
                               fotoOt = r;
-                              sinFotoOt = false;
+                              if ((r['lote'] ?? '').isEmpty && (r['venc'] ?? '').isEmpty) {
+                                avisoOt = 'Foto guardada, pero no se leyó la fecha: elija el lote a mano.';
+                                colorAvisoOt = Colors.orange;
+                                setStateSB(() {});
+                                return;
+                              }
                               // Con lo leído se busca el lote: primero por lote, después por fecha (con su alternativa)
                               final fechas = _fechasConAlternativa(r['venc'] ?? '');
                               final loteLeido = (r['lote'] ?? '').trim().toUpperCase();
@@ -7508,15 +7754,6 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
                             },
                           ),
                         ),
-                        TextButton(
-                          onPressed: () => setStateSB(() {
-                            sinFotoOt = true;
-                            fotoOt = null;
-                            avisoOt = 'Sin foto: la caja no trae fecha visible (queda registrado).';
-                            colorAvisoOt = Colors.orange;
-                          }),
-                          child: const Text('LA CAJA NO TIENE FECHA VISIBLE', style: TextStyle(fontSize: 11)),
-                        ),
                         if (avisoOt.isNotEmpty)
                           Padding(
                             padding: const EdgeInsets.only(bottom: 8),
@@ -7560,11 +7797,32 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
                         ),
                       ],
                       const SizedBox(height: 16),
-                      TextField(
-                        controller: txtCant,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(labelText: 'Cantidad Total a Extraer (UN)', prefixIcon: Icon(Icons.format_list_numbered), border: OutlineInputBorder()),
-                      ),
+                      if (esOt && multCaja > 1) ...[
+                        Row(children: [
+                          Expanded(child: TextField(
+                            controller: txtCajasOt,
+                            keyboardType: TextInputType.number,
+                            onChanged: (_) => setStateSB(() {}),
+                            decoration: InputDecoration(labelText: 'Cajas (de $multCaja)', prefixIcon: const Icon(Icons.inventory_2_outlined), border: const OutlineInputBorder()),
+                          )),
+                          const SizedBox(width: 8),
+                          Expanded(child: TextField(
+                            controller: txtSueltasOt,
+                            keyboardType: TextInputType.number,
+                            onChanged: (_) => setStateSB(() {}),
+                            decoration: const InputDecoration(labelText: 'UN sueltas', border: OutlineInputBorder()),
+                          )),
+                        ]),
+                        Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: Text('Total: ${totalOt()} UN', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                        ),
+                      ] else
+                        TextField(
+                          controller: txtCant,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(labelText: 'Cantidad Total a Extraer (UN)', prefixIcon: Icon(Icons.format_list_numbered), border: OutlineInputBorder()),
+                        ),
                     ],
                   ),
                 ),
@@ -7574,7 +7832,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
                     style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF047857), foregroundColor: Colors.white),
                     icon: const Icon(Icons.check),
                     label: const Text('Confirmar Extracción'),
-                    onPressed: () {
+                    onPressed: () async {
                       String loteFinal = '';
                       String? ubiPick;
                       if (loteSeleccionado == 'NUEVO_MANUAL') {
@@ -7585,11 +7843,11 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
                         loteFinal = loteSeleccionado.split(' [Rack:').first.trim();
                         ubiPick = RegExp(r'\[Rack:\s*([^\]]+)\]').firstMatch(loteSeleccionado)?.group(1)?.trim();
                       }
-                      int cant = int.tryParse(txtCant.text.trim()) ?? 0;
+                      int cant = (esOt && multCaja > 1) ? totalOt() : (int.tryParse(txtCant.text.trim()) ?? 0);
                       if (cant <= 0) return;
-                      if (esOt && fotoOt == null && !sinFotoOt) {
+                      if (esOt && fotoOt == null) {
                         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                            content: Text('Tome la foto de la fecha de la caja.'), backgroundColor: Colors.orange));
+                            content: Text('La foto de la fecha es obligatoria. Tómela antes de confirmar.'), backgroundColor: Colors.orange));
                         return;
                       }
                       if (loteSeleccionado != 'NUEVO_MANUAL') {
@@ -7605,6 +7863,29 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
                           return;
                         }
                       }
+                      // Varias cajas con un solo lote/fecha: se confirma que de verdad va todo igual
+                      final int nCajas = multCaja > 1 ? (cant ~/ multCaja) + (cant % multCaja > 0 ? 1 : 0) : cant;
+                      if (esOt && nCajas > 1) {
+                        final partesLv = loteFinal.split(' / ');
+                        final loteTxt = partesLv.first.trim().isEmpty ? 'S/L' : partesLv.first.trim();
+                        final fechaTxt = partesLv.length > 1 ? partesLv.sublist(1).join(' / ').trim() : 'sin fecha';
+                        final mismo = await showDialog<bool>(
+                          context: context,
+                          barrierDismissible: false,
+                          builder: (c2) => AlertDialog(
+                            title: const Text('¿Va todo con la misma fecha?', style: TextStyle(fontWeight: FontWeight.bold)),
+                            content: Text('Va a registrar ${multCaja > 1 ? '$nCajas cajas' : '$nCajas UN'} '
+                                '(${_textoCajas(cant, multCaja)}) con:\n\nLote $loteTxt\nVence $fechaTxt\n\n'
+                                '¿Revisó que TODAS tienen ese mismo lote y fecha?'),
+                            actions: [
+                              TextButton(onPressed: () => Navigator.pop(c2, false), child: const Text('NO, REVISAR')),
+                              ElevatedButton(onPressed: () => Navigator.pop(c2, true), child: const Text('SÍ, MISMA FECHA')),
+                            ],
+                          ),
+                        );
+                        if (mismo != true) return;
+                      }
+                      if (!ctx.mounted) return;
                       Navigator.of(ctx).pop({'lote_venc': loteFinal, 'cantidad': cant, 'ubicacion': ubiPick,
                           if (esOt) 'foto': fotoOt});
                     },
@@ -7625,9 +7906,18 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
       if (esOt) {
         if ((cantPickeada + cantidadASumar) > cantSolicitada) cantidadASumar = cantSolicitada - cantPickeada;
         if (cantidadASumar <= 0) return;
-        final okOt = await _registrarCajaOt(linea, loteEscaneado, cantidadASumar,
+        // Una caja por registro (la etiqueta del pallet cuenta bien las cajas); el resto como sueltas
+        final List<int> piezas = [];
+        int resto = cantidadASumar;
+        while (resto > 0) {
+          final p = multCaja > 1 && resto >= multCaja ? multCaja : resto;
+          piezas.add(p);
+          resto -= p;
+        }
+        final registradas = await _registrarCajaOt(linea, loteEscaneado, piezas,
             resMap['foto'] as Map<String, String>?, resMap['ubicacion']?.toString());
-        if (!okOt) return;
+        if (registradas <= 0) return;
+        cantidadASumar = registradas;
       }
 
       setState(() {
@@ -8265,12 +8555,13 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
   }
 
   /// Foto de la fecha impresa en la caja -> lote y vencimiento (misma Visión IA de recepción).
-  Future<Map<String, String>?> _leerLoteVencConFoto() async {
+  Future<Map<String, String>?> _leerLoteVencConFoto({bool guardarSinLectura = false}) async {
+    String b64 = '';
     try {
       final foto = await ImagePicker().pickImage(source: ImageSource.camera, imageQuality: 85, maxWidth: 1600);
       if (foto == null) return null;
       _notificar('Leyendo la fecha de la foto...', color: const Color(0xFF1D4ED8));
-      final b64 = base64Encode(await foto.readAsBytes());
+      b64 = base64Encode(await foto.readAsBytes());
       final sesion = await asegurarSesionSupabase();
       final resp = await supabase.functions.invoke(
         kGeminiEdgeFunction,
@@ -8285,11 +8576,14 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
       final lote = (d['lote'] ?? '').toString().trim().toUpperCase();
       final venc = normalizarFechaSql((d['vencimiento_yyyy_mm_dd'] ?? d['vencimiento'] ?? '').toString().trim()) ?? '';
       if (lote.isEmpty && venc.isEmpty) {
+        if (guardarSinLectura) return {'lote': '', 'venc': '', 'b64': b64};
         _notificar('No se leyó ninguna fecha. Acerque la cámara a la fecha impresa y vuelva a intentar.', color: Colors.orange);
         return null;
       }
       return {'lote': lote, 'venc': venc, 'b64': b64};
     } catch (e) {
+      // OT: la foto queda igual aunque no se haya podido leer (sin señal o sin lectura)
+      if (guardarSinLectura && b64.isNotEmpty) return {'lote': '', 'venc': '', 'b64': b64};
       _notificar('No se pudo leer la foto: ${_mensajeError(e)}', color: Colors.red);
       return null;
     }
