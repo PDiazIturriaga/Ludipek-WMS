@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Estación de impresión · LUDIPEK WMS</title>
+<link rel="icon" href="favicon.png">
+<link rel="manifest" href="impresion.webmanifest">
+<meta name="theme-color" content="#0B1220">
+<style>
+  :root { --bg:#0B1220; --card:#111A2C; --borde:#1F2A40; --texto:#E5E7EB; --t2:#94A3B8; --t3:#64748B;
+          --ok:#10B981; --okbg:rgba(16,185,129,.12); --alerta:#F59E0B; --alertabg:rgba(245,158,11,.12);
+          --mal:#EF4444; --malbg:rgba(239,68,68,.12); --azul:#38BDF8; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--texto); font:14px/1.45 "Segoe UI", Roboto, system-ui, sans-serif; }
+  header { display:flex; align-items:center; gap:14px; padding:14px 24px; border-bottom:1px solid var(--borde); }
+  header b { font-size:16px; letter-spacing:.06em; }
+  header .sub { color:var(--t2); font-size:13px; }
+  header .der { margin-left:auto; color:var(--t3); font-size:12px; }
+  main { max-width:1080px; margin:0 auto; padding:24px; display:grid; grid-template-columns:340px 1fr; gap:20px; }
+  @media (max-width:860px) { main { grid-template-columns:1fr; } }
+  .card { background:var(--card); border:1px solid var(--borde); border-radius:12px; padding:20px; }
+  h2 { margin:0 0 14px; font-size:13px; font-weight:600; color:var(--t2); text-transform:uppercase; letter-spacing:.06em; }
+  .poder { display:flex; flex-direction:column; align-items:center; gap:14px; padding:28px 20px; }
+  .boton-poder { width:150px; height:150px; border-radius:50%; border:3px solid var(--borde); background:#0E1626;
+                 color:var(--t3); cursor:pointer; display:flex; flex-direction:column; align-items:center; justify-content:center;
+                 gap:6px; font:600 14px inherit; transition:all .2s; }
+  .boton-poder svg { width:56px; height:56px; }
+  .boton-poder:hover { border-color:var(--t3); }
+  .boton-poder.on { border-color:var(--ok); color:var(--ok); background:var(--okbg); box-shadow:0 0 0 8px rgba(16,185,129,.08); }
+  .boton-poder.on.error { border-color:var(--mal); color:var(--mal); background:var(--malbg); box-shadow:0 0 0 8px rgba(239,68,68,.08); }
+  .estado-grande { font-size:18px; font-weight:600; text-align:center; }
+  .estado-sub { color:var(--t2); font-size:13px; text-align:center; max-width:280px; }
+  .filas { display:flex; flex-direction:column; gap:10px; margin-top:6px; }
+  .fila { display:flex; align-items:center; gap:10px; font-size:13px; }
+  .punto { width:9px; height:9px; border-radius:50%; background:var(--t3); flex:none; }
+  .punto.ok { background:var(--ok); } .punto.alerta { background:var(--alerta); } .punto.mal { background:var(--mal); }
+  .fila .det { color:var(--t2); margin-left:auto; text-align:right; max-width:190px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .kpis { display:grid; grid-template-columns:repeat(3, 1fr); gap:12px; margin-bottom:20px; }
+  .kpi { background:var(--card); border:1px solid var(--borde); border-radius:12px; padding:14px 16px; }
+  .kpi .v { font-size:28px; font-weight:600; } .kpi .l { color:var(--t2); font-size:12px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th { text-align:left; color:var(--t3); font-weight:600; font-size:12px; padding:6px 8px; border-bottom:1px solid var(--borde); }
+  td { padding:8px; border-bottom:1px solid var(--borde); }
+  td.num { text-align:right; font-variant-numeric:tabular-nums; }
+  .chip { display:inline-block; padding:2px 8px; border-radius:999px; font-size:11.5px; font-weight:600; }
+  .chip.IMPRESO { background:var(--okbg); color:var(--ok); } .chip.ERROR, .chip.ANULADO { background:var(--malbg); color:var(--mal); }
+  .chip.PENDIENTE, .chip.TOMADO { background:var(--alertabg); color:var(--alerta); }
+  .acciones { display:flex; gap:8px; flex-wrap:wrap; margin-top:16px; }
+  button.sec { background:transparent; border:1px solid var(--borde); color:var(--texto); border-radius:8px; padding:8px 12px;
+               font:600 12.5px inherit; cursor:pointer; } button.sec:hover { border-color:var(--t3); }
+  .aviso { border-radius:10px; padding:12px 14px; font-size:13px; margin-bottom:16px; display:none; }
+  .aviso.mal { display:block; background:var(--malbg); border:1px solid rgba(239,68,68,.35); }
+  .aviso.alerta { display:block; background:var(--alertabg); border:1px solid rgba(245,158,11,.35); }
+  .pasos { margin:10px 0 0; padding-left:20px; color:var(--t2); } .pasos li { margin:6px 0; } .pasos b { color:var(--texto); }
+  a { color:var(--azul); }
+  .vacio { color:var(--t3); text-align:center; padding:24px; }
+  #sinVinculo { max-width:560px; margin:60px auto; }
+  .oculto { display:none !important; }
+</style>
+</head>
+<body>
+<header>
+  <b>LUDIPEK</b>
+  <span class="sub">Estación de impresión · <span id="hEstacion">—</span></span>
+  <span class="der" id="hReloj"></span>
+</header>
+
+<div id="sinVinculo" class="card oculto">
+  <h2>Estación sin vincular</h2>
+  <p>Esta página imprime en la Zebra las etiquetas que mandan el celular y el PC. Para vincularla, ábrala desde el WMS:</p>
+  <ol class="pasos">
+    <li>En el PC entre a <b>Olas y packing</b> y presione <b>Impresora Zebra</b>.</li>
+    <li>Presione <b>Abrir estación de impresión</b> en el PC donde está conectada la Zebra.</li>
+  </ol>
+</div>
+
+<main id="app" class="oculto">
+  <section>
+    <div class="card poder">
+      <button id="btnPoder" class="boton-poder" title="Encender / apagar">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v9"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/></svg>
+        <span id="txtPoder">APAGADA</span>
+      </button>
+      <div class="estado-grande" id="estadoGrande">Estación apagada</div>
+      <div class="estado-sub" id="estadoSub">Presione el botón para empezar a imprimir lo que llega del celular y del PC.</div>
+    </div>
+    <div class="card" style="margin-top:20px">
+      <h2>Conexiones</h2>
+      <div class="filas">
+        <div class="fila"><span class="punto" id="pWms"></span>WMS<span class="det" id="dWms">—</span></div>
+        <div class="fila"><span class="punto" id="pZebra"></span>Zebra<span class="det" id="dZebra">—</span></div>
+        <div class="fila"><span class="punto" id="pFondo"></span>Segundo plano<span class="det" id="dFondo">—</span></div>
+      </div>
+      <div class="acciones">
+        <button class="sec" id="btnPrueba">Imprimir prueba</button>
+        <button class="sec" id="btnBuscar">Buscar Zebra</button>
+        <button class="sec" id="btnDesvincular">Desvincular</button>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div id="aviso" class="aviso"></div>
+    <div class="kpis">
+      <div class="kpi"><div class="v" id="kPend">—</div><div class="l">En cola</div></div>
+      <div class="kpi"><div class="v" id="kEtiq">—</div><div class="l">Etiquetas impresas hoy</div></div>
+      <div class="kpi"><div class="v" id="kTrab">—</div><div class="l">Órdenes impresas hoy</div></div>
+    </div>
+    <div class="card">
+      <h2>Últimas impresiones</h2>
+      <table>
+        <thead><tr><th>Hora</th><th>Orden</th><th style="text-align:right">Etiquetas</th><th>Origen</th><th>Estado</th></tr></thead>
+        <tbody id="tUltimos"><tr><td colspan="5" class="vacio">Sin impresiones todavía.</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<script>
+"use strict";
+// ------------------------------------------------------------ configuración (viene del WMS en el #c=...)
+const CLAVE = "ludipek_estacion_impresion";
+function leerVinculo() {
+  const m = location.hash.match(/[#&]c=([^&]+)/);
+  if (m) {
+    try {
+      const b64 = m[1].replace(/-/g, "+").replace(/_/g, "/");
+      const cfg = JSON.parse(decodeURIComponent(escape(atob(b64))));
+      if (cfg.u && cfg.k && cfg.e && cfg.t) localStorage.setItem(CLAVE, JSON.stringify(cfg));
+    } catch (e) { console.warn("Vínculo inválido", e); }
+    history.replaceState(null, "", location.pathname);   // la clave no queda en la barra ni en el historial
+  }
+  try { return JSON.parse(localStorage.getItem(CLAVE) || "null"); } catch { return null; }
+}
+const cfg = leerVinculo();
+const $ = id => document.getElementById(id);
+const estado = { encendida: localStorage.getItem(CLAVE + "_on") === "1", ocupado: false, zebra: null, bp: null,
+                 wmsOk: null, errorZebra: null, ultimoTick: 0, ticks: 0 };
+
+// ------------------------------------------------------------ Supabase (clave pública + token de la estación)
+async function rpc(fn, params) {
+  const r = await fetch(`${cfg.u}/rest/v1/rpc/${fn}`, {
+    method: "POST",
+    headers: { apikey: cfg.k, Authorization: `Bearer ${cfg.k}`, "Content-Type": "application/json" },
+    body: JSON.stringify(params), signal: AbortSignal.timeout(15000),
+  });
+  const txt = await r.text();
+  if (!r.ok) { let msg = txt; try { msg = JSON.parse(txt).message || txt; } catch {} throw new Error(msg); }
+  return txt ? JSON.parse(txt) : null;
+}
+
+// ------------------------------------------------------------ Zebra Browser Print (servicio local de Zebra)
+const BASES_BP = ["https://127.0.0.1:9101/", "http://127.0.0.1:9100/"];
+async function buscarZebra() {
+  let ultimoError = "No responde";
+  for (const base of BASES_BP) {
+    try {
+      const r = await fetch(base + "default?type=printer", { signal: AbortSignal.timeout(4000) });
+      const txt = (await r.text()).trim();
+      if (!txt) { ultimoError = "Browser Print no tiene impresora predeterminada"; continue; }
+      estado.bp = base; estado.zebra = JSON.parse(txt); estado.errorZebra = null;
+      return estado.zebra;
+    } catch (e) { ultimoError = String(e.message || e); }
+  }
+  estado.zebra = null; estado.bp = null; estado.errorZebra = ultimoError;
+  return null;
+}
+async function imprimirZebra(zpl) {
+  if (!estado.zebra && !(await buscarZebra())) throw new Error("Zebra no detectada");
+  const r = await fetch(estado.bp + "write", {
+    method: "POST", headers: { "Content-Type": "text/plain;charset=UTF-8" },
+    body: JSON.stringify({ device: estado.zebra, data: zpl }), signal: AbortSignal.timeout(20000),
+  });
+  if (!r.ok) { const t = await r.text(); estado.zebra = null; throw new Error(t || `Browser Print ${r.status}`); }
+}
+
+// ------------------------------------------------------------ ciclo
+async function ciclo() {
+  if (!estado.encendida || estado.ocupado) return;
+  estado.ocupado = true; estado.ultimoTick = Date.now();
+  try {
+    const trabajos = await rpc("wms_impresion_tomar", {
+      p_estacion: cfg.e, p_token: cfg.t, p_agente: `Chrome · ${navigator.platform || "PC"}`,
+      p_impresora: estado.zebra ? `Browser Print: ${estado.zebra.name}` : "Browser Print: (sin Zebra)" });
+    estado.wmsOk = true;
+    for (const t of trabajos || []) {
+      let ok = true, error = null;
+      try { await imprimirZebra(t.zpl); estado.errorZebra = null; }
+      catch (e) { ok = false; error = String(e.message || e); estado.errorZebra = error; sonar(); }
+      try { await rpc("wms_impresion_resultado", { p_estacion: cfg.e, p_token: cfg.t, p_id: t.id, p_ok: ok, p_error: error }); }
+      catch (e) { console.warn("No se confirmó", t.id, e); }
+    }
+    if ((trabajos || []).length) await refrescar();
+  } catch (e) {
+    estado.wmsOk = false; estado.errorWms = String(e.message || e);
+  } finally { estado.ocupado = false; pintar(); }
+}
+
+async function refrescar() {
+  try {
+    const s = await rpc("wms_impresion_estacion_estado", { p_estacion: cfg.e, p_token: cfg.t });
+    estado.wmsOk = true;
+    $("hEstacion").textContent = `${s.estacion}${s.descripcion ? " · " + s.descripcion : ""}`;
+    $("kPend").textContent = s.pendientes; $("kEtiq").textContent = s.hoy_etiquetas; $("kTrab").textContent = s.hoy_trabajos;
+    const filas = (s.ultimos || []).map(u => {
+      const f = new Date(u.impreso_en || u.creado_en);
+      const hora = f.toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit" });
+      const dia = f.toDateString() === new Date().toDateString() ? "" : f.toLocaleDateString("es-CL", { day: "2-digit", month: "2-digit" }) + " ";
+      return `<tr><td>${dia}${hora}</td><td>${esc(u.referencia || "—")}</td><td class="num">${u.etiquetas}</td>
+              <td>${esc(u.creado_por || "—")}</td><td><span class="chip ${u.estado}" title="${esc(u.error || "")}">${u.estado}</span></td></tr>`;
+    });
+    $("tUltimos").innerHTML = filas.join("") || `<tr><td colspan="5" class="vacio">Sin impresiones todavía.</td></tr>`;
+  } catch (e) {
+    estado.wmsOk = false; estado.errorWms = String(e.message || e);
+    if (/token/i.test(estado.errorWms)) mostrarAviso("mal", "El token de esta estación ya no es válido. Vuelva a abrirla desde el WMS.");
+  }
+  pintar();
+}
+
+// ------------------------------------------------------------ pantalla
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+function punto(id, clase, det) { $( "p" + id).className = "punto " + (clase || ""); $("d" + id).textContent = det; $("d" + id).title = det; }
+function mostrarAviso(clase, html) { const a = $("aviso"); a.className = "aviso " + (clase || ""); a.innerHTML = html || ""; }
+function pintar() {
+  const on = estado.encendida, malZebra = on && !estado.zebra, malWms = on && estado.wmsOk === false;
+  $("btnPoder").className = "boton-poder" + (on ? " on" : "") + (malZebra || malWms ? " error" : "");
+  $("txtPoder").textContent = on ? "ENCENDIDA" : "APAGADA";
+  $("estadoGrande").textContent = !on ? "Estación apagada" : malWms ? "Sin conexión con el WMS" : malZebra ? "Zebra no detectada" : "Imprimiendo en automático";
+  $("estadoSub").textContent = !on ? "El celular y el PC usarán el PDF mientras esté apagada."
+    : malWms ? "Reintentando… revise el internet de este PC."
+    : malZebra ? "Revise que la Zebra esté prendida y conectada, y que Zebra Browser Print esté abierto."
+    : "Las etiquetas del celular y del PC salen solas en esta Zebra.";
+  punto("Wms", estado.wmsOk === null ? "" : estado.wmsOk ? "ok" : "mal",
+        estado.wmsOk === null ? "—" : estado.wmsOk ? "Conectado" : (estado.errorWms || "Sin conexión"));
+  punto("Zebra", estado.zebra ? "ok" : estado.errorZebra ? "mal" : "",
+        estado.zebra ? estado.zebra.name : (estado.errorZebra ? "No detectada" : "—"));
+  const fondoOk = typeof Worker !== "undefined";
+  punto("Fondo", fondoOk ? "ok" : "alerta", fondoOk ? "Activa aunque se minimice" : "Mantenga la pestaña visible");
+  if (on && !estado.zebra && estado.errorZebra) {
+    mostrarAviso("alerta", `<b>No se encuentra la Zebra.</b> Revise en este PC:
+      <ol class="pasos">
+        <li>Zebra prendida y con el cable USB conectado a este PC.</li>
+        <li><b>Zebra Browser Print</b> instalado y abierto (ícono en la bandeja, junto al reloj). Si no está:
+            <a href="https://www.zebra.com/us/en/support-downloads/software/printer-software/browser-print.html" target="_blank" rel="noopener">descárguelo de zebra.com</a>.</li>
+        <li>La primera vez, abra <a href="https://127.0.0.1:9101/ssl_support" target="_blank" rel="noopener">este enlace</a> y acepte el certificado;
+            luego acepte <b>www.ludipek-wms.cl</b> en el aviso de Browser Print y permita «dispositivos de la red local» si Chrome lo pregunta.</li>
+        <li>En Browser Print › Settings, la Zebra ZT231 como impresora predeterminada.</li>
+      </ol><span style="color:var(--t3)">Detalle: ${esc(estado.errorZebra)}</span>`);
+  } else if (!/token/i.test(estado.errorWms || "")) { mostrarAviso("", ""); }
+  $("hReloj").textContent = new Date().toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit" });
+}
+function sonar() {
+  try { const c = new AudioContext(), o = c.createOscillator(), g = c.createGain();
+        o.frequency.value = 660; o.connect(g); g.connect(c.destination); g.gain.value = .15; o.start(); o.stop(c.currentTime + .35); } catch {}
+}
+
+async function encender(on) {
+  estado.encendida = on; localStorage.setItem(CLAVE + "_on", on ? "1" : "0");
+  if (on) { await buscarZebra(); ciclo(); }
+  pintar();
+}
+
+// ------------------------------------------------------------ arranque
+function iniciar() {
+  $("app").classList.remove("oculto");
+  $("hEstacion").textContent = cfg.e;
+  $("btnPoder").onclick = () => encender(!estado.encendida);
+  $("btnBuscar").onclick = async () => { await buscarZebra(); pintar(); };
+  $("btnPrueba").onclick = async () => {
+    const hora = new Date().toLocaleString("es-CL");
+    const zpl = `^XA^CI28^PW799^LL1209^LH0,0^FO10,10^GB779,1189,4^FS^FO30,60^A0N,80,70^FB739,1,0,C^FDLUDIPEK WMS^FS` +
+                `^FO30,180^A0N,48,42^FB739,1,0,C^FDPRUEBA DE IMPRESIÓN^FS^FO30,260^A0N,40,36^FB739,1,0,C^FD${cfg.e}^FS` +
+                `^FO30,320^A0N,34,30^FB739,1,0,C^FD${hora}^FS^FO264,420^BQN,2,9^FDMA,LUDIPEK-PRUEBA^FS^XZ`;
+    try { await imprimirZebra(zpl); estado.errorZebra = null; } catch (e) { estado.errorZebra = String(e.message || e); sonar(); }
+    pintar();
+  };
+  $("btnDesvincular").onclick = () => {
+    if (!confirm("¿Desvincular esta estación? Habrá que abrirla de nuevo desde el WMS.")) return;
+    localStorage.removeItem(CLAVE); localStorage.removeItem(CLAVE + "_on"); location.reload();
+  };
+  // Reloj en un Worker: Chrome no lo frena cuando la ventana está minimizada o en otra pestaña
+  try {
+    const w = new Worker(URL.createObjectURL(new Blob(["setInterval(() => postMessage(0), 2000);"], { type: "text/javascript" })));
+    w.onmessage = () => { estado.ticks++; ciclo(); if (estado.ticks % 10 === 0) refrescar(); if (estado.ticks % 15 === 0 && !estado.zebra && estado.encendida) buscarZebra(); };
+  } catch { setInterval(() => { estado.ticks++; ciclo(); if (estado.ticks % 10 === 0) refrescar(); }, 2000); }
+  refrescar();
+  if (estado.encendida) encender(true); else pintar();
+}
+
+if (!cfg) { $("sinVinculo").classList.remove("oculto"); }
+else if (navigator.locks) {
+  // Una sola pestaña activa por PC
+  navigator.locks.request("ludipek-estacion-impresion", { ifAvailable: true }, lock => {
+    if (!lock) { document.body.innerHTML = '<div class="card" style="max-width:520px;margin:80px auto">La estación de impresión ya está abierta en otra pestaña o ventana de este PC.</div>'; return; }
+    iniciar(); return new Promise(() => {});
+  });
+} else { iniciar(); }
+</script>
+</body>
+</html>

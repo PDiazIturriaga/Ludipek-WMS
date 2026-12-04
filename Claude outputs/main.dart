@@ -186,7 +186,7 @@ const bool kDescontarStockAlPickear = true;
 
 /// Versión de esta app (AAAA.MM.DD). Debe ser >= wms_config.version_minima_rf (script 12);
 /// si no, la app pide recargar para que nadie trabaje con una versión antigua.
-const String kVersionApp = '2026.12.03.1';
+const String kVersionApp = '2026.12.03.3';
 
 /// Bodega Perú (script 80): sus usuarios solo ven el Inventario Perú (esquema "peru").
 const String kBodegaPeru = 'Bodega Peru';
@@ -7118,14 +7118,52 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
     return null;
   }
 
+  /// Etiqueta de contenido del pallet directo a la Zebra (script 88). Devuelve la estación o null
+  /// (estación de impresión apagada, sin script 88 o sin conexión) para usar el PDF de respaldo.
+  Future<String?> _enviarPalletAZebra({required String ot, required String lpn, required List<Map<String, dynamic>> lineas,
+                                       int? numero, String? destino, String? mesa}) async {
+    try {
+      final r = await supabase.rpc('wms_impresion_pallet', params: {
+        'p_ot': ot,
+        'p_lpn': lpn,
+        'p_lineas': lineas.map((l) => {
+              'sku': l['sku'],
+              'descripcion': l['descripcion'],
+              'lote': l['lote'],
+              'fecha_vencimiento_cl': l['fecha_vencimiento_cl'] ?? l['vencimiento'],
+              'cajas': l['cajas'] ?? 0,
+              'unidades_totales': l['unidades_totales'] ?? l['unidades'] ?? 0,
+            }).toList(),
+        'p_numero': numero,
+        'p_destino': destino,
+        'p_mesa': mesa,
+        'p_usuario': _usuarioRf(),
+      });
+      if (r is Map && r['encolado'] == true) return (r['estacion'] ?? 'ZEBRA').toString();
+    } catch (_) {}
+    return null;
+  }
+
   Future<void> _imprimirPalletOt(Map pallet) async {
+    final lpn = pallet['lpn'].toString();
+    final numeroOv = ((_ovCabeceraActiva ?? const {})['numero_ov'] ?? '').toString();
+    final destino = ((_ovCabeceraActiva ?? const {})['cliente_nombre'] ?? 'BODEGA CONCEPCIÓN').toString();
+    final lineas = ((pallet['lineas'] as List?) ?? const []).map((x) => Map<String, dynamic>.from(x as Map)).toList();
+    final pallets = (_otEstado?['pallets'] as List?) ?? const [];
+    final idx = pallets.indexWhere((p) => p is Map && p['lpn'] == lpn);
+    final estacion = await _enviarPalletAZebra(ot: numeroOv, lpn: lpn, lineas: lineas,
+        numero: idx >= 0 ? idx + 1 : null, destino: destino);
+    if (estacion != null) {
+      _notificar('Etiqueta del pallet $lpn enviada a la Zebra $estacion.', color: const Color(0xFF047857));
+      return;
+    }
     try {
       await generarPdfContenidoPalletLpn(
-        lpn: pallet['lpn'].toString(),
-        numeroOv: ((_ovCabeceraActiva ?? const {})['numero_ov'] ?? '').toString(),
-        cliente: ((_ovCabeceraActiva ?? const {})['cliente_nombre'] ?? 'BODEGA CONCEPCIÓN').toString(),
+        lpn: lpn,
+        numeroOv: numeroOv,
+        cliente: destino,
         comuna: 'CONCEPCIÓN',
-        lineas: ((pallet['lineas'] as List?) ?? const []).map((x) => Map<String, dynamic>.from(x as Map)).toList(),
+        lineas: lineas,
       );
     } catch (e) {
       _notificar('No se pudo imprimir la etiqueta del pallet: ${_mensajeError(e)}', color: Colors.orange);
@@ -7153,8 +7191,8 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
       final r = Map<String, dynamic>.from(await supabase.rpc('wms_ot_cerrar_pallet',
           params: {'p_orden_id': id, 'p_usuario': _usuarioRf()}) as Map);
       await _cargarEstadoOt();
-      if (r['pallet'] is Map) await _imprimirPalletOt(r['pallet'] as Map);
       _notificar('Pallet ${r['lpn_cerrado']} cerrado. Nuevo pallet: ${r['lpn_nuevo']}', color: const Color(0xFF047857));
+      if (r['pallet'] is Map) await _imprimirPalletOt(r['pallet'] as Map);
     } catch (e) {
       _notificar('No se cerró el pallet: ${_mensajeError(e)}', color: Colors.red);
     } finally {
@@ -8834,13 +8872,27 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
       _txtScanAuditoriaPack.clear();
       _pasoPackingLpn = 1;
     });
+    // Etiqueta de contenido del pallet: Zebra si la estación está encendida; si no, PDF
+    final ovPallet = _ovPackingCabeceraActiva ?? const {};
+    final otPallet = (ovPallet['numero_ov'] ?? _txtBuscarOvPacking.text).toString().toUpperCase();
+    final destinoPallet = (ovPallet['cliente_nombre'] ?? 'BODEGA CONCEPCIÓN').toString();
+    final estacionPallet = await _enviarPalletAZebra(ot: otPallet, lpn: lpn, lineas: lineas,
+        numero: _palletsPackingCerrados.length, destino: destinoPallet, mesa: _mesaPackingActiva);
+    if (estacionPallet == null) {
+      try {
+        await generarPdfContenidoPalletLpn(lpn: lpn, numeroOv: otPallet, cliente: destinoPallet, comuna: 'CONCEPCIÓN', lineas: lineas);
+      } catch (e) {
+        _notificar('Pallet guardado, pero no se pudo imprimir su etiqueta: ${_mensajeError(e)}', color: Colors.orange);
+      }
+    }
     if (!mounted) return;
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
       builder: (ctx) => AlertDialog(
         title: const Text('PALLET GENERADO Y GUARDADO', style: TextStyle(fontWeight: FontWeight.w900)),
-        content: Text('$lpn\n${lineas.length} SKU guardados en Supabase.'),
+        content: Text('$lpn\n${lineas.length} SKU guardados en Supabase.'
+            '${estacionPallet != null ? '\nEtiqueta enviada a la Zebra $estacionPallet.' : ''}'),
         actions: [ElevatedButton(onPressed: () => Navigator.pop(ctx), child: const Text('CONTINUAR'))],
       ),
     );
@@ -9334,28 +9386,53 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
       return;
     }
 
-    // Etiquetas 15x10: una por bulto (el error de impresión ya no deshace el cierre)
-    try {
-      await generarPdfEtiquetaPackingBultos15x10(
-        lpn: lpnMaster.isNotEmpty ? lpnMaster : 'PK-${numOvStr.replaceAll(' ', '')}',
-        numeroOv: numOvStr,
-        cliente: clienteStr,
-        comuna: comunaStr,
-        tipoEmpaque: _tipoEmpaquePack,
-        totalBultos: bultos,
-      );
-    } catch (e) {
-      _notificar('Packing cerrado, pero no se pudieron imprimir las etiquetas: ${_mensajeError(e)}', color: Colors.orange);
+    // Etiquetas 15x10: directo a la Zebra si la Estación de impresión está encendida (script 87);
+    // si no, el PDF de siempre. El error de impresión nunca deshace el cierre.
+    final lpnEtiqueta = lpnMaster.isNotEmpty ? lpnMaster : 'PK-${numOvStr.replaceAll(' ', '')}';
+    // Traslados: cada pallet ya imprimió su etiqueta de contenido al cerrarlo → no se repiten aquí
+    bool enZebra = _packingEsTraslado;
+    String avisoZebra = '';
+    if (!_packingEsTraslado) {
+      try {
+        final r = await supabase.rpc('wms_impresion_packing', params: {
+          'p_ov': numOvStr,
+          'p_lpn': lpnEtiqueta,
+          'p_cliente': clienteStr,
+          'p_comuna': comunaStr,
+          'p_tipo': _tipoEmpaquePack,
+          'p_bultos': bultos,
+          'p_mesa': _mesaPackingActiva,
+          'p_usuario': _usuarioRf(),
+        });
+        enZebra = r is Map && r['encolado'] == true;
+        if (enZebra) avisoZebra = ' Etiquetas enviadas a la Zebra ${r['estacion'] ?? ''}.';
+      } catch (_) {
+        enZebra = false;   // sin script 87 o sin conexión: PDF
+      }
+    }
+    if (!enZebra) {
+      try {
+        await generarPdfEtiquetaPackingBultos15x10(
+          lpn: lpnEtiqueta,
+          numeroOv: numOvStr,
+          cliente: clienteStr,
+          comuna: comunaStr,
+          tipoEmpaque: _tipoEmpaquePack,
+          totalBultos: bultos,
+        );
+      } catch (e) {
+        _notificar('Packing cerrado, pero no se pudieron imprimir las etiquetas: ${_mensajeError(e)}', color: Colors.orange);
+      }
     }
 
     _notificar(
-      _packingEsTraslado
+      (_packingEsTraslado
           ? (_motivoFaltantePack != null
               ? 'Packing cerrado CON FALTANTE. $numOvStr quedó LISTA PARA CARGA ($bultos pallets); el PC verá la alerta.'
               : '¡Packing cerrado! $numOvStr quedó LISTA PARA CARGA ($bultos pallets). Súbala en Carga de camión.')
           : (_motivoFaltantePack != null
               ? 'Packing cerrado CON FALTANTE. OV $numOvStr: $bultos bultos a facturación; el PC verá la alerta.'
-              : '¡Packing cerrado! OV $numOvStr: $bultos bultos enviados a FACTURACIÓN.'),
+              : '¡Packing cerrado! OV $numOvStr: $bultos bultos enviados a FACTURACIÓN.')) + avisoZebra,
       color: const Color(0xFF047857),
     );
     if (mounted) {
@@ -9815,7 +9892,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
         SizedBox(width: double.infinity, height: 48, child: ElevatedButton.icon(
           style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0F766E), foregroundColor: Colors.white),
           onPressed: _lpnConsolidadoMapa.isEmpty ? null : _cerrarPalletActualYCrearOtro,
-          icon: const Icon(Icons.print), label: const Text('CERRAR PALLET, GENERAR PDF Y PEDIR OTRO LPN'))),
+          icon: const Icon(Icons.print), label: const Text('CERRAR PALLET, IMPRIMIR ETIQUETA Y PEDIR OTRO LPN'))),
       ])),
     ]);
   }

@@ -13,6 +13,7 @@
 -- Cada usuario ve solo los módulos que se le liberen en Admin › Usuarios.
 -- Se puede ejecutar más de una vez.
 -- =====================================================================
+-- ⚠ {pe,cc}_maestra_desde_wms y {pe,cc}_buscar_sku se corrigen en el script 85: si vuelve a ejecutar este script, ejecute 85 después.
 begin;
 
 do $do$

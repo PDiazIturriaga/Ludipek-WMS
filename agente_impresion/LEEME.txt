@@ -1,0 +1,36 @@
+LUDIPEK WMS · AGENTE DE IMPRESIÓN DIRECTA A ZEBRA (ZT231)
+=========================================================
+
+NOTA: la forma recomendada ahora es la ESTACIÓN DE IMPRESIÓN del WMS (PC › Olas y packing ›
+Impresora Zebra), que no necesita Python. Este agente queda como alternativa (por ejemplo un PC
+sin Chrome abierto o una Zebra en red).
+
+Qué hace: el WMS deja las etiquetas de bultos en la cola (script 86) y este agente, que corre
+en el PC de packing, las manda a la Zebra en 1-2 segundos. Sin PDF y sin cuadro de impresión.
+
+INSTALACIÓN (una vez, en el PC al que está conectada la Zebra)
+1. Zebra por USB a ese PC. Si Windows no la reconoce sola, instale el driver "ZDesigner"
+   de zebra.com (ZT231). Para imprimir crudo también sirve el driver "Generic / Text Only".
+2. Python 3 instalado (python.org, marcar "Add python.exe to PATH").
+3. Copie esta carpeta al PC (ej. C:\Ludipek\agente_impresion).
+4. Doble clic en instalar_agente.bat → abre config.ini. Complete:
+     url / anon_key  → Supabase › Project Settings › API (clave "anon public", NO la service_role)
+     nombre / token  → lo que muestra el script 86 al final (estación PACKING-1)
+     nombre_usb      → nombre exacto de la Zebra en Windows
+                        (python agente_impresion.py --impresoras lo lista)
+5. Guarde y vuelva a hacer doble clic en instalar_agente.bat. Imprime una etiqueta de prueba,
+   prueba la conexión con el WMS y deja el agente corriendo y al inicio de Windows.
+
+USO
+- PC › Olas y packing › Etiquetas de bultos: si la Zebra está en línea sale directo;
+  si el agente está apagado, el WMS avisa y descarga el PDF como antes.
+- "Etiquetas de bultos en PDF" en el menú de la OV: siempre el PDF (respaldo).
+
+CAMBIAR A RED (cuando la Zebra tenga cable de red e IP fija)
+- En config.ini: modo = red, ip = <IP de la Zebra>, puerto = 9100. Reinicie el PC o el agente.
+
+PROBLEMAS
+- Registro: agente_impresion.log (en esta carpeta).
+- python agente_impresion.py --prueba   → prueba solo la impresora
+- python agente_impresion.py --una-vez  → prueba solo la conexión con el WMS
+- desinstalar_agente.bat                → lo detiene y lo quita del inicio de Windows

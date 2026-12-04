@@ -16,3 +16,8 @@ config_maestra_extra.json
 !herramientas/env.pruebas.ejemplo
 respaldos/
 *.parcial
+
+# Agente de impresión (clave anon + token de la estación, registro local)
+agente_impresion/config.ini
+agente_impresion/*.log*
+agente_impresion/*.pid

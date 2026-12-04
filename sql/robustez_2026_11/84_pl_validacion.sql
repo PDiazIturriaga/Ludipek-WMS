@@ -7,6 +7,7 @@
 --   · wms_multiplos_sku: unidades por caja de la maestra para recalcular las líneas del PL.
 -- Se puede ejecutar más de una vez.
 -- =====================================================================
+-- ⚠ wms_multiplos_sku se corrige en el script 85 (usaba la fila más reciente y no la CAJA): si vuelve a ejecutar este script, ejecute 85 después.
 begin;
 
 create or replace function public.wms_oc_sugerir(p_texto text, p_proveedor text default null, p_unidades numeric default null)

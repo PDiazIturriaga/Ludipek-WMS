@@ -1206,27 +1206,118 @@ class PickingModulo:
             except Exception as ex:
                 notificar(f"Error generando PDF de pallets: {ex}", "#B91C1C")
 
-        def imprimir_etiqueta_packing_bultos_ov(info_ov: dict):
+        def imprimir_etiqueta_packing_bultos_ov(info_ov: dict, forzar_pdf: bool = False):
+            """Etiquetas 15x10 de bultos: directo a la Zebra si la Estación de impresión está encendida
+            (cola ZPL, scripts 86/87, misma etiqueta que manda el celular); si no, el PDF de siempre."""
             ov_cod = str(info_ov.get("ov") or "S/OV").strip().upper()
             ov_limpia = ov_cod.removesuffix("-FA").strip()
             meta_ov = cargar_meta_despacho().get(ov_cod) or cargar_meta_despacho().get(ov_limpia) or {}
-            lpn_usar = str(meta_ov.get("lpn") or info_ov.get("lpn") or f"LPN-PK-{ov_limpia}").strip().upper()
-            cli_usar = str(info_ov.get("cliente") or "SIN CLIENTE").strip().upper()
-            comuna_usar = str(meta_ov.get("comuna") or info_ov.get("comuna") or "SANTIAGO").strip().upper()
-            tipo_usar = str(meta_ov.get("tipo_empaque") or info_ov.get("tipo_empaque") or "BULTO").strip().upper()
-            bultos_usar = int(meta_ov.get("bultos") or info_ov.get("bultos") or 1)
+            datos = dict(
+                lpn=str(meta_ov.get("lpn") or info_ov.get("lpn") or f"LPN-PK-{ov_limpia}").strip().upper(),
+                numero_ov=ov_cod,
+                cliente=str(info_ov.get("cliente") or "SIN CLIENTE").strip().upper(),
+                comuna=str(meta_ov.get("comuna") or info_ov.get("comuna") or "SANTIAGO").strip().upper(),
+                tipo_empaque=str(meta_ov.get("tipo_empaque") or info_ov.get("tipo_empaque") or "BULTO").strip().upper(),
+                total_bultos=int(meta_ov.get("bultos") or info_ov.get("bultos") or 1),
+            )
+
+            def descargar_pdf():
+                try:
+                    ruta_pdf = generar_pdf_etiqueta_packing_bultos_15x10(**datos)
+                    descargar_archivo_web(ruta_pdf, f"Etiquetas 15x10 ({datos['total_bultos']} {datos['tipo_empaque']}) - OV {ov_cod}")
+                except Exception as ex:
+                    notificar(f"Error generando etiquetas de bultos: {ex}", "#B91C1C")
+
+            if forzar_pdf:
+                descargar_pdf()
+                return
             try:
-                ruta_pdf = generar_pdf_etiqueta_packing_bultos_15x10(
-                    lpn=lpn_usar,
-                    numero_ov=ov_cod,
-                    cliente=cli_usar,
-                    comuna=comuna_usar,
-                    tipo_empaque=tipo_usar,
-                    total_bultos=bultos_usar,
-                )
-                descargar_archivo_web(ruta_pdf, f"Etiquetas 15x10 ({bultos_usar} {tipo_usar}) - OV {ov_cod}")
-            except Exception as ex:
-                notificar(f"Error generando etiquetas de bultos: {ex}", "#B91C1C")
+                res = supabase.rpc("wms_impresion_packing", {
+                    "p_ov": ov_cod, "p_lpn": datos["lpn"], "p_cliente": datos["cliente"], "p_comuna": datos["comuna"],
+                    "p_tipo": datos["tipo_empaque"], "p_bultos": datos["total_bultos"],
+                    "p_mesa": info_ov.get("mesa") or None,
+                    "p_usuario": str(getattr(self.page, "usuario_actual", None) or "PC"),
+                }).execute().data or {}
+            except Exception:
+                res = {}                 # scripts 86/87 no ejecutados: PDF
+            if res.get("encolado"):
+                n = datos["total_bultos"]
+                notificar(f"{ov_cod}: {n} etiqueta{'s' if n != 1 else ''} enviada{'s' if n != 1 else ''} a la Zebra {res.get('estacion')}.", "#047857")
+                return
+            if res.get("motivo") and "configuradas" not in str(res.get("motivo")):
+                notificar(f"{res.get('motivo')}. Se descarga el PDF.", "#B45309")
+            descargar_pdf()
+
+        def abrir_panel_zebra(e=None):
+            """Estado de las Zebra y enlace para abrir la Estación de impresión en el PC de la impresora."""
+            import base64 as _b64
+            from dependencias import SUPABASE_URL as _URL, SUPABASE_KEY as _KEY, _rol_de_llave
+            llave = _KEY if _rol_de_llave(_KEY) == "anon" else os.getenv("SUPABASE_ANON_KEY", "").strip()
+            llave_ok = _rol_de_llave(llave) == "anon"     # nunca se pone otra llave en un enlace
+            try:
+                estaciones = supabase.rpc("wms_impresion_estaciones", {}).execute().data or []
+            except Exception:
+                estaciones = None
+
+            def cerrar(ev=None):
+                try:
+                    self.page.pop_dialog()
+                except Exception:
+                    dlg_z.open = False
+                self.page.update()
+
+            def hora(iso):
+                try:
+                    return datetime.fromisoformat(str(iso).replace("Z", "+00:00")).astimezone().strftime("%d-%m %H:%M")
+                except Exception:
+                    return "nunca"
+
+            filas = []
+            if estaciones is None:
+                filas.append(ft.Text("Falta ejecutar los scripts 86 y 87 en Supabase.", size=12.5, color=UI["texto_2"]))
+            for x in estaciones or []:
+                on = bool(x.get("en_linea"))
+                enlace = None
+                if llave_ok:
+                    try:
+                        v = supabase.rpc("wms_impresion_vinculo", {"p_estacion": x.get("estacion")}).execute().data or {}
+                        c = json.dumps({"u": _URL, "k": llave, "e": v.get("estacion"), "t": v.get("token")}, separators=(",", ":"))
+                        enlace = "/impresion.html#c=" + _b64.urlsafe_b64encode(c.encode()).decode().rstrip("=")
+                    except Exception:
+                        enlace = None
+                detalle = (f"Encendida · {x.get('impresora') or ''}" if on
+                           else f"Apagada · última señal {hora(x.get('ultimo_latido'))}")
+                filas.append(ft.Container(
+                    padding=ft.Padding.symmetric(horizontal=12, vertical=10),
+                    border=ft.Border.all(1, UI["borde"]), border_radius=8,
+                    content=ft.Row([
+                        ft.Container(width=10, height=10, border_radius=5, bgcolor=UI["exito"] if on else UI["texto_2"]),
+                        ft.Column([
+                            ft.Text(f"{x.get('estacion')} · {x.get('descripcion') or ''}", size=13.5, weight=ft.FontWeight.W_600, color=UI["texto"]),
+                            ft.Text(detalle + (f" · {x.get('pendientes')} en cola" if x.get("pendientes") else ""), size=12, color=UI["texto_2"]),
+                        ], spacing=2, tight=True, expand=True),
+                        ft.Button(content=ft.Text("Abrir estación", size=12, weight=ft.FontWeight.W_600),
+                                  icon=ft.Icons.OPEN_IN_NEW_ROUNDED, url=enlace, disabled=enlace is None,
+                                  bgcolor=UI["primario"], color=ft.Colors.WHITE, height=34,
+                                  tooltip="Ábralo en el PC donde está conectada la Zebra"),
+                    ], spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                ))
+            ayuda = ("Abra la estación en el PC donde está conectada la Zebra (con Zebra Browser Print instalado) y "
+                     "presione el botón de encendido. Desde ahí, las etiquetas que mandan el celular y el PC salen solas.")
+            if not llave_ok:
+                ayuda = ("Para abrir la estación falta la clave pública de Supabase: agregue en Render la variable "
+                         "SUPABASE_ANON_KEY con la clave «anon public» (Supabase › Project Settings › API).")
+            dlg_z = ft.AlertDialog(
+                title=ft.Text("Impresora Zebra de packing", size=18, weight=ft.FontWeight.W_700, color=UI["texto"]),
+                bgcolor=UI["card"],
+                content=ft.Container(width=600, content=ft.Column([
+                    ft.Text(ayuda, size=12.5, color=UI["texto_2"]),
+                    *filas,
+                ], spacing=12, tight=True)),
+                actions=[ui_boton("Cerrar", None, cerrar, "texto")],
+            )
+            self.page.show_dialog(dlg_z)
+            self.page.update()
 
         def mostrar_modal_detalle_ov(ov_num: str, info_ov: dict):
             lineas_det = info_ov.get("lineas_detalle", [])
@@ -1795,6 +1886,7 @@ class PickingModulo:
                         ft.DataCell(menu_fila([
                             ("Ver detalle de SKU y lotes", ft.Icons.LIST_ALT_ROUNDED, lambda e, it=r: mostrar_modal_detalle_ov(it["ov"], it)),
                             ("Imprimir etiquetas de bultos", ft.Icons.QR_CODE_2_ROUNDED, lambda e, it=r: imprimir_etiqueta_packing_bultos_ov(it)),
+                            ("Etiquetas de bultos en PDF", ft.Icons.PICTURE_AS_PDF_OUTLINED, lambda e, it=r: imprimir_etiqueta_packing_bultos_ov(it, forzar_pdf=True)),
                             ("Packing list (Excel)", ft.Icons.TABLE_VIEW_ROUNDED, lambda e, it=r: exportar_ov_farmacia_excel_pdf(it)),
                         ])),
                     ],
@@ -1841,6 +1933,7 @@ class PickingModulo:
                     ft.DataCell(menu_fila([
                         ("Excel NetSuite de esta OV", ft.Icons.TABLE_VIEW_ROUNDED, lambda e, it=r: exportar_excel_facturacion_netsuite(solo_ov=it)),
                         ("Etiquetas de bultos", ft.Icons.QR_CODE_2_ROUNDED, lambda e, it=r: imprimir_etiqueta_packing_bultos_ov(it)),
+                        ("Etiquetas de bultos en PDF", ft.Icons.PICTURE_AS_PDF_OUTLINED, lambda e, it=r: imprimir_etiqueta_packing_bultos_ov(it, forzar_pdf=True)),
                         ("PDF contenido de pallets", ft.Icons.PICTURE_AS_PDF_ROUNDED, lambda e, it=r: descargar_pdf_contenido_pallets(it)),
                         ("Marcar como facturada", ft.Icons.DONE_ALL_ROUNDED, lambda e, it=r: marcar_ovs_como_facturadas(ov_unica=it)),
                     ])),
@@ -2469,6 +2562,8 @@ class PickingModulo:
             wrap=True, run_spacing=10,
         )
         btn_actualizar = ui_boton("Actualizar", ft.Icons.SYNC_ROUNDED, cargar_monitor_packing_dual, "secundario")
+        btn_zebra = ui_boton("Impresora Zebra", ft.Icons.PRINT_ROUNDED, abrir_panel_zebra, "secundario",
+                             tooltip="Estado de la Zebra y Estación de impresión")
         menu_exportar_seguimiento = ui_menu("Exportar", ft.Icons.DOWNLOAD_ROUNDED, [
             ("Packing list de las OV (Excel)", ft.Icons.TABLE_VIEW_ROUNDED, lambda e: exportar_ov_farmacia_excel_pdf(None)),
         ])
@@ -2497,8 +2592,8 @@ class PickingModulo:
         self._acciones_por_pagina = [
             [btn_dia_resumen, btn_limpiar_dia_resumen, btn_actualizar],
             [btn_actualizar],
-            [menu_exportar_seguimiento, btn_actualizar],
-            [btn_actualizar],
+            [menu_exportar_seguimiento, btn_zebra, btn_actualizar],
+            [btn_zebra, btn_actualizar],
         ]
         acciones_pagina.controls = list(self._acciones_por_pagina[0])
         self._checks_liberacion = checks_liberacion
