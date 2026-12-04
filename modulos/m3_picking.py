@@ -1783,7 +1783,9 @@ class PickingModulo:
             lbl_kpi_fact.value = str(por_etapa[2] + por_etapa[3])
             lbl_det_fact.value = f"{por_etapa[3]} ya facturadas / recibidas"
             renderizar_mesas(base_resumen)
-            con_faltante = [r for r in base_resumen if r.get("faltante")]
+            # Solo órdenes con faltante que siguen abiertas: las ya cerradas (facturadas, recibidas en CCP) o anuladas no alertan
+            con_faltante = [r for r in base_resumen if r.get("faltante") and etapa_ov(r.get("estado")) < 3
+                            and str(r.get("estado") or "").upper() != "ANULADO"]
             alerta_faltantes.visible = bool(con_faltante)
             lbl_alerta_faltantes.value = f"{len(con_faltante)} orden(es) salieron con faltante"
             fila_chips_faltantes.controls = [
