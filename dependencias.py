@@ -319,6 +319,137 @@ def cerrar_sesion_pc(page=None) -> None:
         pass
 
 
+# ---------------------------------------------------------------------
+# Recordar la sesión del PC e inactividad (script 89)
+#   Al entrar se crea un token que queda en el navegador (en la base solo su hash). Si el servidor se
+#   reinicia (git push), la página se recarga o Chrome suspende la pestaña, el PC retoma la sesión con
+#   ese token sin pedir la contraseña. A los PC_MINUTOS_INACTIVIDAD sin uso la sesión se cierra.
+# ---------------------------------------------------------------------
+CLAVE_TOKEN_SESION_PC = "ludipek_wms_sesion_pc"
+PC_MINUTOS_INACTIVIDAD = 15
+
+
+def _cliente_de(page=None):
+    """Cliente de Supabase de esta pantalla (modo SESION) o el de siempre (llave maestra)."""
+    if MODO_CONEXION_PC == "SESION" and page is not None and getattr(page, "_wms_cliente", None) is not None:
+        return page._wms_cliente
+    return _cliente_base
+
+
+def _registrar_cliente_pagina(cliente, page=None) -> None:
+    import weakref as _weakref
+    clave = id(page) if page is not None else 0
+    try:
+        ref = _weakref.ref(page) if page is not None else None
+    except TypeError:
+        ref = None
+    _clientes_sesion[clave] = (ref, cliente)
+    if page is not None:
+        page._wms_cliente = cliente
+
+
+def crear_token_sesion_pc(usuario: str, bodega: str, page=None):
+    """Token para retomar la sesión (None si el script 89 no está o falló: el PC sigue como antes)."""
+    try:
+        res = _cliente_de(page).rpc("wms_pc_recordar_crear", {
+            "p_usuario": usuario, "p_bodega": bodega, "p_equipo": f"PC {_nombre_equipo()}",
+        }).execute().data or {}
+        return res.get("token") if isinstance(res, dict) else None
+    except Exception as ex:
+        print(f"[WARN] No se pudo crear el token de sesión del PC: {ex}")
+        return None
+
+
+def retomar_sesion_pc(token: str, page=None):
+    """Retoma la sesión con el token del navegador. Devuelve el usuario (dict como wms_login + bodega_elegida),
+    {'error': ...} o None si no se pudo consultar."""
+    if not token:
+        return None
+    try:
+        if MODO_CONEXION_PC == "SESION":
+            cliente = create_client(SUPABASE_URL, SUPABASE_KEY)
+            cliente.auth.sign_in_anonymously()
+            datos = cliente.rpc("wms_pc_recordar_usar", {"p_token": token, "p_equipo": f"PC {_nombre_equipo()}"}).execute().data
+            if isinstance(datos, dict) and not datos.get("error"):
+                _registrar_cliente_pagina(cliente, page)
+            else:
+                try:
+                    cliente.auth.sign_out()
+                except Exception:
+                    pass
+        else:
+            datos = _cliente_base.rpc("wms_pc_recordar_usar", {"p_token": token, "p_equipo": f"PC {_nombre_equipo()}"}).execute().data
+        return datos if isinstance(datos, dict) else None
+    except Exception as ex:
+        print(f"[WARN] No se pudo retomar la sesión del PC: {ex}")
+        return None
+
+
+def latido_sesion_pc(token: str, bodega: str = None, page=None):
+    """Avisa que la persona sigue trabajando. False = el token ya no vale (cerrado, vencido o inactivo);
+    None = no se pudo consultar (sin conexión): no se toma ninguna decisión."""
+    try:
+        return bool(_cliente_de(page).rpc("wms_pc_recordar_latido", {"p_token": token, "p_bodega": bodega}).execute().data)
+    except Exception:
+        return None
+
+
+def cerrar_token_sesion_pc(token: str, motivo: str = "CERRAR_SESION", page=None) -> None:
+    if not token:
+        return
+    try:
+        _cliente_de(page).rpc("wms_pc_recordar_cerrar", {"p_token": token, "p_motivo": motivo}).execute()
+    except Exception:
+        pass
+
+
+# Eventos que NO son acciones de la persona (no cuentan como actividad)
+_EVENTOS_NO_USUARIO = ("resize", "lifecycle", "connect", "disconnect", "route", "view_pop", "close", "error",
+                       "brightness", "media", "unmount", "mount", "result", "upload", "progress")
+
+
+def _instalar_detector_actividad() -> bool:
+    """Marca la hora de la última acción de cada pantalla (clic, tecla, escritura, scroll...).
+    Engancha Session.dispatch_event de Flet: por ahí pasan todos los eventos de todos los módulos."""
+    try:
+        import inspect as _inspect
+        import time as _time
+        from flet.messaging import session as _fs
+        original = _fs.Session.dispatch_event
+        if getattr(original, "_wms_actividad", False):
+            return True
+
+        def _marcar(sesion, args, kwargs):
+            try:
+                nombre = kwargs.get("event_name", args[1] if len(args) > 1 else "")
+                nombre = str(nombre or "").lower()
+                if nombre and not any(x in nombre for x in _EVENTOS_NO_USUARIO):
+                    pg = getattr(sesion, "page", None)
+                    if pg is not None:
+                        pg._wms_ultima_actividad = _time.time()
+                        pg._wms_detector_ok = True
+            except Exception:
+                pass
+
+        if _inspect.iscoroutinefunction(original):
+            async def dispatch_event(self, *args, **kwargs):
+                _marcar(self, args, kwargs)
+                return await original(self, *args, **kwargs)
+        else:
+            def dispatch_event(self, *args, **kwargs):
+                _marcar(self, args, kwargs)
+                return original(self, *args, **kwargs)
+        dispatch_event._wms_actividad = True
+        _fs.Session.dispatch_event = dispatch_event
+        return True
+    except Exception as ex:
+        print(f"[WARN] Detector de actividad no instalado (sin cierre por inactividad): {ex}")
+        return False
+
+
+DETECTOR_ACTIVIDAD_OK = _instalar_detector_actividad()
+
+
 def registrar_conexion_pc(usuario: str) -> None:
     """Deja constancia de cómo se conecta este PC (Salud del sistema avisa si usa la llave maestra)."""
     def _enviar():

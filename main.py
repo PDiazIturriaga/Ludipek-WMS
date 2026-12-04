@@ -4,6 +4,7 @@ import sys
 import math
 import time
 import shutil
+import asyncio
 import threading
 import traceback
 import flet as ft
@@ -953,6 +954,13 @@ def main(page: ft.Page):
     page.window.maximized = True
     page.overlay.clear()
     page.bodega_actual = "Bodega Santiago"
+    page._wms_token_sesion = None
+    page._wms_ultima_actividad = time.time()
+    try:
+        page._wms_prefs = ft.SharedPreferences()     # almacenamiento del navegador (debe seguir referenciado)
+    except Exception as ex_prefs:
+        page._wms_prefs = None
+        print(f"[WARN] SharedPreferences no disponible: {ex_prefs}")
 
     txt_login_user = ft.TextField(label="Usuario / RUT", width=300, prefix_icon=ft.Icons.PERSON)
     txt_login_pass = ft.TextField(
@@ -974,17 +982,139 @@ def main(page: ft.Page):
     )
     lbl_login_error = ft.Text("", color="#B91C1C", size=12, weight=ft.FontWeight.BOLD)
 
-    def mostrar_pantalla_login():
+    def olvidar_sesion(motivo: str = "CERRAR_SESION"):
+        """Invalida el token de esta sesión en la base y lo borra del navegador."""
+        token = getattr(page, "_wms_token_sesion", None)
+        page._wms_token_sesion = None
+        if token:
+            threading.Thread(target=cerrar_token_sesion_pc, args=(token, motivo, page), daemon=True).start()
+        prefs = getattr(page, "_wms_prefs", None)
+        if prefs is not None:
+            async def _borrar():
+                try:
+                    await prefs.remove(CLAVE_TOKEN_SESION_PC)
+                except Exception:
+                    pass
+            try:
+                page.run_task(_borrar)
+            except Exception:
+                pass
+
+    def mostrar_pantalla_login(motivo: str = "CERRAR_SESION", aviso: str = ""):
+        olvidar_sesion(motivo)
         page.controls.clear()
         page.overlay.clear()
         page.bgcolor = "#292526"
         txt_login_pass.value = ""
-        lbl_login_error.value = ""
+        lbl_login_error.value = aviso or ""
         page.add(pantalla_login)
         page.update()
 
+    def activar_recordar_sesion(user_val: str, token: str = None):
+        """Guarda (o reutiliza) el token de la sesión en el navegador y vigila la inactividad."""
+        if not token:
+            token = crear_token_sesion_pc(user_val, getattr(page, "bodega_actual", ""), page)
+        page._wms_token_sesion = token
+        page._wms_ultima_actividad = time.time()
+        if not token:
+            return                                   # script 89 no ejecutado: todo sigue como antes
+        prefs = getattr(page, "_wms_prefs", None)
+
+        async def _guardar_y_vigilar():
+            if prefs is not None:
+                try:
+                    await prefs.set(CLAVE_TOKEN_SESION_PC, token)
+                except Exception as ex:
+                    print(f"[WARN] No se pudo guardar la sesión en el navegador: {ex}")
+            ultimo_latido = time.time()
+            while getattr(page, "_wms_token_sesion", None) == token:
+                await asyncio.sleep(20)
+                if getattr(page, "_wms_token_sesion", None) != token:
+                    break
+                ahora = time.time()
+                actividad = getattr(page, "_wms_ultima_actividad", ahora)
+                detector = bool(getattr(page, "_wms_detector_ok", False))
+                if detector and ahora - actividad > PC_MINUTOS_INACTIVIDAD * 60:
+                    print(f"[SESION] {user_val}: cerrada por {PC_MINUTOS_INACTIVIDAD} min sin uso")
+                    al_inactivo = getattr(page, "_al_inactividad_pc", None)
+                    if al_inactivo:
+                        al_inactivo()
+                    else:
+                        cerrar_token_sesion_pc(token, "INACTIVIDAD", page)
+                        page._wms_token_sesion = None
+                        cerrar_sesion_pc(page)
+                        mostrar_pantalla_login("INACTIVIDAD", f"Sesión cerrada por {PC_MINUTOS_INACTIVIDAD} minutos sin uso.")
+                    break
+                if ahora - ultimo_latido >= 120 and (not detector or actividad > ultimo_latido):
+                    ok = await asyncio.to_thread(latido_sesion_pc, token, getattr(page, "bodega_actual", None), page)
+                    ultimo_latido = ahora
+                    if ok is False and getattr(page, "_wms_token_sesion", None) == token:
+                        # el token se cerró en otra pestaña o venció: volver al login
+                        al_vencer = getattr(page, "_al_vencer_sesion_pc", None)
+                        if al_vencer:
+                            al_vencer()
+                        else:
+                            mostrar_pantalla_login("VENCIDA", "Su sesión terminó. Vuelva a ingresar.")
+                        break
+
+        try:
+            page.run_task(_guardar_y_vigilar)
+        except Exception as ex:
+            print(f"[WARN] Vigilante de sesión no iniciado: {ex}")
+
     intentos_fallidos = 0
     bloqueado_hasta = 0.0
+
+    def completar_ingreso(fila_u: dict, user_val: str, bodega_pedida: str = None, token: str = None) -> bool:
+        """Deja entrar a un usuario ya validado (login con contraseña o sesión retomada con su token)."""
+        rol_usr = str(fila_u.get("rol") or "OPERADOR").strip().upper()
+        bodega_asignada = str(fila_u.get("bodega") or "Bodega Santiago").strip()
+        bodega_elegida = str(bodega_pedida or bodega_asignada).strip()
+
+        es_usuario_peru = m14_peru.es_bodega_peru(bodega_asignada)
+        tiene_acceso_global = not es_usuario_peru and (
+            "ADMIN" in rol_usr
+            or "AMBAS" in bodega_asignada.upper()
+            or "TODAS" in bodega_asignada.upper()
+        )
+
+        if es_usuario_peru:
+            bodega_elegida = m14_peru.BODEGA_PERU  # Perú solo opera Perú, sin importar el rol
+        elif not tiene_acceso_global and bodega_asignada.upper() != bodega_elegida.upper():
+            lbl_login_error.value = (
+                f"Acceso denegado: Tu usuario pertenece exclusivamente a {bodega_asignada}."
+            )
+            page.update()
+            return False
+
+        page.usuario_actual = fila_u.get("nombre_completo") or user_val
+        page.rol_actual = rol_usr
+        page.bodega_actual = bodega_elegida if tiene_acceso_global else bodega_asignada
+        page.tiene_acceso_multibodega = tiene_acceso_global
+        fijar_contexto_errores_pc(page.usuario_actual, page.bodega_actual)
+
+        mod_pc_str = ",".join(lista_permisos(fila_u.get("modulos_pc") or fila_u.get("permisos_pc")))
+        if not mod_pc_str and os.path.exists("config_permisos_wms.json"):
+            try:
+                import json
+                with open("config_permisos_wms.json", "r", encoding="utf-8") as f_p:
+                    mapa_p = json.load(f_p)
+                if user_val in mapa_p:
+                    mod_pc_str = ",".join(mapa_p[user_val].get("modulos_pc", []))
+            except Exception:
+                pass
+
+        page.modulos_pc_usuario = mod_pc_str
+        page.usuario_login = user_val
+        registrar_conexion_pc(user_val)
+        activar_recordar_sesion(user_val, token)
+        if m14_peru.es_bodega_peru(page.bodega_actual):
+            # Perú: portal propio con solo el Inventario Perú (esquema "peru")
+            page.tiene_acceso_multibodega = False
+            m14_peru.mostrar_portal_peru(page, mostrar_pantalla_login)
+            return True
+        iniciar_torre_de_control()
+        return True
 
     def intentar_login(e=None):
         nonlocal intentos_fallidos, bloqueado_hasta
@@ -1039,53 +1169,8 @@ def main(page: ft.Page):
                         fila_u = fila_tmp
 
             if fila_u:
-                rol_usr = str(fila_u.get("rol") or "OPERADOR").strip().upper()
-                bodega_asignada = str(fila_u.get("bodega") or "Bodega Santiago").strip()
-                bodega_elegida = str(dd_login_bodega.value or bodega_asignada).strip()
-
-                es_usuario_peru = m14_peru.es_bodega_peru(bodega_asignada)
-                tiene_acceso_global = not es_usuario_peru and (
-                    "ADMIN" in rol_usr
-                    or "AMBAS" in bodega_asignada.upper()
-                    or "TODAS" in bodega_asignada.upper()
-                )
-
-                if es_usuario_peru:
-                    bodega_elegida = m14_peru.BODEGA_PERU  # Perú solo opera Perú, sin importar el rol
-                elif not tiene_acceso_global and bodega_asignada.upper() != bodega_elegida.upper():
-                    lbl_login_error.value = (
-                        f"Acceso denegado: Tu usuario pertenece exclusivamente a {bodega_asignada}."
-                    )
-                    page.update()
-                    return
-
-                intentos_fallidos = 0
-                page.usuario_actual = fila_u.get("nombre_completo") or user_val
-                page.rol_actual = rol_usr
-                page.bodega_actual = bodega_elegida if tiene_acceso_global else bodega_asignada
-                page.tiene_acceso_multibodega = tiene_acceso_global
-                fijar_contexto_errores_pc(page.usuario_actual, page.bodega_actual)
-
-                mod_pc_str = ",".join(lista_permisos(fila_u.get("modulos_pc") or fila_u.get("permisos_pc")))
-                if not mod_pc_str and os.path.exists("config_permisos_wms.json"):
-                    try:
-                        import json
-                        with open("config_permisos_wms.json", "r", encoding="utf-8") as f_p:
-                            mapa_p = json.load(f_p)
-                        if user_val in mapa_p:
-                            mod_pc_str = ",".join(mapa_p[user_val].get("modulos_pc", []))
-                    except Exception:
-                        pass
-
-                page.modulos_pc_usuario = mod_pc_str
-                page.usuario_login = user_val
-                registrar_conexion_pc(user_val)
-                if m14_peru.es_bodega_peru(page.bodega_actual):
-                    # Perú: portal propio con solo el Inventario Perú (esquema "peru")
-                    page.tiene_acceso_multibodega = False
-                    m14_peru.mostrar_portal_peru(page, mostrar_pantalla_login)
-                    return
-                iniciar_torre_de_control()
+                if completar_ingreso(fila_u, user_val, dd_login_bodega.value):
+                    intentos_fallidos = 0
             else:
                 intentos_fallidos += 1
                 if intentos_fallidos >= 5:
@@ -1144,6 +1229,34 @@ def main(page: ft.Page):
     if AMBIENTE == "PRUEBAS":
         pantalla_login = ft.Column([franja_ambiente(), pantalla_login], spacing=0, expand=True)
     page.add(pantalla_login)
+
+    async def retomar_sesion_guardada():
+        prefs = getattr(page, "_wms_prefs", None)
+        if prefs is None:
+            return
+        try:
+            token = await prefs.get(CLAVE_TOKEN_SESION_PC)
+        except Exception:
+            return
+        if not token:
+            return
+        lbl_login_error.value = "Retomando su sesión…"
+        lbl_login_error.color = "#64748B"
+        page.update()
+        datos = await asyncio.to_thread(retomar_sesion_pc, str(token), page)
+        lbl_login_error.value = ""
+        lbl_login_error.color = "#B91C1C"
+        if isinstance(datos, dict) and not datos.get("error"):
+            usuario_ret = str(datos.get("usuario") or "").strip().upper()
+            if completar_ingreso(datos, usuario_ret, datos.get("bodega_elegida"), str(token)):
+                return
+        try:
+            await prefs.remove(CLAVE_TOKEN_SESION_PC)
+        except Exception:
+            pass
+        if isinstance(datos, dict) and datos.get("error") == "INACTIVIDAD":
+            lbl_login_error.value = f"Su sesión se cerró por {PC_MINUTOS_INACTIVIDAD} minutos sin uso. Vuelva a ingresar."
+        page.update()
 
     def iniciar_torre_de_control():
         tarjetas_adaptables = []
@@ -2375,22 +2488,33 @@ def main(page: ft.Page):
             ],
         )
 
-        def cerrar_sesion_actual(e=None):
+        def cerrar_sesion_actual(e=None, motivo: str = "CERRAR_SESION", aviso: str = ""):
             nonlocal sesion_activa
             sesion_activa = False
             page._al_vencer_sesion_pc = None
+            page._al_inactividad_pc = None
+            token = getattr(page, "_wms_token_sesion", None)
+            if token:                       # el token se invalida antes de cerrar la sesión de Supabase
+                page._wms_token_sesion = None
+                cerrar_token_sesion_pc(token, motivo, page)
             cerrar_sesion_pc(page)
             tarjetas_adaptables.clear()
             kpis_adaptables.clear()
             tablas_scroll_sesion.clear()
-            mostrar_pantalla_login()
+            mostrar_pantalla_login(motivo, aviso)
 
         def sesion_pc_vencida():
             # Se llama desde notificar_global cuando la base responde que la sesión del PC no es válida
             if sesion_activa:
-                cerrar_sesion_actual()
+                cerrar_sesion_actual(motivo="VENCIDA", aviso="Su sesión del PC venció o fue cerrada. Vuelva a ingresar.")
+
+        def sesion_pc_inactiva():
+            if sesion_activa:
+                cerrar_sesion_actual(motivo="INACTIVIDAD",
+                                     aviso=f"Sesión cerrada por {PC_MINUTOS_INACTIVIDAD} minutos sin uso.")
 
         page._al_vencer_sesion_pc = sesion_pc_vencida
+        page._al_inactividad_pc = sesion_pc_inactiva
 
         puede_cambiar_bodega_pc = bool(getattr(page, "tiene_acceso_multibodega", False))
 
@@ -2551,6 +2675,13 @@ def main(page: ft.Page):
         page.bgcolor = COLOR_BG_PORTAL
         page.add(ft.Column([franja_ambiente(), encabezado, cuerpo_principal], spacing=0, expand=True))
         adaptar_resolucion_automatica()
+
+
+    # Al final de main (ya existe iniciar_torre_de_control): retomar la sesión guardada en el navegador
+    try:
+        page.run_task(retomar_sesion_guardada)
+    except Exception as ex_ret:
+        print(f"[WARN] No se pudo intentar retomar la sesión: {ex_ret}")
 
 
 if __name__ == "__main__":
