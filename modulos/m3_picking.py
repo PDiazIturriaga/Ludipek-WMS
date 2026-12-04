@@ -2483,7 +2483,6 @@ class PickingModulo:
                 ft.Row([
                     txt_fecha_desde, txt_fecha_hasta, dd_corte_asignar,
                     ui_boton("Extraer de NetSuite", ft.Icons.CLOUD_DOWNLOAD_OUTLINED, extraer_ordenes_netsuite),
-                    ui_boton("Subir Excel traslado SCL → CCP", ft.Icons.UPLOAD_FILE_ROUNDED, abrir_selector_traslado, "secundario"),
                 ], spacing=10, wrap=True, run_spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER),
                 txt_estado_erp,
             ], spacing=8, tight=True),

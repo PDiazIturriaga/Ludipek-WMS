@@ -1305,6 +1305,12 @@ def main(page: ft.Page):
         llegadas = m15_llegadas.LlegadasModulo(page, getattr(recep, "panel_recepciones", None), recep)
         _tiempos_mod.append(('llegadas', time.perf_counter()))
         inv_ccp = m14_inventario_sede.InventarioSede(page, "CCP")     # inventario de Concepción (tablas propias, script 83)
+        try:   # Gestión de OT (scripts 93 y 95): crear OT desde Excel + avance de la OT a Concepción
+            from modulos import m17_gestion_ot
+            gestion_ot = m17_gestion_ot.GestionOtModulo(page, tarjetas_adaptables, kpis_adaptables)
+        except Exception as _ex_got:
+            gestion_ot = None
+            print(f"[WARN] Gestión de OT no disponible: {_ex_got}")
         try:   # cuánto tarda armar los módulos al iniciar sesión (registros de Render)
             _previo, _det = _t_armado, []
             for _nom, _t in _tiempos_mod:
@@ -1460,7 +1466,6 @@ def main(page: ft.Page):
                 [
                     ("1. Por cargar y ajustes", _ico("INVENTORY_2_OUTLINED", "VIEW_IN_AR_OUTLINED")),
                     ("2. Cargas de camión", _ico("LOCAL_SHIPPING_OUTLINED", "LOCAL_SHIPPING_ROUNDED")),
-                    ("3. Avance OT Concepción", _ico("MONITOR_HEART_OUTLINED", "TIMELINE_ROUNDED", "INSIGHTS_ROUNDED")),
                 ],
             )
         )
@@ -1543,6 +1548,22 @@ def main(page: ft.Page):
             )
         )
 
+        # Gestión de OT: va después de Inventario Concepción para no cambiar el número de los otros módulos
+        if gestion_ot is not None:
+            vistas_mapa.append(
+                (
+                    "Gestión de OT",
+                    _ico("MOVE_UP_ROUNDED", "LOCAL_SHIPPING_OUTLINED"),
+                    gestion_ot.vista,
+                    gestion_ot.refrescar,
+                    gestion_ot.sel_sub,
+                    [
+                        ("1. Crear OT (Excel)", _ico("UPLOAD_FILE_ROUNDED", "NOTE_ADD_OUTLINED")),
+                        ("2. Avance OT Concepción", _ico("MONITOR_HEART_OUTLINED", "TIMELINE_ROUNDED", "INSIGHTS_ROUNDED")),
+                    ],
+                )
+            )
+
         if es_bodega_concepcion and recep_ccp is not None:
             vistas_mapa.append(
                 (
@@ -1619,10 +1640,11 @@ def main(page: ft.Page):
             "Llegadas de contenedores": "Llegadas de contenedores",
             "Inventario Concepción": "Inventario Concepción",
             "Recepción Traslados (Concepción)": "Traslados Concepción",
+            "Gestión de OT": "Gestión de OT",
         }
         GRUPOS_RAIL = [
             ("Operación", {"PC_RECEPCION", "PC_LLEGADAS", "PC_INVENTARIO_CCP", "PC_RECEPCION_CCP", "PC_ALMACENAMIENTO", "PC_OLAS", "PC_INVENTARIO",
-                           "PC_INVENTARIO_GENERAL", "PC_CALIDAD_AQL", "PC_CARGAS", "PC_DESPACHOS"}),
+                           "PC_INVENTARIO_GENERAL", "PC_CALIDAD_AQL", "PC_CARGAS", "PC_GESTION_OT", "PC_DESPACHOS"}),
             ("Gestión", {"PC_DASHBOARD", "PC_RUTEO", "PC_IMPRESION"}),
             ("Administración", {"PC_ADMIN_MAESTRA", "PC_DESARROLLADOR"}),
         ]
@@ -1788,6 +1810,8 @@ def main(page: ft.Page):
             "PC_LLEGADAS",
             "PC_INVENTARIO_CCP",
         ]
+        if gestion_ot is not None:
+            codigos_mod.append("PC_GESTION_OT")
         if es_bodega_concepcion:
             codigos_mod.append("PC_RECEPCION_CCP")
         if dev is not None:
@@ -1813,6 +1837,8 @@ def main(page: ft.Page):
                 return "ADMIN" in rol_usr or cod_req in permisos_set      # solo a quien se le libere
             if cod_req == "PC_LLEGADAS" and "PC_RECEPCION" in permisos_set:
                 return True       # la agenda de contenedores salió de Recepción: quien veía Recepción la sigue viendo
+            if cod_req == "PC_GESTION_OT" and ({"PC_OLAS", "PC_CARGAS"} & permisos_set):
+                return True       # crear OT estaba en Olas y el avance en Cargas: quien veía esos módulos la sigue viendo
             return "ADMIN" in rol_usr or not permisos_set or cod_req in permisos_set
 
         def avisar_sin_permiso(e=None):
@@ -1962,6 +1988,7 @@ def main(page: ft.Page):
             "Military Standard sobre stock en rack",
             "Calendario, agenda y reportes de llegada",
             "Toma por zona, WMS y NetSuite",
+            *(["Crear OT desde Excel y avance a Concepción"] if gestion_ot is not None else []),
             "Recepción de traslados en CCP",
         ]
         if dev is not None:
