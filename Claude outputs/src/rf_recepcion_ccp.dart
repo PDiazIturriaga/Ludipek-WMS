@@ -127,8 +127,9 @@ extension _RfRecepcionCcp on _TerminalRfScreenState {
     final mult = _aEntero(l['multiplo']) < 1 ? 1 : _aEntero(l['multiplo']);
     final esperado = _aEntero(l['unidades']);
     final actual = _recibidoTraslado[clave] ?? esperado;
-    final txtCajas = TextEditingController(text: '${actual ~/ mult}');
-    final txtSueltas = TextEditingController(text: '${actual % mult}');
+    // Sin caja (múltiplo 1) todo va en "Unidades": el campo Cajas no se muestra y debe quedar en 0.
+    final txtCajas = TextEditingController(text: mult > 1 ? '${actual ~/ mult}' : '0');
+    final txtSueltas = TextEditingController(text: mult > 1 ? '${actual % mult}' : '$actual');
     final txtLote = TextEditingController(text: _loteRecibidoTraslado[clave] ?? (l['lote'] ?? '').toString());
     final txtVenc = TextEditingController(text: _vencRecibidoTraslado[clave] ?? (l['vencimiento'] ?? '').toString());
     // Otros lotes en la misma línea: cada uno con lote, vencimiento, cajas y unidades sueltas
@@ -137,8 +138,8 @@ extension _RfRecepcionCcp on _TerminalRfScreenState {
       extras.add({
         'lote': TextEditingController(text: lote),
         'venc': TextEditingController(text: venc),
-        'cajas': TextEditingController(text: unidades > 0 ? '${unidades ~/ mult}' : ''),
-        'sueltas': TextEditingController(text: unidades > 0 ? '${unidades % mult}' : ''),
+        'cajas': TextEditingController(text: unidades > 0 && mult > 1 ? '${unidades ~/ mult}' : ''),
+        'sueltas': TextEditingController(text: unidades > 0 ? '${mult > 1 ? unidades % mult : unidades}' : ''),
       });
     }
     for (final p in (_partesExtraTraslado[clave] ?? const [])) {
@@ -227,7 +228,12 @@ extension _RfRecepcionCcp on _TerminalRfScreenState {
     if (guardar != true) return;
     final principal = (int.tryParse(txtCajas.text) ?? 0) * mult + (int.tryParse(txtSueltas.text) ?? 0);
     final lote = txtLote.text.trim().toUpperCase();
-    final venc = txtVenc.text.trim().toUpperCase().replaceAll('/', '-');
+    // "S/F" (sin fecha) se mantiene tal cual; solo las fechas pasan de / a -.
+    String normalizarVenc(String t) {
+      final v = t.trim().toUpperCase();
+      return (v == 'S/F' || v == 'S-F' || v == 'SF') ? 'S/F' : v.replaceAll('/', '-');
+    }
+    final venc = normalizarVenc(txtVenc.text);
     final fechaOk = RegExp(r'^\d{2}-\d{2}-\d{4}$');
     if (venc.isNotEmpty && venc != 'S/F' && !fechaOk.hasMatch(venc)) {
       _notificar('Vencimiento inválido: use DD-MM-AAAA (ej. 31-12-2027).', color: Colors.red);
@@ -238,7 +244,7 @@ extension _RfRecepcionCcp on _TerminalRfScreenState {
       final u = unidadesDe(e['cajas']!, e['sueltas']!);
       if (u <= 0) continue;
       final le = e['lote']!.text.trim().toUpperCase();
-      final ve = e['venc']!.text.trim().toUpperCase().replaceAll('/', '-');
+      final ve = normalizarVenc(e['venc']!.text);
       if (le.isEmpty && ve.isEmpty) {
         _notificar('Indique el lote o el vencimiento del otro lote.', color: Colors.red);
         return;

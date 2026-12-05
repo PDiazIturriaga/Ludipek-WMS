@@ -331,6 +331,8 @@ extension _RfBase on _TerminalRfScreenState {
     final esPeru = esBodegaPeru(bodegaActiva);
     if (esPeru != (idx == 18)) return false;
     if (idx == 19 && !_esBodegaConcepcion) return false;
+    // Concepción solo muestra sus módulos (lista _modulosConcepcion en main.dart), aunque el usuario sea ADMIN.
+    if (_esBodegaConcepcion && !_TerminalRfScreenState._modulosConcepcion.contains(idx)) return false;
     final rol = (usuarioActivo?['rol'] ?? '').toString().toUpperCase();
     if (rol.contains('ADMIN')) return true;
     final dynamic valorPermisos = usuarioActivo?['modulos_rf'] ?? usuarioActivo?['permisos_rf'];

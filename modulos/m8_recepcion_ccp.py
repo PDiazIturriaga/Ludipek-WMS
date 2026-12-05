@@ -294,9 +294,11 @@ class RecepcionTrasladosCcpModulo:
         total_env = sum(_n(p.get("unidades_despachadas")) for p in pallets)
         total_rec = sum(_n(p.get("unidades_recibidas")) for p in pallets)
         camiones = " / ".join(sorted({str(p.get("carga")) for p in pallets if p.get("carga")}))
-        self.lbl_meta.value = ((f"Camión {camiones}  ·  " if camiones else
-                                f"Salió de Santiago {_fh(desp.get('cerrado_en'))} · {desp.get('cerrado_por') or '—'}  ·  "
-                               f"{len(pallets)} pallets  ·  recibido {total_rec:,} de {total_env:,} UN")).replace(",", ".")
+        # El total de pallets y unidades va siempre (antes solo aparecía si no había camión registrado).
+        origen = (f"Camión {camiones}" if camiones else
+                  f"Salió de Santiago {_fh(desp.get('cerrado_en'))} · {desp.get('cerrado_por') or '—'}")
+        self.lbl_meta.value = (f"{origen}  ·  {len(pallets)} pallets  ·  "
+                               f"recibido {total_rec:,} de {total_env:,} UN").replace(",", ".")
         falt = _n(desp.get("faltante_un"))
         self.aviso_packing.visible = falt > 0
         if falt:
