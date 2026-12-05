@@ -261,6 +261,17 @@ def reporte_ot_traslado(datos: dict, ruta: str, emitido: datetime = None) -> str
     _seccion(ws, fila, "H", "4. UNIDADES EN PALLETS POR SKU CONTRA LA OT")
     _grafico_sku(ws, f"A{fila + 1}", wc, 1, 8, c0, cfin, "En pallets vs pedido por SKU", col_val2=9,
                  nombres=("En pallets", "Pedido"))
+    # Título, leyenda y nombre del eje en su propio espacio (si no, Excel los dibuja encima del gráfico)
+    if ws._charts:
+        g = ws._charts[-1]
+        for t in (g.title, getattr(g.y_axis, "title", None), getattr(g.x_axis, "title", None)):
+            if t is not None and hasattr(t, "overlay"):
+                t.overlay = False
+        if g.legend is not None:
+            g.legend.position = "b"
+            g.legend.overlay = False
+        g.roundedCorners = False
+        g.height += 1.5
     _anchos(ws, [16, 18, 26, 30, 10, 13, 14, 17])
     wb.save(ruta)
     return ruta
