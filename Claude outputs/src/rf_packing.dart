@@ -576,19 +576,28 @@ extension _RfPacking on _TerminalRfScreenState {
   }
 
   /// Foto de la fecha impresa en la caja -> lote y vencimiento (misma Visión IA de recepción).
+  /// OT (guardarSinLectura): foto más liviana, se empieza a subir al tiro en segundo plano y la lectura
+  /// de la IA espera como máximo 6 s (si no alcanza, la foto queda igual y se elige el lote a mano).
   Future<Map<String, String>?> _leerLoteVencConFoto({bool guardarSinLectura = false}) async {
     String b64 = '';
+    String ruta = '';
     try {
-      final foto = await ImagePicker().pickImage(source: ImageSource.camera, imageQuality: 85, maxWidth: 1600);
+      final foto = await ImagePicker().pickImage(
+          source: ImageSource.camera,
+          imageQuality: guardarSinLectura ? 70 : 85,
+          maxWidth: guardarSinLectura ? 1280 : 1600);
       if (foto == null) return null;
       _notificar('Leyendo la fecha de la foto...', color: const Color(0xFF1D4ED8));
-      b64 = base64Encode(await foto.readAsBytes());
+      final bytes = await foto.readAsBytes();
+      b64 = base64Encode(bytes);
+      if (guardarSinLectura) ruta = _iniciarSubidaFotoOt(bytes);
       final sesion = await asegurarSesionSupabase();
-      final resp = await supabase.functions.invoke(
+      final invocacion = supabase.functions.invoke(
         kGeminiEdgeFunction,
         headers: {if (sesion != null) 'Authorization': 'Bearer ${sesion.accessToken}'},
         body: {'image_base64': b64, 'mime_type': 'image/jpeg'},
       );
+      final resp = guardarSinLectura ? await invocacion.timeout(const Duration(seconds: 6)) : await invocacion;
       final Map<String, dynamic> body = resp.data is Map
           ? Map<String, dynamic>.from(resp.data as Map)
           : Map<String, dynamic>.from(jsonDecode(resp.data.toString()) as Map);
@@ -597,14 +606,14 @@ extension _RfPacking on _TerminalRfScreenState {
       final lote = (d['lote'] ?? '').toString().trim().toUpperCase();
       final venc = normalizarFechaSql((d['vencimiento_yyyy_mm_dd'] ?? d['vencimiento'] ?? '').toString().trim()) ?? '';
       if (lote.isEmpty && venc.isEmpty) {
-        if (guardarSinLectura) return {'lote': '', 'venc': '', 'b64': b64};
+        if (guardarSinLectura) return {'lote': '', 'venc': '', 'b64': b64, 'ruta': ruta};
         _notificar('No se leyó ninguna fecha. Acerque la cámara a la fecha impresa y vuelva a intentar.', color: Colors.orange);
         return null;
       }
-      return {'lote': lote, 'venc': venc, 'b64': b64};
+      return {'lote': lote, 'venc': venc, 'b64': b64, if (ruta.isNotEmpty) 'ruta': ruta};
     } catch (e) {
-      // OT: la foto queda igual aunque no se haya podido leer (sin señal o sin lectura)
-      if (guardarSinLectura && b64.isNotEmpty) return {'lote': '', 'venc': '', 'b64': b64};
+      // OT: la foto queda igual aunque no se haya podido leer (sin señal, sin lectura o la IA tardó)
+      if (guardarSinLectura && b64.isNotEmpty) return {'lote': '', 'venc': '', 'b64': b64, 'ruta': ruta};
       _notificar('No se pudo leer la foto: ${_mensajeError(e)}', color: Colors.red);
       return null;
     }

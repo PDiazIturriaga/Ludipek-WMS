@@ -209,7 +209,7 @@ const bool kDescontarStockAlPickear = true;
 
 /// Versión de esta app (AAAA.MM.DD). Debe ser >= wms_config.version_minima_rf (script 12);
 /// si no, la app pide recargar para que nadie trabaje con una versión antigua.
-const String kVersionApp = '2026.12.05.4';
+const String kVersionApp = '2026.12.05.6';
 
 /// Bodega Perú (script 80): sus usuarios solo ven el Inventario Perú (esquema "peru").
 const String kBodegaPeru = 'Bodega Peru';
@@ -709,6 +709,10 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
   bool _peVerHechas = false;
   Map<String, dynamic>? _peTarea;
   bool _peUbicacionValidada = false;
+  // Picking OT a Concepción: foto ya subida por SKU + lote + fecha (no se vuelve a pedir en la misma OT)
+  // y subidas de fotos que van en segundo plano mientras el operador completa el registro.
+  final Map<String, String> _otFotoPorLote = {};
+  final Map<String, Future<bool>> _otSubidasFoto = {};
   bool? _peOcupada;                                 // conteo ciego: lo responde el contador (null = aún no)
   final Map<int, List<Map<String, dynamic>>> _peBorradores = {};
   final TextEditingController _txtPeUbic = TextEditingController();

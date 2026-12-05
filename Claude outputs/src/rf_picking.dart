@@ -396,6 +396,7 @@ extension _RfPicking on _TerminalRfScreenState {
           _lineasOvFarmacia = lineasCargadas;
         });
         await _cargarEstadoOt();
+        _restaurarAvanceOtDesdeCajas();
       }
     } catch (e) {
       _notificar('Error cargando detalle OV: ${_mensajeError(e)}', color: Colors.red);
@@ -956,6 +957,63 @@ extension _RfPicking on _TerminalRfScreenState {
     }
   }
 
+  /// OT a Concepción: al abrir la OT (por ejemplo después de reiniciar la app) el avance de cada SKU se
+  /// reconstruye con las cajas ya registradas en los pallets. Antes el avance vivía solo en la memoria del
+  /// celular: al reiniciar los SKU volvían a 0 y, al cerrar, el servidor anulaba las cajas "sobrantes".
+  /// También se rearma lo pendiente de descontar del stock (se descuenta recién al FINALIZAR).
+  void _restaurarAvanceOtDesdeCajas() {
+    if (!_ovActivaEsOt || _otEstado == null) return;
+    final Map<String, Map<String, int>> porSku = {};
+    for (final p in ((_otEstado!['pallets'] as List?) ?? const [])) {
+      for (final rawL in (((p as Map)['lineas'] as List?) ?? const [])) {
+        final m = rawL as Map;
+        final sku = skuBase(m['sku']);
+        final lote = (m['lote'] ?? '').toString().trim().toUpperCase();
+        final venc = (m['fecha_vencimiento_cl'] ?? '').toString().trim();
+        final clave = venc.isEmpty ? (lote.isEmpty ? 'S/L' : lote) : '${lote.isEmpty ? 'S/L' : lote} / $venc';
+        final un = (m['unidades_totales'] as num?)?.toInt() ?? 0;
+        if (un <= 0) continue;
+        final lotes = porSku.putIfAbsent(sku, () => {});
+        lotes[clave] = (lotes[clave] ?? 0) + un;
+      }
+    }
+    if (porSku.isEmpty) return;
+    int restauradas = 0;
+    setState(() {
+      for (final rawL in _lineasOvFarmacia) {
+        final l = rawL as Map;
+        final lotes = porSku[skuBase(l['sku'])];
+        if (lotes == null || lotes.isEmpty) continue;
+        final int solicitado = (l['solicitado'] as num?)?.toInt() ?? 0;
+        final int previo = (l['pickeado'] as num?)?.toInt() ?? 0;
+        // Se toma de las cajas lo que corresponde a esta línea (si el SKU se repite en otra línea, sigue ahí)
+        final Map<String, int> tomado = {};
+        int total = 0;
+        for (final k in lotes.keys.toList()) {
+          if (total >= solicitado) break;
+          final t = (lotes[k]! < solicitado - total) ? lotes[k]! : solicitado - total;
+          if (t <= 0) continue;
+          tomado[k] = t;
+          total += t;
+          lotes[k] = lotes[k]! - t;
+          if (lotes[k] == 0) lotes.remove(k);
+        }
+        if (total <= previo) continue;   // lo guardado ya está al día
+        l['pickeado'] = total;
+        l['lotes_pickeados'] = Map<dynamic, dynamic>.from(tomado);
+        if (previo == 0) {
+          l['picks_nuevos'] = tomado.entries
+              .map((e) => {'lote_venc': e.key, 'cantidad': e.value, 'ubicacion': null})
+              .toList();
+        }
+        restauradas += total - previo;
+      }
+    });
+    if (restauradas > 0) {
+      _notificar('Avance recuperado de los pallets: $restauradas UN ya registradas.', color: const Color(0xFF047857));
+    }
+  }
+
   Map<String, dynamic>? _palletOt(String? lpn) {
     for (final p in ((_otEstado?['pallets'] as List?) ?? const [])) {
       if ((p as Map)['lpn'] == lpn) return Map<String, dynamic>.from(p);
@@ -1087,8 +1145,32 @@ extension _RfPicking on _TerminalRfScreenState {
     }
   }
 
+  /// Carpeta de las fotos de la OT activa en el bucket fotos-picking.
+  String _carpetaFotosOt() =>
+      ((_ovCabeceraActiva ?? const {})['numero_ov'] ?? 'OT').toString().toUpperCase().replaceAll(RegExp(r'[^A-Z0-9-]'), '');
+
+  /// Empieza a subir la foto de la OT en segundo plano (mientras la IA lee la fecha) y devuelve su ruta.
+  String _iniciarSubidaFotoOt(List<int> bytes) {
+    final ruta = '${_carpetaFotosOt()}/foto_${DateTime.now().millisecondsSinceEpoch}.jpg';
+    _otSubidasFoto[ruta] = supabase.storage
+        .from('fotos-picking')
+        .uploadBinary(ruta, Uint8List.fromList(bytes), fileOptions: const FileOptions(contentType: 'image/jpeg'))
+        .then((_) => true)
+        .catchError((_) => false);
+    return ruta;
+  }
+
+  /// Clave de la foto por SKU + lote + fecha dentro de la OT activa ("LOTE / DD-MM-AAAA" como en el picking).
+  String _claveFotoOt(Map linea, String loteVenc) {
+    final partes = loteVenc.split(' [Rack:').first.split(' / ');
+    final lote = partes.first.trim().isEmpty ? 'S/L' : partes.first.trim().toUpperCase();
+    final venc = partes.length > 1 ? partes.sublist(1).join(' / ').trim() : '';
+    return '$_ordenActivaId|${linea['sku']}|$lote|$venc';
+  }
+
   /// Registra en el pallet abierto una caja por registro (piezas = unidades de cada caja), todas con la
-  /// misma foto de la fecha. La foto es obligatoria: sin foto guardada no se registra nada.
+  /// misma foto de la fecha. La foto se pide una vez por SKU + lote + fecha en la OT: si ese lote ya tiene
+  /// foto guardada, se usa la misma. Sin ninguna foto guardada no se registra nada.
   /// Devuelve las unidades registradas (0 si no se registró ninguna).
   Future<int> _registrarCajaOt(Map linea, String loteVenc, List<int> piezas, Map<String, String>? foto, String? ubicacion) async {
     final id = _ordenActivaId;
@@ -1097,22 +1179,36 @@ extension _RfPicking on _TerminalRfScreenState {
     final partes = loteVenc.split(' / ');
     final lote = partes.first.trim().isEmpty ? 'S/L' : partes.first.trim().toUpperCase();
     final venc = partes.length > 1 ? partes.sublist(1).join(' / ').trim() : '';
-    if (foto == null || (foto['b64'] ?? '').isEmpty) {
-      _notificar('Falta la foto de la fecha: la caja NO se registró.', color: Colors.red);
-      return 0;
-    }
+    final clave = _claveFotoOt(linea, loteVenc);
+    final fotoNueva = foto;
     String ruta;
-    try {
-      ruta = '$numero/${linea['id_detalle']}_${DateTime.now().millisecondsSinceEpoch}.jpg';
-      await supabase.storage.from('fotos-picking').uploadBinary(
-            ruta,
-            base64Decode(foto['b64']!),
-            fileOptions: const FileOptions(contentType: 'image/jpeg'),
-          );
-    } catch (e) {
-      _notificar('La foto no se pudo guardar, la caja NO se registró. Revise la señal y confirme de nuevo: ${_mensajeError(e)}',
-          color: Colors.red);
-      return 0;
+    if (fotoNueva == null || (fotoNueva['b64'] ?? '').isEmpty) {
+      final previa = _otFotoPorLote[clave];
+      if (previa == null) {
+        _notificar('Falta la foto de la fecha: la caja NO se registró.', color: Colors.red);
+        return 0;
+      }
+      ruta = previa;   // este SKU + lote + fecha ya tiene foto en la OT
+    } else {
+      // La subida empezó al tomar la foto; normalmente ya terminó. Si falló, se reintenta una vez aquí.
+      final foto = fotoNueva;
+      final enCurso = (foto['ruta'] ?? '').isEmpty ? null : _otSubidasFoto[foto['ruta']];
+      final yaSubida = enCurso != null && await enCurso;
+      ruta = yaSubida ? foto['ruta']! : '$numero/${linea['id_detalle']}_${DateTime.now().millisecondsSinceEpoch}.jpg';
+      if (!yaSubida) {
+        try {
+          await supabase.storage.from('fotos-picking').uploadBinary(
+                ruta,
+                base64Decode(foto['b64']!),
+                fileOptions: const FileOptions(contentType: 'image/jpeg'),
+              );
+        } catch (e) {
+          _notificar('La foto no se pudo guardar, la caja NO se registró. Revise la señal y confirme de nuevo: ${_mensajeError(e)}',
+              color: Colors.red);
+          return 0;
+        }
+      }
+      _otSubidasFoto.remove(foto['ruta']);
     }
     int registradas = 0;
     for (final un in piezas) {
@@ -1123,12 +1219,13 @@ extension _RfPicking on _TerminalRfScreenState {
           'p_lote': lote,
           'p_vencimiento': venc.isEmpty ? null : venc,
           'p_unidades': un,
-          'p_fecha_leida': foto['venc'],
+          'p_fecha_leida': foto?['venc'],
           'p_foto_path': ruta,
           'p_ubicacion': ubicacion,
           'p_usuario': _usuarioRf(),
         });
         registradas += un;
+        _otFotoPorLote[clave] = ruta;
       } catch (e) {
         _notificar('Se registraron $registradas UN; el resto NO: ${_mensajeError(e)}', color: Colors.red);
         break;
@@ -1516,28 +1613,30 @@ extension _RfPicking on _TerminalRfScreenState {
       }
       final int multCaja = esOt ? _multCajaLinea(linea) : 1;
 
+      // Estado del diálogo FUERA del builder: al volver de la cámara el diálogo se reconstruye y, si estas
+      // variables vivieran dentro, la foto tomada y lo escrito se perdían (el botón no se actualizaba).
+      String loteSeleccionado = lotesDisponibles.isNotEmpty
+          ? (lotesDisponibles.first as Map)['lote_venc'].toString()
+          : 'NUEVO_MANUAL';
+      final txtLoteManual = TextEditingController(text: 'S/L');
+      final txtVencManual = TextEditingController();
+
+      int cantSugerida = multiplo;
+      int faltante = cantSolicitada - cantPickeada;
+      if (faltante < cantSugerida) cantSugerida = faltante;
+      final txtCant = TextEditingController(text: cantSugerida.toString());
+      // OT: se pickea en cajas (múltiplo de la caja) + unidades sueltas
+      final txtCajasOt = TextEditingController(text: (faltante >= multCaja ? 1 : 0).toString());
+      final txtSueltasOt = TextEditingController(text: (faltante >= multCaja ? 0 : faltante).toString());
+      int totalOt() => (int.tryParse(txtCajasOt.text.trim()) ?? 0) * multCaja + (int.tryParse(txtSueltasOt.text.trim()) ?? 0);
+      Map<String, String>? fotoOt;
+      String avisoOt = '';
+      Color colorAvisoOt = const Color(0xFF047857);
       if (!mounted) return;
       final resultado = await showDialog(
         context: context,
         barrierDismissible: false,
         builder: (ctx) {
-          String loteSeleccionado = lotesDisponibles.isNotEmpty
-              ? (lotesDisponibles.first as Map)['lote_venc'].toString()
-              : 'NUEVO_MANUAL';
-          final txtLoteManual = TextEditingController(text: 'S/L');
-          final txtVencManual = TextEditingController();
-
-          int cantSugerida = multiplo;
-          int faltante = cantSolicitada - cantPickeada;
-          if (faltante < cantSugerida) cantSugerida = faltante;
-          final txtCant = TextEditingController(text: cantSugerida.toString());
-          // OT: se pickea en cajas (múltiplo de la caja) + unidades sueltas
-          final txtCajasOt = TextEditingController(text: (faltante >= multCaja ? 1 : 0).toString());
-          final txtSueltasOt = TextEditingController(text: (faltante >= multCaja ? 0 : faltante).toString());
-          int totalOt() => (int.tryParse(txtCajasOt.text.trim()) ?? 0) * multCaja + (int.tryParse(txtSueltasOt.text.trim()) ?? 0);
-          Map<String, String>? fotoOt;
-          String avisoOt = '';
-          Color colorAvisoOt = const Color(0xFF047857);
 
           return StatefulBuilder(
             builder: (context, setStateSB) {
@@ -1581,7 +1680,12 @@ extension _RfPicking on _TerminalRfScreenState {
                                 backgroundColor: fotoOt != null ? const Color(0xFF047857) : const Color(0xFFEA580C),
                                 foregroundColor: Colors.white),
                             icon: Icon(fotoOt != null ? Icons.check_circle : Icons.photo_camera),
-                            label: Text(fotoOt != null ? 'FOTO TOMADA · REPETIR' : 'FOTO DE LA FECHA (OBLIGATORIA)'),
+                            label: Text(fotoOt != null
+                                ? 'FOTO TOMADA · REPETIR'
+                                : (loteSeleccionado != 'NUEVO_MANUAL' &&
+                                        _otFotoPorLote.containsKey(_claveFotoOt(linea, loteSeleccionado)))
+                                    ? 'ESTE LOTE YA TIENE FOTO · OTRA (OPCIONAL)'
+                                    : 'FOTO DE LA FECHA (OBLIGATORIA)'),
                             onPressed: () async {
                               final r = await _leerLoteVencConFoto(guardarSinLectura: true);
                               if (r == null) return;
@@ -1641,8 +1745,8 @@ extension _RfPicking on _TerminalRfScreenState {
                         ),
                         const Padding(
                           padding: EdgeInsets.only(top: 4, bottom: 6),
-                          child: Text('Una foto por registro: todas las cajas que registre aquí deben tener ESE lote y fecha. '
-                              'Si hay cajas con otra fecha, regístrelas aparte con su propia foto.',
+                          child: Text('Una foto por lote y fecha: si ese lote ya tiene foto en esta OT no se pide de nuevo. '
+                              'Todas las cajas que registre aquí deben tener ESE lote y fecha.',
                               style: TextStyle(fontSize: 11, color: Color(0xFF7C2D12))),
                         ),
                         if (avisoOt.isNotEmpty)
@@ -1736,7 +1840,7 @@ extension _RfPicking on _TerminalRfScreenState {
                       }
                       int cant = (esOt && multCaja > 1) ? totalOt() : (int.tryParse(txtCant.text.trim()) ?? 0);
                       if (cant <= 0) return;
-                      if (esOt && fotoOt == null) {
+                      if (esOt && fotoOt == null && !_otFotoPorLote.containsKey(_claveFotoOt(linea, loteFinal))) {
                         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
                             content: Text('La foto de la fecha es obligatoria. Tómela antes de confirmar.'), backgroundColor: Colors.orange));
                         return;

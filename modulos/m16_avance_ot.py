@@ -190,6 +190,13 @@ class AvanceOtPanel:
         self.lbl_hora = ft.Text("", size=11, color=UI["texto_3"])
         self.btn_sumar = ui_boton("Sumar Excel a esta OT", _ic("PLAYLIST_ADD_ROUNDED"), self._sumar_excel, "secundario",
                                   tooltip="Agrega las cantidades de un Excel adicional (solo mientras la OT está en picking)")
+        # Documentos de la OT: Excel para hacer la guía de traslado y hoja de contenido para pegar en cada pallet
+        self.btn_excel_guia = ui_boton("Excel para guía", _ic("TABLE_VIEW_ROUNDED", "DOWNLOAD_ROUNDED"),
+                                       lambda e: self._excel_guia(), "secundario",
+                                       tooltip="Resumen, consolidado por SKU (lote, vencimiento, cajas, unidades, peso) y detalle por pallet")
+        self.btn_pdf_pallets = ui_boton("PDF de pallets", _ic("PICTURE_AS_PDF_ROUNDED"), lambda e: self._pdf_pallets(),
+                                        "secundario",
+                                        tooltip="Una hoja por pallet para pegar: LPN con código de barras, SKU, lote, vencimiento y cantidades")
 
         # Indicadores
         self.k_avance, self.k_avance_det = ft.Text("—"), ft.Text("", size=11, color=UI["texto_3"])
@@ -242,7 +249,7 @@ class AvanceOtPanel:
                            titulo="Avance de la OT", icono=_ic("MOVE_UP_ROUNDED")),
             ], spacing=14, tight=True),
             "pallets": ui_tarjeta(ui_tabla(self.tabla_pallets, 520), titulo="Pallets LPN",
-                                  subtitulo="ARMANDO es el pallet que se está armando ahora",
+                                  subtitulo="ARMANDO es el pallet que se está armando ahora · clic en un pallet para imprimir su hoja de contenido",
                                   icono=_ic("VIEW_IN_AR_OUTLINED")),
             "fotos": ui_tarjeta(ft.Column([
                 ft.Row([self.dd_pallet, ui_boton("Ver fotos", _ic("PHOTO_LIBRARY_OUTLINED"), lambda e: self._cargar_fotos(),
@@ -265,7 +272,7 @@ class AvanceOtPanel:
         self.cuerpo = ft.Container(content=self.secciones["resumen"])
         self.vista = ft.Column([
             ft.Row([self.dd_ot, ui_boton("Actualizar", _ic("REFRESH_ROUNDED"), lambda e: self.refrescar(), "secundario"),
-                    self.btn_sumar, self.sw_auto, self.lbl_hora],
+                    self.btn_sumar, self.btn_excel_guia, self.btn_pdf_pallets, self.sw_auto, self.lbl_hora],
                    spacing=10, wrap=True, run_spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
             self.cuerpo,
         ], spacing=14, tight=True)
@@ -491,7 +498,7 @@ class AvanceOtPanel:
             ini, fin = _dt(p.get("primera") or p.get("creado_en")), _dt(p.get("cerrado_en") or p.get("ultima"))
             dur = _duracion((fin - ini).total_seconds() / 3600) if ini and fin and fin >= ini else "—"
             color_est = UI["alerta"] if abierto else UI["exito"]
-            filas.append(ft.DataRow(cells=[
+            filas.append(ft.DataRow(on_select_change=lambda e, l=p.get("lpn"): self._pdf_pallets([l]), cells=[
                 _celda(i, UI["texto_2"]),
                 _celda(p.get("lpn"), UI["acento"], ft.FontWeight.W_700),
                 ft.DataCell(ft.Container(
@@ -644,6 +651,68 @@ class AvanceOtPanel:
                                 f"{sum(1 for g in lista if g['foto'])} foto(s)") if cajas else f"{lpn} todavía no tiene cajas."
         self.grid_fotos.controls = tarjetas
         self._update()
+
+    # ==================================================================
+    # Documentos: Excel para la guía y PDF de contenido por pallet (servicios/ot_documentos.py)
+    # ==================================================================
+    def _datos_documentos(self):
+        """Cajas de la OT (wms_ot_cajas_detalle) agrupadas por pallet y SKU, con el peso de maestra_sku si existe."""
+        if not self.orden_id or not self.data:
+            self._notificar("Elija una OT primero.", "#D97706")
+            return None
+        try:
+            cajas = list(self._rpc("wms_ot_cajas_detalle", {"p_orden_id": int(self.orden_id)}) or [])
+        except Exception as ex:
+            self._notificar(f"No se pudieron leer las cajas de la OT: {_error(ex)}", "#B91C1C")
+            return None
+        if not cajas:
+            self._notificar("Esta OT todavía no tiene cajas registradas en pallets.", "#D97706")
+            return None
+        pesos = {}
+        skus = sorted({str(c.get("sku") or "").upper() for c in cajas if c.get("sku")})
+        try:
+            res = _cliente_de(self.page).table("maestra_sku").select("sku, peso_kg, peso_gr").in_("sku", skus).execute()
+            for r in res.data or []:
+                try:
+                    kg = float(r.get("peso_kg")) if r.get("peso_kg") not in (None, "") else (
+                        float(r.get("peso_gr")) / 1000 if r.get("peso_gr") not in (None, "") else 0)
+                except (TypeError, ValueError):
+                    kg = 0
+                if kg > 0:
+                    pesos.setdefault(str(r.get("sku")).upper(), kg)
+        except Exception:
+            pass   # sin peso el documento sale igual (columna en 0)
+        from servicios.ot_documentos import armar_datos_ot
+        return armar_datos_ot(self.data, cajas, pesos)
+
+    def _excel_guia(self):
+        datos = self._datos_documentos()
+        if not datos:
+            return
+        try:
+            from servicios.ot_documentos import reporte_ot_traslado
+            os.makedirs("reportes_traslados", exist_ok=True)
+            ruta = reporte_ot_traslado(datos, os.path.join(
+                "reportes_traslados", f"Traslado_{datos['numero']}_{datetime.now():%Y%m%d_%H%M}.xlsx"))
+            descargar_o_abrir_archivo(self.page, ruta)
+        except Exception as ex:
+            self._notificar(f"No se pudo armar el Excel: {ex}", "#B91C1C")
+
+    def _pdf_pallets(self, lpns: list = None):
+        datos = self._datos_documentos()
+        if not datos:
+            return
+        try:
+            from servicios.ot_documentos import generar_pdf_pallets_ot
+            pdf = generar_pdf_pallets_ot(datos, lpns)
+            os.makedirs("reportes_traslados", exist_ok=True)
+            sufijo = lpns[0] if lpns and len(lpns) == 1 else "todos"
+            ruta = os.path.join("reportes_traslados", f"Pallets_{datos['numero']}_{sufijo}_{datetime.now():%Y%m%d_%H%M}.pdf")
+            with open(ruta, "wb") as f:
+                f.write(pdf)
+            descargar_o_abrir_archivo(self.page, ruta)
+        except Exception as ex:
+            self._notificar(f"No se pudo armar el PDF: {ex}", "#B91C1C")
 
     def _ver_foto(self, url: str, titulo: str):
         self.page.show_dialog(ft.AlertDialog(
