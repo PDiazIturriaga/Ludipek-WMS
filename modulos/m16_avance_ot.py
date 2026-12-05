@@ -220,25 +220,60 @@ class AvanceOtPanel:
                                             self._pintar_lineas(), self._update())
         self.lbl_lineas = ft.Text("", size=11, color=UI["texto_3"])
 
+        # Fotos de la fecha (por pallet)
+        self.dd_pallet = ft.Dropdown(
+            label="Pallet LPN", dense=True, width=330, options=[],
+            bgcolor=UI["input"], border_color=UI["borde"], focused_border_color=UI["acento"],
+            text_style=ft.TextStyle(size=12, color=UI["texto"]), border_radius=6,
+        )
+        if "on_select" in inspect.signature(ft.Dropdown.__init__).parameters:
+            self.dd_pallet.on_select = lambda e: self._cargar_fotos()
+        else:
+            self.dd_pallet.on_change = lambda e: self._cargar_fotos()
+        self.lbl_fotos = ft.Text("", size=12, color=UI["texto_2"])
+        self.grid_fotos = ft.Row(wrap=True, spacing=10, run_spacing=10)
+        self.cajas_detalle = None          # wms_ot_cajas_detalle de la OT elegida (se lee al abrir Fotos)
+
+        # Cada sub-módulo muestra una sola cosa; la fila de arriba (OT, actualizar, sumar Excel) es común
+        self.secciones = {
+            "resumen": ft.Column([
+                fila_kpis,
+                ui_tarjeta(ft.Column([self.barra, self.lbl_barra, self.lbl_calculo], spacing=6, tight=True),
+                           titulo="Avance de la OT", icono=_ic("MOVE_UP_ROUNDED")),
+            ], spacing=14, tight=True),
+            "pallets": ui_tarjeta(ui_tabla(self.tabla_pallets, 520), titulo="Pallets LPN",
+                                  subtitulo="ARMANDO es el pallet que se está armando ahora",
+                                  icono=_ic("VIEW_IN_AR_OUTLINED")),
+            "fotos": ui_tarjeta(ft.Column([
+                ft.Row([self.dd_pallet, ui_boton("Ver fotos", _ic("PHOTO_LIBRARY_OUTLINED"), lambda e: self._cargar_fotos(),
+                                                 "secundario")],
+                       spacing=10, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                self.lbl_fotos,
+                self.grid_fotos,
+            ], spacing=12, tight=True), titulo="Fotos de la fecha",
+                subtitulo="Una foto por registro (cajas con el mismo lote y fecha). Clic para verla en grande.",
+                icono=_ic("PHOTO_LIBRARY_OUTLINED")),
+            "operadores": ft.Column([
+                ui_tarjeta(ui_tabla(self.tabla_oper, 260), titulo="Operadores", icono=_ic("PEOPLE_ALT_OUTLINED")),
+                ui_tarjeta(ft.Container(height=220, content=self.fila_horas, alignment=ft.Alignment.BOTTOM_LEFT),
+                           titulo="Cajas por hora (últimas 24 h)", icono=_ic("BAR_CHART_ROUNDED")),
+            ], spacing=14, tight=True),
+            "skus": ui_tarjeta(ui_tabla(self.tabla_lineas, 520), titulo="SKU de la OT", icono=_ic("LIST_ALT_ROUNDED"),
+                               acciones=[self.lbl_lineas, self.sw_pend]),
+        }
+        self.seccion = "resumen"
+        self.cuerpo = ft.Container(content=self.secciones["resumen"])
         self.vista = ft.Column([
             ft.Row([self.dd_ot, ui_boton("Actualizar", _ic("REFRESH_ROUNDED"), lambda e: self.refrescar(), "secundario"),
                     self.btn_sumar, self.sw_auto, self.lbl_hora],
                    spacing=10, wrap=True, run_spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
-            fila_kpis,
-            ui_tarjeta(ft.Column([self.barra, self.lbl_barra, self.lbl_calculo], spacing=6, tight=True),
-                       titulo="Avance de la OT", icono=_ic("MOVE_UP_ROUNDED")),
-            ui_tarjeta(ui_tabla(self.tabla_pallets, 260), titulo="Pallets LPN",
-                       subtitulo="El pallet ABIERTO es el que se está armando ahora", icono=_ic("VIEW_IN_AR_OUTLINED")),
-            ft.ResponsiveRow([
-                ui_tarjeta(ui_tabla(self.tabla_oper, 220), titulo="Operadores", icono=_ic("PEOPLE_ALT_OUTLINED"),
-                           col={"xs": 12, "lg": 5}),
-                ui_tarjeta(ft.Container(height=220, content=self.fila_horas, alignment=ft.Alignment.BOTTOM_LEFT),
-                           titulo="Cajas por hora (últimas 24 h)", icono=_ic("BAR_CHART_ROUNDED"),
-                           col={"xs": 12, "lg": 7}),
-            ], spacing=14, run_spacing=14),
-            ui_tarjeta(ui_tabla(self.tabla_lineas, 420), titulo="SKU de la OT", icono=_ic("LIST_ALT_ROUNDED"),
-                       acciones=[self.lbl_lineas, self.sw_pend]),
+            self.cuerpo,
         ], spacing=14, tight=True)
+
+    def mostrar(self, seccion: str):
+        """Cambia de sub-módulo: resumen, pallets, fotos, operadores o skus."""
+        self.seccion = seccion if seccion in self.secciones else "resumen"
+        self.cuerpo.content = self.secciones[self.seccion]
 
     # ==================================================================
     # Utilidades
@@ -284,7 +319,11 @@ class AvanceOtPanel:
             text=f"{x.get('numero_ov')} · {x.get('estado_ns') or ''} · {_miles(x.get('pickeado'))}/{_miles(x.get('pedido'))} UN")
             for x in self.lista]
         self.dd_ot.value = str(self.orden_id) if self.orden_id else None
+        self.cajas_detalle = None
         self._cargar_ot()
+        if self.seccion == "fotos":
+            self._cargar_fotos()
+            self._update()
         self._iniciar_bucle()
 
     def _al_elegir_ot(self, e=None):
@@ -292,7 +331,12 @@ class AvanceOtPanel:
             self.orden_id = int(self.dd_ot.value)
         except (TypeError, ValueError):
             return
+        self.cajas_detalle = None
+        self.dd_pallet.value = None
         self._cargar_ot()
+        if self.seccion == "fotos":
+            self._cargar_fotos()
+            self._update()
 
     def _cargar_ot(self):
         self.data = None
@@ -434,6 +478,7 @@ class AvanceOtPanel:
         self.lbl_calculo.value = " ".join(partes)
 
         self._pintar_pallets()
+        self._opciones_pallet()
         self._pintar_oper()
         self._pintar_horas()
         self._pintar_lineas()
@@ -522,6 +567,95 @@ class AvanceOtPanel:
                 _celda(_hora(l.get("ultima")) if l.get("ultima") else "—", UI["texto_3"]),
             ]))
         self.tabla_lineas.rows = filas
+
+    # ==================================================================
+    # Fotos de la fecha por pallet (registro interno de Santiago)
+    # ==================================================================
+    def _opciones_pallet(self):
+        pallets = (self.data or {}).get("pallets") or []
+        self.dd_pallet.options = [ft.DropdownOption(
+            key=str(p.get("lpn")),
+            text=f"{p.get('lpn')} · {'ARMANDO' if p.get('estado') == 'ABIERTO' else p.get('estado')} · {_n(p.get('cajas'))} cajas")
+            for p in reversed(pallets)]
+        claves = [str(p.get("lpn")) for p in pallets]
+        if self.dd_pallet.value not in claves:
+            abierto = [str(p.get("lpn")) for p in pallets if p.get("estado") == "ABIERTO"]
+            self.dd_pallet.value = (abierto or claves[-1:] or [None])[0]
+
+    def _urls_firmadas(self, rutas: list) -> dict:
+        urls = {}
+        if not rutas:
+            return urls
+        try:
+            firmadas = _cliente_de(self.page).storage.from_("fotos-picking").create_signed_urls(rutas, 3600) or []
+            for f in firmadas:
+                ruta = f.get("path") or f.get("name")
+                url = f.get("signedURL") or f.get("signedUrl") or f.get("signed_url")
+                if ruta and url:
+                    urls[ruta] = url if url.startswith("http") else f"{SUPABASE_URL}/storage/v1{url}"
+        except Exception as ex:
+            self._notificar(f"No se pudieron abrir las fotos: {_error(ex)}", "#B45309")
+        return urls
+
+    def _cargar_fotos(self):
+        self._opciones_pallet()
+        lpn = self.dd_pallet.value
+        if not self.orden_id or not lpn:
+            self.lbl_fotos.value = "Esta OT todavía no tiene pallets."
+            self.grid_fotos.controls = []
+            self._update()
+            return
+        if self.cajas_detalle is None:
+            try:
+                self.cajas_detalle = list(self._rpc("wms_ot_cajas_detalle", {"p_orden_id": int(self.orden_id)}) or [])
+            except Exception as ex:
+                self.cajas_detalle = []
+                self._notificar(f"No se pudieron leer las cajas de la OT: {_error(ex)}", "#B91C1C")
+        cajas = [c for c in self.cajas_detalle if str(c.get("lpn")) == str(lpn)]
+        # Una foto puede ser de varias cajas (mismo lote y fecha): una tarjeta por foto
+        grupos = {}
+        for c in cajas:
+            clave = c.get("foto_path") or f"sin-foto-{c.get('id')}"
+            g = grupos.setdefault(clave, {"foto": c.get("foto_path"), "cajas": 0, "un": 0, "c": c})
+            g["cajas"] += 1
+            g["un"] += _n(c.get("unidades"))
+        lista = sorted(grupos.values(), key=lambda g: str(g["c"].get("creado_en") or ""), reverse=True)
+        urls = self._urls_firmadas([g["foto"] for g in lista if g["foto"]])
+        tarjetas = []
+        for g in lista:
+            c, url = g["c"], urls.get(g["foto"] or "")
+            tarjetas.append(ft.Container(
+                width=190, padding=8, border_radius=8, bgcolor=UI["card_alt"], border=ft.Border.all(1, UI["borde"]),
+                content=ft.Column([
+                    ft.Image(src=url, width=174, height=130) if url else
+                    ft.Container(width=174, height=130, border_radius=6, bgcolor=UI["bg"], alignment=ft.Alignment.CENTER,
+                                 content=ft.Text("sin foto", size=11, color=UI["texto_3"])),
+                    ft.Text(f"{c.get('sku')} · {g['cajas']} caja(s) · {_miles(g['un'])} UN", size=11.5,
+                            weight=ft.FontWeight.W_600, color=UI["texto"]),
+                    ft.Text(str(c.get("descripcion") or "")[:34], size=10.5, color=UI["texto_2"]),
+                    ft.Text(f"Lote {c.get('lote')} · vence {c.get('fecha_vencimiento_cl') or 'S/F'}", size=10.5, color=UI["texto_2"]),
+                    ft.Text(f"{_hora(c.get('creado_en'))} · {c.get('usuario') or ''}", size=10.5, color=UI["texto_3"]),
+                ], spacing=3, tight=True),
+                tooltip="Clic para ver la foto en grande" if url else None,
+                on_click=(lambda e, u=url, t=f"{c.get('sku')} · lote {c.get('lote')}": self._ver_foto(u, t)) if url else None,
+                ink=bool(url),
+            ))
+        self.lbl_fotos.value = (f"{lpn}: {len(cajas)} cajas · {_miles(sum(_n(c.get('unidades')) for c in cajas))} UN · "
+                                f"{sum(1 for g in lista if g['foto'])} foto(s)") if cajas else f"{lpn} todavía no tiene cajas."
+        self.grid_fotos.controls = tarjetas
+        self._update()
+
+    def _ver_foto(self, url: str, titulo: str):
+        self.page.show_dialog(ft.AlertDialog(
+            bgcolor=UI["card"],
+            title=ft.Text(titulo, size=16, weight=ft.FontWeight.W_700, color=UI["texto"]),
+            content=ft.Column([
+                ft.Image(src=url, width=640, height=480),
+                ft.TextButton("Abrir en pestaña nueva", icon=_ic("OPEN_IN_NEW_ROUNDED"), url=url),
+            ], spacing=8, tight=True),
+            actions=[ui_boton("Cerrar", None, lambda e: self.page.pop_dialog(), "texto")],
+            actions_alignment=ft.MainAxisAlignment.END,
+        ))
 
     # ==================================================================
     # Sumar un Excel adicional a la OT

@@ -9,7 +9,9 @@ from modulos.m16_avance_ot import AvanceOtPanel, _tabla, _celda, _miles, _n, _er
 # =====================================================================
 # GESTIÓN DE OT (traslados Santiago → Concepción) · módulo propio del PC
 #   1. Crear OT: subir el Excel de traslado SCL → CCP (antes era un botón en Olas y packing).
-#   2. Avance OT Concepción: pallets LPN, faltante, ritmo y "Sumar Excel" (antes en Cargas de camión).
+#   2. Últimas OT: lista con estado y avance.
+#   3-7. Avance de una OT, cada cosa en su pantalla: avance, pallets LPN, fotos de la fecha, operadores y ritmo,
+#        SKU (antes todo junto en Cargas de camión). La fila de arriba (OT, Sumar Excel) es común.
 # La creación de la OT es la misma de siempre (hoja "Traslado", columna "SCL a CCP (Un)"), con una
 # vista previa antes de grabar.
 # =====================================================================
@@ -58,21 +60,20 @@ class GestionOtModulo:
                     color=UI["texto_2"]),
             ft.Text("· Antes de grabar se muestra el resumen (SKU y unidades) para confirmar.", size=12, color=UI["texto_2"]),
             ft.Text("· La OT queda en PICKING RF con el número OT-CCP-0001, 0002… Para agregar cajas a una OT que ya "
-                    "está en picking use \"2. Avance OT Concepción › Sumar Excel a esta OT\".", size=12, color=UI["texto_2"]),
+                    "está en picking use \"Sumar Excel a esta OT\" (arriba, en Avance).", size=12, color=UI["texto_2"]),
         ], spacing=4, tight=True)
-        self.sub_crear = ft.Column([
-            ui_tarjeta(
-                ft.Column([
-                    pasos,
-                    ft.Row([ui_boton("Subir Excel traslado SCL → CCP", _ic("UPLOAD_FILE_ROUNDED"), self._subir_excel)],
-                           spacing=10, wrap=True),
-                    self.lbl_resultado,
-                ], spacing=12, tight=True),
-                titulo="Crear OT de traslado a Concepción", icono=_ic("NOTE_ADD_OUTLINED", "UPLOAD_FILE_ROUNDED"),
-            ),
-            ui_tarjeta(ui_tabla(self.tabla_ots, 380), titulo="Últimas OT de traslado",
-                       subtitulo="El avance detallado está en 2. Avance OT Concepción", icono=_ic("LIST_ALT_ROUNDED")),
-        ], spacing=14, tight=True)
+        self.sub_crear = ui_tarjeta(
+            ft.Column([
+                pasos,
+                ft.Row([ui_boton("Subir Excel traslado SCL → CCP", _ic("UPLOAD_FILE_ROUNDED"), self._subir_excel)],
+                       spacing=10, wrap=True),
+                self.lbl_resultado,
+            ], spacing=12, tight=True),
+            titulo="Crear OT de traslado a Concepción", icono=_ic("NOTE_ADD_OUTLINED", "UPLOAD_FILE_ROUNDED"),
+        )
+        self.sub_lista = ui_tarjeta(ui_tabla(self.tabla_ots, 520), titulo="Últimas OT de traslado",
+                                    subtitulo="El detalle de cada OT está en los sub-módulos Avance, Pallets, Fotos, Operadores y SKU",
+                                    icono=_ic("LIST_ALT_ROUNDED"))
 
         self.contenedor = ft.Container(content=self.sub_crear)
         self.vista = ft.Container(
@@ -104,16 +105,22 @@ class GestionOtModulo:
     # ==================================================================
     # Navegación (submenú del portal)
     # ==================================================================
+    SECCIONES = {2: "resumen", 3: "pallets", 4: "fotos", 5: "operadores", 6: "skus"}
+
     def sel_sub(self, idx: int):
-        self.sub = 1 if idx == 1 else 0
-        self.avance.activo = self.sub == 1
-        self.contenedor.content = self.avance.vista if self.sub == 1 else self.sub_crear
+        self.sub = idx if 0 <= idx <= 6 else 0
+        self.avance.activo = self.sub >= 2
+        if self.sub >= 2:
+            self.avance.mostrar(self.SECCIONES[self.sub])
+            self.contenedor.content = self.avance.vista
+        else:
+            self.contenedor.content = self.sub_crear if self.sub == 0 else self.sub_lista
         self.refrescar()
 
     def refrescar(self, e=None):
-        if self.sub == 1:
+        if self.sub >= 2:
             self.avance.refrescar()
-        else:
+        elif self.sub == 1:
             self._cargar_lista()
         self._update()
 
@@ -244,5 +251,4 @@ class GestionOtModulo:
         self.lbl_resultado.value = texto
         self.lbl_resultado.color = UI["exito"]
         self._notificar(texto, "#047857")
-        self._cargar_lista()
         self._update()

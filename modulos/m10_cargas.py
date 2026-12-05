@@ -67,7 +67,7 @@ class CargasCamionModulo:
         self.page = page
         self.tarjetas_adaptables = tarjetas_adaptables
         self.kpis_adaptables = kpis_adaptables
-        self.vista_actual = 0          # 0 = OT por cargar · 1 = cargas de camión
+        self.vista_actual = 0          # 0 = OT por cargar · 1 = exportaciones por cargar · 2 = cargas de camión
         self.ots = []                  # wms_ot_por_cargar
         self.exps = []                 # wms_exp_por_cargar (despachos EXP cerrados esperando camión)
         self.ot = None                 # OT abierta en el detalle
@@ -110,15 +110,18 @@ class CargasCamionModulo:
         )
         self.txt_vacio_exps = ft.Text("No hay despachos de exportación cerrados esperando camión.", size=12.5,
                                       color=UI["texto_2"], visible=False)
+        # Un sub-módulo por cosa: OT por cargar y exportaciones por cargar van en pantallas separadas
         self.sub_ots = ft.Column([
-            ui_tarjeta(ft.Column([ui_tabla(self.tabla_exps, 300), self.txt_vacio_exps], spacing=8, tight=True),
-                       titulo="Exportación cerrada, esperando camión",
-                       subtitulo="Cada despacho EXP-… que se cierra en Exportación aparece aquí. Cree la carga con un clic.",
-                       icono=getattr(ft.Icons, "FLIGHT_TAKEOFF_ROUNDED", ft.Icons.LOCAL_SHIPPING_OUTLINED)),
-            ui_tarjeta(ft.Column([ui_tabla(self.tabla_ots, 420), self.txt_vacio_ots], spacing=8, tight=True),
+            ui_tarjeta(ft.Column([ui_tabla(self.tabla_ots, 520), self.txt_vacio_ots], spacing=8, tight=True),
                        titulo="OT pickeadas en Santiago, esperando camión",
                        subtitulo="Haga clic en una OT para ver sus cajas con foto y ajustarla antes de cargar",
                        icono=ft.Icons.INVENTORY_2_OUTLINED),
+        ], spacing=14, tight=True)
+        self.sub_exps = ft.Column([
+            ui_tarjeta(ft.Column([ui_tabla(self.tabla_exps, 520), self.txt_vacio_exps], spacing=8, tight=True),
+                       titulo="Exportación cerrada, esperando camión",
+                       subtitulo="Cada despacho EXP-… que se cierra en Exportación aparece aquí. Cree la carga con un clic.",
+                       icono=getattr(ft.Icons, "FLIGHT_TAKEOFF_ROUNDED", ft.Icons.LOCAL_SHIPPING_OUTLINED)),
         ], spacing=14, tight=True)
 
         # ---------------- Detalle de una OT ----------------
@@ -201,7 +204,7 @@ class CargasCamionModulo:
                 content=ft.Column([
                     ft.Row([
                         ft.IconButton(icon=ft.Icons.ARROW_BACK_ROUNDED, icon_color=UI["acento"], tooltip="Volver",
-                                      on_click=lambda e: self.sel_sub_cargas(1)),
+                                      on_click=lambda e: self.sel_sub_cargas(2)),
                         ft.Column([ft.Row([self.lbl_carga, self.chip_carga], spacing=12, wrap=True), self.lbl_carga_meta],
                                   spacing=4, tight=True, expand=True),
                         self.fila_acciones_carga,
@@ -352,7 +355,7 @@ class CargasCamionModulo:
         self.txt_vacio_exps.visible = not filas
 
     def _ir_a_carga(self, carga_id):
-        self.vista_actual = 1
+        self.vista_actual = 2
         self.abrir_carga(carga_id)
 
     def _dialogo_carga_exp(self, x: dict):
@@ -1007,9 +1010,9 @@ class CargasCamionModulo:
     # Navegación (submenú del portal)
     # ==================================================================
     def sel_sub_cargas(self, idx: int):
-        self.vista_actual = 1 if idx == 1 else 0
+        self.vista_actual = idx if idx in (0, 1, 2) else 0
         self.cargar_todo()
-        self.contenedor.content = self.sub_cargas if self.vista_actual == 1 else self.sub_ots
+        self.contenedor.content = [self.sub_ots, self.sub_exps, self.sub_cargas][self.vista_actual]
         try:
             self.page.update()
         except Exception:

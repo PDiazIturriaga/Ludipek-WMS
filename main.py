@@ -1383,9 +1383,11 @@ def main(page: ft.Page):
                 pick.sel_sub_olas,
                 [
                     ("1. Resumen Operativo", _ico("DASHBOARD_OUTLINED", "VIEW_QUILT_OUTLINED")),
-                    ("2. Crear / Liberar Olas", _ico("ALL_INBOX_OUTLINED", "CLOUD_DOWNLOAD_OUTLINED")),
-                    ("3. Seguimiento Picking / Packing", _ico("FACT_CHECK_OUTLINED", "INVENTORY_OUTLINED")),
-                    ("4. Facturación NetSuite", _ico("CENTER_FOCUS_STRONG_OUTLINED", "RECEIPT_LONG_ROUNDED")),
+                    ("2. Mesas de packing", _ico("TABLE_RESTAURANT_OUTLINED", "WORKSPACES_OUTLINED", "VIEW_MODULE_OUTLINED")),
+                    ("3. Avance por corte", _ico("SCHEDULE_ROUNDED", "TIMELAPSE_ROUNDED")),
+                    ("4. Crear / Liberar Olas", _ico("ALL_INBOX_OUTLINED", "CLOUD_DOWNLOAD_OUTLINED")),
+                    ("5. Seguimiento Picking / Packing", _ico("FACT_CHECK_OUTLINED", "INVENTORY_OUTLINED")),
+                    ("6. Facturación NetSuite", _ico("CENTER_FOCUS_STRONG_OUTLINED", "RECEIPT_LONG_ROUNDED")),
                 ],
             ),
             (
@@ -1464,8 +1466,9 @@ def main(page: ft.Page):
                 cargas.refrescar,
                 cargas.sel_sub_cargas,
                 [
-                    ("1. Por cargar y ajustes", _ico("INVENTORY_2_OUTLINED", "VIEW_IN_AR_OUTLINED")),
-                    ("2. Cargas de camión", _ico("LOCAL_SHIPPING_OUTLINED", "LOCAL_SHIPPING_ROUNDED")),
+                    ("1. OT por cargar y ajustes", _ico("INVENTORY_2_OUTLINED", "VIEW_IN_AR_OUTLINED")),
+                    ("2. Exportaciones por cargar", _ico("FLIGHT_TAKEOFF_ROUNDED", "PUBLIC_ROUNDED")),
+                    ("3. Cargas de camión", _ico("LOCAL_SHIPPING_OUTLINED", "LOCAL_SHIPPING_ROUNDED")),
                 ],
             )
         )
@@ -1493,9 +1496,14 @@ def main(page: ft.Page):
                 invgen.refrescar,
                 invgen.sel_sub,
                 [
-                    ("1. Preparación y asignación", _ico("ASSIGNMENT_IND_ROUNDED", "CHECKLIST_ROUNDED")),
-                    ("2. Avance en vivo", _ico("MONITOR_HEART_OUTLINED", "TIMELINE_ROUNDED", "SHOW_CHART_ROUNDED")),
-                    ("3. Conciliación y cierre", _ico("COMPARE_ARROWS_ROUNDED", "TASK_ALT_ROUNDED")),
+                    ("1. Preparación", _ico("CHECKLIST_ROUNDED", "LIST_ALT_ROUNDED")),
+                    ("2. Asignación por pasillo", _ico("ASSIGNMENT_IND_ROUNDED", "PERSON_ROUNDED")),
+                    ("3. Avance en vivo", _ico("MONITOR_HEART_OUTLINED", "TIMELINE_ROUNDED", "SHOW_CHART_ROUNDED")),
+                    ("4. Pasillos y reconteos", _ico("VIEW_COLUMN_OUTLINED", "REPLAY_ROUNDED")),
+                    ("5. Conteos en vivo", _ico("TABLE_ROWS_ROUNDED", "LIST_ROUNDED")),
+                    ("6. Cierre", _ico("TASK_ALT_ROUNDED", "DONE_ALL_ROUNDED")),
+                    ("7. Conciliación SKU y lote", _ico("COMPARE_ARROWS_ROUNDED", "COMPARE_ROUNDED")),
+                    ("8. Ubicaciones con diferencia", _ico("PLACE_ROUNDED", "LOCATION_ON_OUTLINED")),
                 ],
             )
         )
@@ -1559,7 +1567,12 @@ def main(page: ft.Page):
                     gestion_ot.sel_sub,
                     [
                         ("1. Crear OT (Excel)", _ico("UPLOAD_FILE_ROUNDED", "NOTE_ADD_OUTLINED")),
-                        ("2. Avance OT Concepción", _ico("MONITOR_HEART_OUTLINED", "TIMELINE_ROUNDED", "INSIGHTS_ROUNDED")),
+                        ("2. Últimas OT", _ico("LIST_ALT_ROUNDED", "FORMAT_LIST_BULLETED_ROUNDED")),
+                        ("3. Avance", _ico("MONITOR_HEART_OUTLINED", "TIMELINE_ROUNDED", "INSIGHTS_ROUNDED")),
+                        ("4. Pallets LPN", _ico("VIEW_IN_AR_OUTLINED", "INVENTORY_2_OUTLINED")),
+                        ("5. Fotos de la fecha", _ico("PHOTO_LIBRARY_OUTLINED", "PHOTO_CAMERA_OUTLINED")),
+                        ("6. Operadores y ritmo", _ico("PEOPLE_ALT_OUTLINED", "GROUPS_OUTLINED")),
+                        ("7. SKU de la OT", _ico("FORMAT_LIST_NUMBERED_ROUNDED", "LIST_ALT_ROUNDED")),
                     ],
                 )
             )
@@ -2152,7 +2165,7 @@ def main(page: ft.Page):
         # ------------------------------------------------------------------
         # INICIO: accesos recientes (reemplaza el panel izquierdo de LPN y avisos)
         # ------------------------------------------------------------------
-        ACCESOS_SUGERIDOS = [(1, 0), (2, 0), (3, 2), (5, 0)]
+        ACCESOS_SUGERIDOS = [(1, 0), (2, 0), (3, 4), (5, 0)]
         col_accesos = ft.Column(spacing=2, tight=True)
         lbl_titulo_accesos = ft.Text("Accesos rápidos", size=14, weight=ft.FontWeight.W_600, color="#F1F5F9")
 
@@ -2252,9 +2265,9 @@ def main(page: ft.Page):
 
         fila_indicadores_portal = ft.ResponsiveRow([
             tarjeta_indicador_portal(lbl_portal_recep, "Recepciones abiertas", "#38BDF8", (1, 0)),
-            tarjeta_indicador_portal(lbl_portal_picking, "OV por pickear", "#F59E0B", (3, 2)),
-            tarjeta_indicador_portal(lbl_portal_packing, "OV por empacar", "#818CF8", (3, 2)),
-            tarjeta_indicador_portal(lbl_portal_fact, "OV por facturar", "#10B981", (3, 3)),
+            tarjeta_indicador_portal(lbl_portal_picking, "OV por pickear", "#F59E0B", (3, 4)),
+            tarjeta_indicador_portal(lbl_portal_packing, "OV por empacar", "#818CF8", (3, 4)),
+            tarjeta_indicador_portal(lbl_portal_fact, "OV por facturar", "#10B981", (3, 5)),
         ], spacing=12, run_spacing=12)
 
         # ------------------------------------------------------------------
@@ -2262,7 +2275,7 @@ def main(page: ft.Page):
         # ------------------------------------------------------------------
         COLOR_SEVERIDAD = {"ALTA": "#EF4444", "MEDIA": "#F59E0B", "BAJA": "#38BDF8"}
         DESTINO_ALERTA = {
-            "OLAS": (3, 2), "INVENTARIO": (5, 0), "INVENTARIO_TAREAS": (5, 1), "ALMACENAMIENTO": (2, 0),
+            "OLAS": (3, 4), "INVENTARIO": (5, 0), "INVENTARIO_TAREAS": (5, 1), "ALMACENAMIENTO": (2, 0),
             "RUTEO": (7, 0), "MAESTRA": (6, 1), "TRASLADOS": (9, 0), "REABASTECIMIENTO": (2, 1),
         }
         col_alertas_portal = ft.Column(spacing=0, tight=True)
@@ -2645,6 +2658,10 @@ def main(page: ft.Page):
                                 tooltip="Ir al Inicio",
                                 content=ft.Row(
                                     [
+                                        *([ft.Container(
+                                            width=34, height=34, bgcolor=ft.Colors.WHITE, border_radius=6, padding=2,
+                                            content=ft.Image(src="/logo.png", width=30, height=30),
+                                        ), ft.Container(width=4)] if os.path.exists(os.path.join("assets", "logo.png")) else []),
                                         ft.Text("LUDIPEK", color=ft.Colors.WHITE, size=18, weight=ft.FontWeight.W_900),
                                         ft.Container(width=10),
                                         ft.Text("WMS Ludipek", color="#94A3B8", size=13),

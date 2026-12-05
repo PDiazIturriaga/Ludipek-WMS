@@ -1958,7 +1958,7 @@ class PickingModulo:
             nonlocal filtro_corte_activo
             filtro_corte_activo = corte_sel
             dd_filtro_corte.value = corte_sel
-            self.sel_sub_olas(2)
+            self.sel_sub_olas(4)      # 5. Seguimiento picking / packing
 
         def aplicar_filtro_corte_rapido(corte_sel: str):
             cambiar_filtro_estado_interno(corte_sel)
@@ -2317,7 +2317,7 @@ class PickingModulo:
 
         txt_vacio_seguimiento = vacio("No hay órdenes con estos filtros.")
         txt_vacio_facturacion = vacio("No hay órdenes empacadas pendientes de facturar.")
-        txt_vacio_prev = vacio("Extraiga órdenes desde NetSuite o suba el Excel de traslado para verlas aquí.")
+        txt_vacio_prev = vacio("Extraiga órdenes desde NetSuite para verlas aquí. Las OT de traslado se crean en Gestión de OT.")
         txt_vacio_prev.visible = True
 
         # ---------- 1. RESUMEN ----------
@@ -2475,7 +2475,10 @@ class PickingModulo:
             icono=ft.Icons.SCHEDULE_ROUNDED,
             acciones=[leyenda_etapas],
         )
-        subvista_resumen = ft.Column([alerta_faltantes, fila_kpis_resumen, tarjeta_mesas, tarjeta_cortes], spacing=12)
+        # Cada sub-módulo muestra una sola cosa: resumen (alertas + indicadores), mesas de packing y avance por corte
+        subvista_resumen = ft.Column([alerta_faltantes, fila_kpis_resumen], spacing=12)
+        subvista_mesas = ft.Column([tarjeta_mesas], spacing=12)
+        subvista_cortes = ft.Column([tarjeta_cortes], spacing=12)
 
         # ---------- 2. CREAR / LIBERAR OLAS ----------
         tarjeta_origen = ui_tarjeta(
@@ -2584,6 +2587,8 @@ class PickingModulo:
         )
         self.contenedor = contenedor_subvista_olas
         self.sub_resumen = subvista_resumen
+        self.sub_mesas = subvista_mesas
+        self.sub_cortes = subvista_cortes
         self.sub_extraccion = subvista_extraccion
         self.sub_seguimiento = subvista_seguimiento
         self.sub_facturacion = subvista_facturacion
@@ -2591,6 +2596,8 @@ class PickingModulo:
         self.subtitulo_pagina = subtitulo_pagina
         self.acciones_pagina = acciones_pagina
         self._acciones_por_pagina = [
+            [btn_dia_resumen, btn_limpiar_dia_resumen, btn_actualizar],
+            [btn_zebra, btn_actualizar],
             [btn_dia_resumen, btn_limpiar_dia_resumen, btn_actualizar],
             [btn_actualizar],
             [menu_exportar_seguimiento, btn_zebra, btn_actualizar],
@@ -2606,15 +2613,17 @@ class PickingModulo:
         self.cargar_monitor_packing_dual_func(e)
 
     def sel_sub_olas(self, idx: int):
-        idx_ok = idx if 0 <= idx <= 3 else 0
-        vistas = [self.sub_resumen, self.sub_extraccion, self.sub_seguimiento, self.sub_facturacion]
+        idx_ok = idx if 0 <= idx <= 5 else 0
+        vistas = [self.sub_resumen, self.sub_mesas, self.sub_cortes, self.sub_extraccion, self.sub_seguimiento, self.sub_facturacion]
         titulos = [
-            ("Resumen operativo", "Estado de las órdenes por etapa y corte horario."),
+            ("Resumen operativo", "Alertas e indicadores de las órdenes por etapa."),
+            ("Mesas de packing", "Qué orden tiene cada mesa. Toque una mesa para ver el detalle."),
+            ("Avance por corte horario", "Cuánto falta de cada corte. Toque una OV o la flecha para abrir el corte en Seguimiento."),
             ("Crear y liberar olas", "Traiga las órdenes de NetSuite o del Excel de traslado y libérelas a los terminales RF."),
             ("Seguimiento picking / packing", "Busque una OV u OT y vea en qué etapa está."),
             ("Facturación NetSuite", "Órdenes empacadas: descargue el Excel para NetSuite y confirme la facturación."),
         ]
-        if idx_ok != 1:
+        if idx_ok != 3:
             for chk in self._checks_liberacion.values():
                 try:
                     chk.value = False

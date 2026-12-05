@@ -117,12 +117,16 @@ class InventarioGeneralModulo:
         self.dd_asig_tipo.value = "TODOS"
         self.txt_asig_pasillos = ft.TextField(label="Pasillos (ej. A, B, C)", dense=True, width=220, bgcolor=UI["input"],
                                               border_color=UI["borde"], text_style=ft.TextStyle(size=12, color=UI["texto"]))
+        # Un sub-módulo por cosa (8 pantallas): pasos · asignación · avance · pasillos y reconteos · conteos en vivo ·
+        # cierre · conciliación por SKU · ubicaciones con diferencia
         self.vista_prep = ft.Column([
             ui_tarjeta(ft.Column([
                 self.lbl_pasos,
                 ft.Row([self.btn_foto_wms, self.btn_foto_ns, self.btn_anular], spacing=10, wrap=True),
             ], spacing=12), titulo="Pasos", icono=_ic("CHECKLIST_ROUNDED", "LIST_ALT_ROUNDED"),
                 subtitulo="1) Procesar pendientes y detener la bodega · 2) Fotografiar WMS y NetSuite · 3) Asignar pasillos · 4) Contar"),
+        ], spacing=12)
+        self.vista_asig = ft.Column([
             ui_tarjeta(ft.Column([
                 ft.Row([self.txt_asig_pasillos, self.dd_asig_tipo, self.dd_asig_usuario,
                         ui_boton("Asignar", ft.Icons.PERSON_ADD_ALT_1_ROUNDED, self._asignar_masivo)], spacing=10, wrap=True),
@@ -157,6 +161,8 @@ class InventarioGeneralModulo:
             ], spacing=12, run_spacing=12),
             self.barra,
             ui_tarjeta(ui_tabla(self.t_usr, 300), titulo="Avance por usuario", icono=_ic("GROUPS_ROUNDED", "PEOPLE_ROUNDED")),
+        ], spacing=12)
+        self.vista_pasillos = ft.Column([
             ft.ResponsiveRow([
                 ui_tarjeta(ui_tabla(self.t_pas, 360, encabezado_fijo=True), titulo="Avance por pasillo",
                            icono=_ic("VIEW_COLUMN_OUTLINED", "GRID_VIEW_ROUNDED"), col={"xs": 12, "xl": 7}),
@@ -164,7 +170,9 @@ class InventarioGeneralModulo:
                            subtitulo="Los hace otro usuario. Sin asignar: elija a quién.",
                            icono=_ic("REPLAY_ROUNDED", "REFRESH_ROUNDED"), col={"xs": 12, "xl": 5}),
             ], spacing=12, run_spacing=12),
-            ui_tarjeta(ui_tabla(self.t_ult, 460, encabezado_fijo=True), titulo="Conteos en vivo",
+        ], spacing=12)
+        self.vista_conteos = ft.Column([
+            ui_tarjeta(ui_tabla(self.t_ult, 520, encabezado_fijo=True), titulo="Conteos en vivo",
                        subtitulo="Últimos 300 conteos. Clic en una fila para ver el sistema vs cada conteo.",
                        icono=_ic("TABLE_ROWS_ROUNDED", "LIST_ROUNDED")),
         ], spacing=12)
@@ -197,10 +205,14 @@ class InventarioGeneralModulo:
                 self.btn_ajustar, self.btn_cerrar,
             ], spacing=10, wrap=True), titulo="Cierre", icono=_ic("TASK_ALT_ROUNDED", "DONE_ALL_ROUNDED"),
                 subtitulo="1) Todas las ubicaciones cerradas · 2) Aplicar ajustes al WMS · 3) Cargar el CSV en NetSuite · 4) Cerrar"),
-            ui_tarjeta(ft.Column([self.dd_filtro_conc, ui_tabla(self.t_conc, 460, encabezado_fijo=True)], spacing=10),
+        ], spacing=12)
+        self.vista_conc_sku = ft.Column([
+            ui_tarjeta(ft.Column([self.dd_filtro_conc, ui_tabla(self.t_conc, 520, encabezado_fijo=True)], spacing=10),
                        titulo="Conciliación por SKU y lote: físico vs WMS vs NetSuite",
                        icono=_ic("COMPARE_ARROWS_ROUNDED", "COMPARE_ROUNDED")),
-            ui_tarjeta(ui_tabla(self.t_ubic_dif, 360, encabezado_fijo=True), titulo="Ubicaciones con diferencia confirmada",
+        ], spacing=12)
+        self.vista_conc_ubic = ft.Column([
+            ui_tarjeta(ui_tabla(self.t_ubic_dif, 520, encabezado_fijo=True), titulo="Ubicaciones con diferencia confirmada",
                        subtitulo="Clic para ver el detalle de cada conteo.", icono=_ic("PLACE_ROUNDED", "LOCATION_ON_OUTLINED")),
         ], spacing=12)
 
@@ -266,17 +278,25 @@ class InventarioGeneralModulo:
     # ==================================================================
     # navegación
     # ==================================================================
+    # sub-módulo → grupo de datos: 0 preparación · 1 tablero en vivo · 2 conciliación
+    GRUPO_SUB = (0, 0, 1, 1, 1, 2, 2, 2)
+
+    @property
+    def _grupo(self) -> int:
+        return self.GRUPO_SUB[self._sub] if 0 <= self._sub < len(self.GRUPO_SUB) else 0
+
     def sel_sub(self, idx: int):
-        self._sub = idx if idx in (0, 1, 2) else 0
-        self.contenedor.content = [self.vista_prep, self.vista_vivo, self.vista_conc][self._sub]
+        self._sub = idx if 0 <= idx < len(self.GRUPO_SUB) else 0
+        self.contenedor.content = [self.vista_prep, self.vista_asig, self.vista_vivo, self.vista_pasillos, self.vista_conteos,
+                                   self.vista_conc, self.vista_conc_sku, self.vista_conc_ubic][self._sub]
         self.refrescar()
-        self._set_vivo(self._sub == 1 and bool(self.sw_vivo.value))
+        self._set_vivo(self._grupo == 1 and bool(self.sw_vivo.value))
 
     def refrescar(self, e=None):
         self._cargar_eventos()
-        if self._sub == 0:
+        if self._grupo == 0:
             self._cargar_preparacion()
-        elif self._sub == 1:
+        elif self._grupo == 1:
             self._cargar_tablero()
         else:
             self._cargar_conciliacion()
@@ -290,7 +310,7 @@ class InventarioGeneralModulo:
                     time.sleep(10)
                     if not self._vivo:
                         break
-                    if self._sub != 1 or self.contenedor.content is not self.vista_vivo:
+                    if self._grupo != 1 or not any(self.contenedor.content is v for v in (self.vista_vivo, self.vista_pasillos, self.vista_conteos)):
                         continue
                     try:
                         self._cargar_tablero()
