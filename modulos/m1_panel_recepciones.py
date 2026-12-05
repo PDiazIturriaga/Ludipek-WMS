@@ -144,7 +144,8 @@ class PanelRecepciones:
         self.txt_vacio_rec = _t("No hay recepciones en los últimos 30 días.", 12.5, UI["texto_2"])
         self.txt_vacio_esp = _t("No hay nada esperado pendiente.", 12.5, UI["texto_2"])
 
-        self.vista = ft.Column([
+        # Cabecera común (acciones + indicadores) y una tabla por sub-módulo: recibido / esperado
+        self.cabecera = ft.Column([
             ft.Container(
                 padding=14, border_radius=10, bgcolor=UI["card"], border=ft.Border.all(1, UI["borde"]),
                 content=ft.Row([
@@ -165,15 +166,21 @@ class PanelRecepciones:
                 ui_kpi(self.k_esp, "Esperado sin recibir", ft.Icons.SCHEDULE_ROUNDED, UI["primario"], self.k_esp_det),
             ], spacing=12, run_spacing=12),
             self.lbl_dest,
-            ui_tarjeta(ft.Column([ui_tabla(self.tabla_rec, 440), self.txt_vacio_rec], spacing=8, tight=True),
-                       titulo="Recibido físicamente",
-                       subtitulo="«Cargada a NetSuite» se revisa sola: ¿la OC ya tiene su recepción de artículos en NetSuite?",
-                       icono=ft.Icons.INVENTORY_2_OUTLINED),
-            ui_tarjeta(ft.Column([ui_tabla(self.tabla_esp, 400), self.txt_vacio_esp], spacing=8, tight=True),
-                       titulo="Esperado y todavía no recepcionado",
-                       subtitulo="Citas de contenedores, OC/PL cargados en el WMS y OC pendientes en NetSuite",
-                       icono=ft.Icons.SCHEDULE_ROUNDED),
         ], spacing=14, tight=True)
+        self.cuerpo_recibido = ui_tarjeta(ft.Column([ui_tabla(self.tabla_rec, 520), self.txt_vacio_rec], spacing=8, tight=True),
+                                          titulo="Recibido físicamente",
+                                          subtitulo="«Cargada a NetSuite» se revisa sola: ¿la OC ya tiene su recepción de artículos en NetSuite?",
+                                          icono=ft.Icons.INVENTORY_2_OUTLINED)
+        self.cuerpo_esperado = ui_tarjeta(ft.Column([ui_tabla(self.tabla_esp, 520), self.txt_vacio_esp], spacing=8, tight=True),
+                                          titulo="Esperado y todavía no recepcionado",
+                                          subtitulo="Citas de contenedores, OC/PL cargados en el WMS y OC pendientes en NetSuite",
+                                          icono=ft.Icons.SCHEDULE_ROUNDED)
+        self.cuerpo = ft.Container(content=self.cuerpo_recibido)
+        self.vista = ft.Column([self.cabecera, self.cuerpo], spacing=14, tight=True)
+
+    def mostrar(self, cual: str):
+        """Sub-módulo visible: 'recibido' o 'esperado'."""
+        self.cuerpo.content = self.cuerpo_esperado if cual == "esperado" else self.cuerpo_recibido
 
     # ==================================================================
     def _notificar(self, t, c="#0284C7"):

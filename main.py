@@ -1425,8 +1425,10 @@ def main(page: ft.Page):
                 mae.cargar_maestra_skus,
                 mae.sel_sub_maestra,
                 [
-                    ("1. Usuarios y Accesos (PC / RF)", _ico("CENTER_FOCUS_STRONG_OUTLINED", "MANAGE_ACCOUNTS_ROUNDED")),
-                    ("2. Catálogo Maestro y Enrolamiento", _ico("INVENTORY_2_OUTLINED", "INVENTORY_2_ROUNDED")),
+                    ("1. Usuarios", _ico("GROUPS_OUTLINED", "MANAGE_ACCOUNTS_ROUNDED")),
+                    ("2. Crear / editar usuario", _ico("MANAGE_ACCOUNTS_ROUNDED", "PERSON_ADD_ALT_1_ROUNDED")),
+                    ("3. Catálogo de SKU", _ico("INVENTORY_2_OUTLINED", "INVENTORY_2_ROUNDED")),
+                    ("4. Crear / editar SKU", _ico("EDIT_NOTE_ROUNDED", "EDIT_OUTLINED")),
                 ],
             ),
             (
@@ -1449,10 +1451,11 @@ def main(page: ft.Page):
                 None,
                 imp.sel_sub_imp,
                 [
-                    ("1. Imprimir LPN", _ico("QR_CODE_SCANNER_OUTLINED", "QR_CODE_2_ROUNDED")),
-                    ("2. Ubicación / Tótem", _ico("CROP_FREE_OUTLINED", "CROP_FREE", "LOCATION_ON_OUTLINED")),
-                    ("3. Etiquetas Cencosud", _ico("INVENTORY_2_OUTLINED", "LOCAL_MALL_OUTLINED")),
-                    ("4. Etiquetas Mercado Libre", _ico("ALL_INBOX_OUTLINED", "LOCAL_SHIPPING_OUTLINED")),
+                    ("1. Etiquetas LPN nuevas", _ico("QR_CODE_SCANNER_OUTLINED", "QR_CODE_2_ROUNDED")),
+                    ("2. Reimprimir pallet recibido", _ico("PRINT_OUTLINED", "QR_CODE_2_ROUNDED")),
+                    ("3. Ubicación / Tótem", _ico("CROP_FREE_OUTLINED", "CROP_FREE", "LOCATION_ON_OUTLINED")),
+                    ("4. Etiquetas Cencosud", _ico("INVENTORY_2_OUTLINED", "LOCAL_MALL_OUTLINED")),
+                    ("5. Etiquetas Mercado Libre", _ico("ALL_INBOX_OUTLINED", "LOCAL_SHIPPING_OUTLINED")),
                 ],
             ),
         ]
@@ -1534,7 +1537,10 @@ def main(page: ft.Page):
                 llegadas.sel_sub,
                 [
                     ("1. Calendario de llegadas", _ico("CALENDAR_MONTH_OUTLINED", "EVENT_NOTE_OUTLINED")),
-                    ("2. Agenda y reportes", _ico("MOVE_TO_INBOX_ROUNDED", "EVENT_AVAILABLE_OUTLINED")),
+                    ("2. PL por agendar", _ico("PENDING_ACTIONS_ROUNDED", "EVENT_NOTE_OUTLINED")),
+                    ("3. Contenedores del mes", _ico("VIEW_LIST_ROUNDED", "LIST_ALT_ROUNDED")),
+                    ("4. Recibido y reportes", _ico("MOVE_TO_INBOX_ROUNDED", "INVENTORY_2_OUTLINED")),
+                    ("5. Esperado sin recibir", _ico("SCHEDULE_ROUNDED", "EVENT_AVAILABLE_OUTLINED")),
                 ],
             )
         )
@@ -1550,8 +1556,13 @@ def main(page: ft.Page):
                 inv_ccp.sel_sub,
                 [
                     ("1. Preparación", _ico("CHECKLIST_ROUNDED", "LIST_ALT_ROUNDED")),
-                    ("2. Avance", _ico("MONITOR_HEART_OUTLINED", "SHOW_CHART_ROUNDED")),
-                    ("3. Conciliación y cierre", _ico("TASK_ALT_ROUNDED", "COMPARE_ARROWS_ROUNDED")),
+                    ("2. Asignación", _ico("ASSIGNMENT_IND_ROUNDED", "PERSON_ROUNDED")),
+                    ("3. Avance", _ico("MONITOR_HEART_OUTLINED", "SHOW_CHART_ROUNDED")),
+                    ("4. Por pasillo", _ico("VIEW_COLUMN_OUTLINED", "GRID_VIEW_ROUNDED")),
+                    ("5. Reconteos", _ico("REPLAY_ROUNDED", "REFRESH_ROUNDED")),
+                    ("6. Conteos en vivo", _ico("BOLT_ROUNDED", "TABLE_ROWS_ROUNDED")),
+                    ("7. Conciliación", _ico("COMPARE_ARROWS_ROUNDED", "COMPARE_ROUNDED")),
+                    ("8. Cierre", _ico("TASK_ALT_ROUNDED", "DONE_ALL_ROUNDED")),
                 ],
             )
         )
@@ -1962,6 +1973,9 @@ def main(page: ft.Page):
                 ocultar_cargando()
                 page.update()
 
+        # Un módulo puede cambiar su propia pestaña (ej. "Editar" en una lista abre el formulario) y la barra lo refleja
+        page._wms_ir_sub = lambda s: activar_modulo_principal(indice_modulo_activo, s) if indice_modulo_activo >= 0 else None
+
         def volver_al_home(e=None):
             nonlocal indice_modulo_activo
             cerrar_superficies_transitorias(page)
@@ -2276,7 +2290,7 @@ def main(page: ft.Page):
         COLOR_SEVERIDAD = {"ALTA": "#EF4444", "MEDIA": "#F59E0B", "BAJA": "#38BDF8"}
         DESTINO_ALERTA = {
             "OLAS": (3, 4), "INVENTARIO": (5, 0), "INVENTARIO_TAREAS": (5, 1), "ALMACENAMIENTO": (2, 0),
-            "RUTEO": (7, 0), "MAESTRA": (6, 1), "TRASLADOS": (9, 0), "REABASTECIMIENTO": (2, 1),
+            "RUTEO": (7, 0), "MAESTRA": (6, 2), "TRASLADOS": (9, 0), "REABASTECIMIENTO": (2, 1),
         }
         col_alertas_portal = ft.Column(spacing=0, tight=True)
         lbl_resumen_alertas = ft.Text("", size=12, color="#94A3B8")

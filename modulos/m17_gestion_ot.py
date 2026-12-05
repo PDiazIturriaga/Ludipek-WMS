@@ -72,7 +72,7 @@ class GestionOtModulo:
             titulo="Crear OT de traslado a Concepción", icono=_ic("NOTE_ADD_OUTLINED", "UPLOAD_FILE_ROUNDED"),
         )
         self.sub_lista = ui_tarjeta(ui_tabla(self.tabla_ots, 520), titulo="Últimas OT de traslado",
-                                    subtitulo="El detalle de cada OT está en los sub-módulos Avance, Pallets, Fotos, Operadores y SKU",
+                                    subtitulo="Clic en una OT para ver su avance (pallets, fotos, operadores y SKU en las pestañas siguientes)",
                                     icono=_ic("LIST_ALT_ROUNDED"))
 
         self.contenedor = ft.Container(content=self.sub_crear)
@@ -137,7 +137,7 @@ class GestionOtModulo:
         for x in lista:
             ped, pk = _n(x.get("pedido")), _n(x.get("pickeado"))
             pct = min(pk / ped, 1) if ped else 0
-            filas.append(ft.DataRow(cells=[
+            filas.append(ft.DataRow(on_select_change=lambda e, oid=x.get("id"): self._ver_avance(oid), cells=[
                 _celda(x.get("numero_ov"), UI["acento"], ft.FontWeight.W_700),
                 _celda(x.get("estado_ns") or "", UI["alerta"] if x.get("en_picking") else UI["texto_2"]),
                 _celda(_miles(ped)),
@@ -151,6 +151,17 @@ class GestionOtModulo:
                        UI["texto_3"]),
             ]))
         self.tabla_ots.rows = filas
+
+    def _ver_avance(self, orden_id):
+        """Clic en una OT de la lista: abre su avance (pestaña 3) con esa OT elegida."""
+        if not orden_id:
+            return
+        self.avance.orden_id = orden_id
+        ir = getattr(self.page, "_wms_ir_sub", None)
+        if ir:
+            ir(2)
+        else:
+            self.sel_sub(2)
 
     def _subir_excel(self, e=None):
         self.page.run_task(self.avance._elegir_archivo, ["xlsx", "xls"], self._previsualizar)

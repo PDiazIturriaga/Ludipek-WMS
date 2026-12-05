@@ -1127,6 +1127,24 @@ class MaestraModulo:
             except Exception as ex:
                 notificar(f"Error exportando Maestra: {ex}", "#B91C1C")
 
+        def ir_a_sub(idx: int):
+            ir = getattr(page, "_wms_ir_sub", None)
+            if ir:
+                ir(idx)
+            else:
+                cambiar_subvista_admin(idx)
+
+        _cargar_usuario_en_formulario_base = cargar_usuario_en_formulario
+        _cargar_sku_en_formulario_base = cargar_sku_en_formulario
+
+        def cargar_usuario_en_formulario(row_u: dict):
+            _cargar_usuario_en_formulario_base(row_u)
+            ir_a_sub(1)
+
+        def cargar_sku_en_formulario(info_s: dict):
+            _cargar_sku_en_formulario_base(info_s)
+            ir_a_sub(3)
+
         # =========================================================================
         # SECCIÓN C: VISTAS DEL MÓDULO (ADMINISTRACIÓN USUARIOS vs MAESTRA SKU)
         # =========================================================================
@@ -1197,6 +1215,11 @@ class MaestraModulo:
                     spacing=10,
                     vertical_alignment=ft.CrossAxisAlignment.START,
                 ),
+            ],
+            spacing=10,
+        )
+        vista_lista_skus = ft.Column(
+            [
                 tarjeta_dark(
                     ft.Column(
                         [
@@ -1338,6 +1361,11 @@ class MaestraModulo:
                     spacing=10,
                     vertical_alignment=ft.CrossAxisAlignment.START,
                 ),
+            ],
+            spacing=10,
+        )
+        vista_lista_usuarios = ft.Column(
+            [
                 tarjeta_dark(
                     ft.Column(
                         [
@@ -1359,63 +1387,24 @@ class MaestraModulo:
             spacing=10,
         )
 
-        contenedor_subvista = ft.Container(content=vista_admin_usuarios)
-
-        btn_tab_usuarios = ft.Container(
-            padding=ft.Padding.symmetric(horizontal=14, vertical=8),
-            bgcolor=ACCENT_TEAL, border_radius=6, border=ft.Border.all(1.5, ACCENT_CYAN), ink=True,
-            content=ft.Row([ft.Icon(ft.Icons.MANAGE_ACCOUNTS_ROUNDED, color=TEXT_WHITE, size=16), ft.Text("1. ADMINISTRACIÓN DE USUARIOS Y ACCESOS (PC / RF)", size=11, weight=ft.FontWeight.BOLD, color=TEXT_WHITE)], spacing=6),
-        )
-        btn_tab_maestra = ft.Container(
-            padding=ft.Padding.symmetric(horizontal=14, vertical=8),
-            bgcolor="#181E20", border_radius=6, border=ft.Border.all(1, BORDER_COLOR), ink=True,
-            content=ft.Row([ft.Icon(ft.Icons.INVENTORY_2_OUTLINED, color=ACCENT_CYAN, size=16), ft.Text("2. MAESTRA INTEGRAL DE SKUs (PESO, MÚLTIPLOS, EAN)", size=11, weight=ft.FontWeight.BOLD, color=TEXT_MUTED)], spacing=6),
-        )
+        contenedor_subvista = ft.Container(content=vista_lista_usuarios)
 
         def cambiar_subvista_admin(idx: int):
+            """0 usuarios · 1 crear/editar usuario · 2 catálogo de SKU · 3 crear/editar SKU"""
             nonlocal subvista_activa_idx
-            idx_limpio = 0 if idx == 0 else 1
+            idx_limpio = idx if idx in (0, 1, 2, 3) else 0
             subvista_activa_idx = idx_limpio
-            contenedor_subvista.content = [vista_admin_usuarios, vista_maestra_skus][idx_limpio]
-
-            for i_b, b_ctrl in [(0, btn_tab_usuarios), (1, btn_tab_maestra)]:
-                activo = (i_b == idx_limpio)
-                b_ctrl.bgcolor = ACCENT_TEAL if activo else "#181E20"
-                b_ctrl.border = ft.Border.all(1.5 if activo else 1, ACCENT_CYAN if activo else BORDER_COLOR)
-                b_ctrl.content.controls[1].color = TEXT_WHITE if activo else TEXT_MUTED
+            contenedor_subvista.content = [vista_lista_usuarios, vista_admin_usuarios,
+                                           vista_lista_skus, vista_maestra_skus][idx_limpio]
             page.update()
-
-        btn_tab_usuarios.on_click = lambda e: cambiar_subvista_admin(0)
-        btn_tab_maestra.on_click = lambda e: cambiar_subvista_admin(1)
 
         def recargar_todo_admin_maestra(e=None):
             cargar_usuarios_supabase()
             cargar_maestra_skus()
 
-        barra_titulo = ft.Container(
-            padding=ft.Padding.symmetric(horizontal=16, vertical=10), bgcolor="#222A2C", border_radius=8, border=ft.Border.all(1, BORDER_COLOR),
-            content=ft.Row(
-                [
-                    ft.Row(
-                        [
-                            ft.Icon(ft.Icons.ADMIN_PANEL_SETTINGS_OUTLINED, color=ACCENT_CYAN, size=22),
-                            ft.Text("ADMINISTRACIÓN DE SISTEMA, PERMISOS (PC/RF) & MAESTRA DE SKUs", size=14, weight=ft.FontWeight.W_900, color=TEXT_WHITE),
-                        ],
-                        spacing=8,
-                    ),
-                    ft.Row(
-                        [
-                            btn_tab_usuarios,
-                            btn_tab_maestra,
-                            ft.IconButton(icon=ft.Icons.SYNC_ROUNDED, icon_color=ACCENT_CYAN, tooltip="Sincronizar Usuarios y Maestra", on_click=recargar_todo_admin_maestra),
-                        ],
-                        spacing=8,
-                        wrap=True,
-                    ),
-                ],
-                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                wrap=True,
-            ),
+        barra_titulo = ft.Row(
+            [ui_boton("Actualizar usuarios y maestra", ft.Icons.SYNC_ROUNDED, recargar_todo_admin_maestra, "secundario")],
+            alignment=ft.MainAxisAlignment.END,
         )
 
         col_principal = ft.Column([barra_titulo, contenedor_subvista], spacing=10, scroll=ft.ScrollMode.AUTO, expand=True)

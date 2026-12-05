@@ -151,8 +151,13 @@ class ImpresionModulo(PanelesLpnCencosud):
             )
         )
 
+        # Un sub-módulo por cosa: etiquetas LPN nuevas / reimprimir la etiqueta de un pallet recibido
         self.sub_lpn = ft.Column(
-            [self._construir_panel_lpn_nuevos(), self.sub_lpn_reimpresion],
+            [self._construir_panel_lpn_nuevos()],
+            spacing=10, scroll=ft.ScrollMode.AUTO, expand=True,
+        )
+        self.sub_lpn_reimp = ft.Column(
+            [self.sub_lpn_reimpresion],
             spacing=10, scroll=ft.ScrollMode.AUTO, expand=True,
         )
 
@@ -711,6 +716,7 @@ class ImpresionModulo(PanelesLpnCencosud):
     def sel_sub_imp(self, idx: int):
         vistas = [
             self.sub_lpn,
+            self.sub_lpn_reimp,
             self.sub_ubicaciones,
             self.sub_retail,
             self.sub_meli,
@@ -720,10 +726,10 @@ class ImpresionModulo(PanelesLpnCencosud):
         try:
             if indice == 0:
                 self._cargar_estado_lpn()
-            elif indice == 2:
+            elif indice == 3:
                 self._cargar_estado_cencosud()
         except Exception as ex:
             print(f"[WARN] Centro de impresión: {ex}")
-        if indice == 1 and self.cont_ubicaciones.content is self.panel_stgo and not self.ubic_stgo:
+        if indice == 2 and self.cont_ubicaciones.content is self.panel_stgo and not self.ubic_stgo:
             self._cargar_ubicaciones_stgo()
         self.page.update()

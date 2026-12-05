@@ -175,7 +175,8 @@ class LlegadasModulo:
         self.txt_vacio = _t("No hay contenedores agendados este mes. Use «Agendar contenedores».", 12.5, UI["texto_2"])
         leyenda = ft.Row([_chip(t, c) for c, t in ESTADOS.values()], spacing=8, wrap=True)
 
-        self.vista_calendario = ft.Column([
+        # Cabecera común (mes, acciones e indicadores) y un cuerpo por sub-módulo: calendario / PL por agendar / del mes
+        self.cabecera_cal = ft.Column([
             ft.Container(
                 padding=14, border_radius=10, bgcolor=UI["card"], border=ft.Border.all(1, UI["borde"]),
                 content=ft.Row([
@@ -202,36 +203,41 @@ class LlegadasModulo:
                 ui_kpi(self.k_atr, "Atrasados", ft.Icons.REPORT_PROBLEM_OUTLINED, ESTADOS["ATRASADO"][0], self.k_atr_d),
                 ui_kpi(self.k_mes, "Contenedores del mes", ft.Icons.CALENDAR_MONTH_OUTLINED, UI["acento"], self.k_mes_d),
             ], spacing=12, run_spacing=12),
-            ui_tarjeta(ft.Column([ui_tabla(self.tabla_pa, 300), self.txt_vacio_pa], spacing=8, tight=True),
-                       titulo="1 · PL informados por agendar",
+        ], spacing=14, tight=True)
+        self.cuerpo_pa = ui_tarjeta(ft.Column([ui_tabla(self.tabla_pa, 520), self.txt_vacio_pa], spacing=8, tight=True),
+                       titulo="PL informados por agendar",
                        subtitulo="Ricci informa el PL antes de la liberación: se carga aquí con «Cargar PL». Cuando Marco da la "
                                  "hora, «Agendar» (o pegue su correo en «Agenda de Marco»).",
-                       icono=ft.Icons.PENDING_ACTIONS_ROUNDED),
-            ui_tarjeta(ft.Column([leyenda, self.grilla], spacing=10, tight=True), titulo="2 · Calendario de llegada de contenedores",
+                       icono=ft.Icons.PENDING_ACTIONS_ROUNDED)
+        self.cuerpo_cal = ui_tarjeta(ft.Column([leyenda, self.grilla], spacing=10, tight=True), titulo="Calendario de llegada de contenedores",
                        subtitulo="Agendados en su día de cita; los recepcionados, en el día que el WMS escaneó el primer pallet. "
                                  "Clic en un contenedor para ver su OC, la línea de tiempo y el PL contra lo recibido.",
-                       icono=ft.Icons.CALENDAR_MONTH_OUTLINED),
-            ui_tarjeta(ft.Column([ui_tabla(self.tabla, 420), self.txt_vacio], spacing=8, tight=True),
-                       titulo="Contenedores del mes", icono=ft.Icons.VIEW_LIST_ROUNDED),
-        ], spacing=14, tight=True)
+                       icono=ft.Icons.CALENDAR_MONTH_OUTLINED)
+        self.cuerpo_mes = ui_tarjeta(ft.Column([ui_tabla(self.tabla, 520), self.txt_vacio], spacing=8, tight=True),
+                                     titulo="Contenedores del mes", icono=ft.Icons.VIEW_LIST_ROUNDED)
+        self.cuerpo_llegadas = ft.Container(content=self.cuerpo_cal)
+        self.vista_calendario = ft.Column([self.cabecera_cal, self.cuerpo_llegadas], spacing=14, tight=True)
 
         self.contenedor = ft.Container(content=self.vista_calendario)
         self.vista = ft.Container(padding=14, bgcolor=UI["bg"], expand=True,
                                   content=ft.Column([self.contenedor], spacing=12, scroll=ft.ScrollMode.AUTO, expand=True))
 
     # ================================================================== navegación
+    # Sub-módulos: 0 calendario · 1 PL por agendar · 2 contenedores del mes · 3 recibido · 4 esperado sin recibir
     def sel_sub(self, idx: int):
-        self._sub = idx if idx in (0, 1) else 0
-        if self._sub == 1 and self.panel_recepciones is not None:
+        self._sub = idx if idx in (0, 1, 2, 3, 4) else 0
+        if self._sub >= 3 and self.panel_recepciones is not None:
+            self.panel_recepciones.mostrar("esperado" if self._sub == 4 else "recibido")
             self.contenedor.content = self.panel_recepciones.vista
             self.panel_recepciones.refrescar()
         else:
-            self._sub = 0
+            self._sub = min(self._sub, 2)
+            self.cuerpo_llegadas.content = [self.cuerpo_cal, self.cuerpo_pa, self.cuerpo_mes][self._sub]
             self.contenedor.content = self.vista_calendario
             self.refrescar()
 
     def refrescar(self, e=None):
-        if self._sub == 1 and self.panel_recepciones is not None:
+        if self._sub >= 3 and self.panel_recepciones is not None:
             self.panel_recepciones.refrescar()
             return
         ini, fin = self._rango_mes()
@@ -247,7 +253,7 @@ class LlegadasModulo:
         self._pintar()
 
     def _refrescar_si_visible(self):
-        if self._sub == 0:
+        if self._sub <= 2:
             self.refrescar()
 
     def _rango_mes(self):

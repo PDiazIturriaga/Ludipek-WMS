@@ -182,14 +182,18 @@ class InventarioSede:
             [ft.DropdownOption(key=k, text=t) for k, t in TIPOS]
         self.dd_asig_tipo.value = "TODOS"
         self.txt_asig_pasillos = self._campo("Pasillos o zonas (A, B, PISO)", "", 230)
+        # Un sub-módulo por cosa (8 pantallas): preparación · asignación · avance · por pasillo · reconteos ·
+        # conteos en vivo · conciliación · cierre
         self.vista_prep = ft.Column([
             ui_tarjeta(self.col_pasos, titulo="Preparación", icono=_ic("CHECKLIST_ROUNDED", "LIST_ALT_ROUNDED"),
                        subtitulo="En orden. Cada paso muestra lo que falta."),
+        ], spacing=12)
+        self.vista_asig = ft.Column([
             ui_tarjeta(ft.Column([
                 ft.Row([self.txt_asig_pasillos, self.dd_asig_tipo, self.dd_asig_usuario,
                         ui_boton("Asignar", ft.Icons.PERSON_ADD_ALT_1_ROUNDED, self._asignar_masivo, "secundario")],
                        spacing=8, wrap=True),
-                ui_tabla(self.t_asig, 380, encabezado_fijo=True)], spacing=12),
+                ui_tabla(self.t_asig, 520, encabezado_fijo=True)], spacing=12),
                 titulo="Asignación", icono=_ic("ASSIGNMENT_IND_ROUNDED", "PERSON_ROUNDED"),
                 subtitulo="Un contador por pasillo o zona: nadie se cruza. Se puede cambiar durante el conteo."),
         ], spacing=12)
@@ -203,25 +207,37 @@ class InventarioSede:
         self.lbl_hora = _t("", 11, UI["texto_3"])
         self.t_pas = self._tabla(["Pasillo / zona", "Contador", "Contadas", "Avance", "Reconteos", "Ritmo (ubic/h)", "Último"], (2, 4, 5))
         self.t_rec = self._tabla(["ID conteo", "Ubicación", "Ronda", "Motivo", "Ya contaron", "Recuenta"])
-        self.card_rec = ui_tarjeta(ui_tabla(self.t_rec, 240, encabezado_fijo=True), titulo="Reconteos pendientes",
+        self.card_rec = ui_tarjeta(ui_tabla(self.t_rec, 520, encabezado_fijo=True), titulo="Reconteos pendientes",
                                    icono=_ic("REPLAY_ROUNDED", "REFRESH_ROUNDED"),
                                    subtitulo="Los hace un contador distinto al que contó primero.")
         self.t_ult = self._tabla(["Hora", "ID conteo", "Ubicación", "Contador", "SKU", "Unidades", ""], (4, 5))
+        self.k_av_cont, self.k_av_rec, self.k_av_vac, self.k_av_sin = (ft.Text("—") for _ in range(4))
+        self.d_av_cont, self.d_av_rec, self.d_av_vac, self.d_av_sin = (_t("", 11, UI["texto_3"]) for _ in range(4))
         self.vista_av = ft.Column([
+            ft.Row([self.lbl_hora, self.sw_vivo], spacing=8, alignment=ft.MainAxisAlignment.END,
+                   vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            ft.ResponsiveRow([
+                ui_kpi(self.k_av_cont, "Ubicaciones contadas", _ic("DONUT_LARGE_ROUNDED", "PIE_CHART_OUTLINE"), UI["acento"], self.d_av_cont),
+                ui_kpi(self.k_av_rec, "En reconteo", _ic("REPLAY_ROUNDED", "REFRESH_ROUNDED"), UI["alerta"], self.d_av_rec),
+                ui_kpi(self.k_av_vac, "Vacías confirmadas", _ic("CHECK_BOX_OUTLINE_BLANK_ROUNDED", "CROP_SQUARE_ROUNDED"), UI["texto_2"], self.d_av_vac),
+                ui_kpi(self.k_av_sin, "Sin contador asignado", _ic("PERSON_OFF_ROUNDED", "PERSON_OUTLINE_ROUNDED"), UI["peligro"], self.d_av_sin),
+            ], spacing=12, run_spacing=12),
             ui_tarjeta(ft.Column([
-                ft.Row([ft.Row([self.lbl_pct, self.lbl_av], spacing=14, vertical_alignment=ft.CrossAxisAlignment.END, wrap=True),
-                        ft.Row([self.lbl_hora, self.sw_vivo], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER)],
-                       alignment=ft.MainAxisAlignment.SPACE_BETWEEN, wrap=True),
-                self.barra_av], spacing=10)),
-            ui_tarjeta(ui_tabla(self.t_pas, 380, encabezado_fijo=True), titulo="Por pasillo",
+                ft.Row([self.lbl_pct, self.lbl_av], spacing=14, vertical_alignment=ft.CrossAxisAlignment.END, wrap=True),
+                self.barra_av], spacing=10), titulo="Avance del inventario", icono=_ic("MONITOR_HEART_OUTLINED", "TIMELINE_ROUNDED")),
+        ], spacing=12)
+        self.vista_pas = ft.Column([
+            ui_tarjeta(ui_tabla(self.t_pas, 520, encabezado_fijo=True), titulo="Avance por pasillo o zona",
                        icono=_ic("VIEW_COLUMN_OUTLINED", "GRID_VIEW_ROUNDED")),
-            self.card_rec,
-            ui_tarjeta(ui_tabla(self.t_ult, 360, encabezado_fijo=True), titulo="Últimos conteos",
+        ], spacing=12)
+        self.vista_rec = ft.Column([self.card_rec], spacing=12)
+        self.vista_ult = ft.Column([
+            ui_tarjeta(ui_tabla(self.t_ult, 520, encabezado_fijo=True), titulo="Conteos en vivo",
                        subtitulo="Clic en una fila para ver lo contado en esa ubicación.", icono=_ic("BOLT_ROUNDED", "TABLE_ROWS_ROUNDED")),
         ], spacing=12)
 
         # ---------- 3. conciliación
-        self.fila_stats = ft.Row(spacing=10, wrap=True, run_spacing=10)
+        self.fila_stats = ft.ResponsiveRow(spacing=12, run_spacing=12)
         self.fila_filtros = ft.Row(spacing=6, wrap=True)
         self.txt_buscar = self._campo("Buscar SKU o descripción", "", 230)
         self.txt_buscar.prefix_icon = ft.Icons.SEARCH_ROUNDED
@@ -233,20 +249,28 @@ class InventarioSede:
         self.vista_conc = ft.Column([
             self.fila_stats,
             ui_tarjeta(ft.Column([
-                ft.Row([ft.Row([self.fila_filtros, self.txt_buscar], spacing=10, wrap=True,
-                               vertical_alignment=ft.CrossAxisAlignment.CENTER),
-                        ft.Row([self.btn_zg,
-                                ui_boton("Reconteos", ft.Icons.REPLAY_ROUNDED, self._reconteos, "secundario"),
-                                ft.PopupMenuButton(
-                                    tooltip="Descargar", icon=ft.Icons.DOWNLOAD_ROUNDED, icon_color=UI["acento"],
-                                    items=[ft.PopupMenuItem(content=_t("Excel completo", 12.5), on_click=lambda e: self._excel()),
-                                           ft.PopupMenuItem(content=_t("CSV de ajuste para NetSuite", 12.5), on_click=lambda e: self._csv_ns())]),
-                                ui_boton("Cerrar inventario", ft.Icons.LOCK_OUTLINE_ROUNDED, self._cerrar, "peligro")],
-                               spacing=8, wrap=True)],
-                       alignment=ft.MainAxisAlignment.SPACE_BETWEEN, wrap=True, run_spacing=8),
-                self.cont_conc, self.lbl_conc], spacing=10)),
+                ft.Row([self.fila_filtros, self.txt_buscar], spacing=10, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                self.cont_conc, self.lbl_conc], spacing=10),
+                titulo="Conciliación por SKU y lote", icono=_ic("COMPARE_ARROWS_ROUNDED", "COMPARE_ROUNDED")),
+        ], spacing=12)
+        self.vista_cierre = ft.Column([
+            ui_tarjeta(ft.Column([
+                self._paso_cierre(1, "Revisar la zona gris", "Lo facturado que sigue en bodega: se descuenta del físico antes de comparar.",
+                                  [self.btn_zg]),
+                self._paso_cierre(2, "Mandar a reconteo lo que no cuadra", "Cada SKU-lote con diferencia vuelve a contarse por otro contador.",
+                                  [ui_boton("Reconteos", ft.Icons.REPLAY_ROUNDED, self._reconteos, "secundario")]),
+                self._paso_cierre(3, "Descargar los resultados", "Excel completo para revisar y CSV de ajuste para cargar en NetSuite.",
+                                  [ui_boton("Excel completo", ft.Icons.DOWNLOAD_ROUNDED, lambda e: self._excel(), "secundario"),
+                                   ui_boton("CSV de ajuste NetSuite", _ic("UPLOAD_FILE_ROUNDED", "FILE_UPLOAD_ROUNDED"),
+                                            lambda e: self._csv_ns(), "secundario")]),
+                self._paso_cierre(4, "Cerrar el inventario", "Exige todas las ubicaciones contadas. Después queda solo para consulta.",
+                                  [ui_boton("Cerrar inventario", ft.Icons.LOCK_OUTLINE_ROUNDED, self._cerrar, "peligro")]),
+            ], spacing=0), titulo="Cierre del inventario", icono=_ic("TASK_ALT_ROUNDED", "DONE_ALL_ROUNDED"),
+                subtitulo="En orden, después de revisar la conciliación."),
         ], spacing=12)
 
+        self.vistas = [self.vista_prep, self.vista_asig, self.vista_av, self.vista_pas, self.vista_rec, self.vista_ult,
+                       self.vista_conc, self.vista_cierre]
         self.contenedor = ft.Container(content=self.vista_prep)
         self.vista = ft.Container(padding=ft.Padding.only(left=16, top=14, right=16, bottom=16), bgcolor=UI["bg"], expand=True,
                                   content=ft.Column([self.barra, self.contenedor], spacing=12, scroll=ft.ScrollMode.AUTO, expand=True))
@@ -268,12 +292,10 @@ class InventarioSede:
         return [ft.DataRow(cells=[ft.DataCell(_t(texto, 12, UI["texto_2"]))] + [ft.DataCell(_t("")) for _ in range(n - 1)])]
 
     def _stat(self, valor, etiqueta, detalle="", color=None):
-        return ft.Container(
-            padding=ft.Padding.symmetric(horizontal=14, vertical=10), border_radius=10, bgcolor=UI["card"],
-            border=ft.Border(left=ft.BorderSide(3, color or UI["acento"]), top=ft.BorderSide(1, UI["borde"]),
-                             right=ft.BorderSide(1, UI["borde"]), bottom=ft.BorderSide(1, UI["borde"])),
-            content=ft.Column([_t(etiqueta, 11.5, UI["texto_2"]), _t(valor, 20, peso=ft.FontWeight.W_700),
-                               *([_t(detalle, 11, UI["texto_3"])] if detalle else [])], spacing=1, tight=True))
+        icono = {"Exactitud": "VERIFIED_ROUNDED", "Unidades": "INVENTORY_2_OUTLINED", "Diferencia": "COMPARE_ARROWS_ROUNDED",
+                 "Ubicaciones": "PENDING_ACTIONS_ROUNDED"}.get(str(etiqueta).split(" ")[0], "INSIGHTS_ROUNDED")
+        return ui_kpi(ft.Text(str(valor)), etiqueta, _ic(icono, "INSIGHTS_ROUNDED"), color or UI["acento"],
+                      _t(detalle, 11, UI["texto_3"]) if detalle else None)
 
     def _paso(self, ok, n, titulo, detalle, acciones=None, aviso=False):
         color = UI["exito"] if ok else (UI["alerta"] if aviso else UI["texto_3"])
@@ -290,6 +312,9 @@ class InventarioSede:
                 ft.Row(acciones or [], spacing=6, wrap=True),
             ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN, wrap=True, run_spacing=6,
                vertical_alignment=ft.CrossAxisAlignment.CENTER))
+
+    def _paso_cierre(self, n, titulo, detalle, acciones):
+        return self._paso(False, n, titulo, detalle, acciones)
 
     # ================================================================== utilidades
     def _f(self, nombre):
@@ -344,17 +369,24 @@ class InventarioSede:
                                                   f"{datetime.now():%Y%m%d_%H%M%S}.{ext}")
 
     # ================================================================== navegación
+    # sub-módulo → grupo de datos: 0 preparación (0-1) · 1 avance (2-5) · 2 conciliación (6-7)
+    GRUPO_SUB = (0, 0, 1, 1, 1, 1, 2, 2)
+
+    @property
+    def _grupo(self) -> int:
+        return self.GRUPO_SUB[self._sub] if 0 <= self._sub < len(self.GRUPO_SUB) else 0
+
     def sel_sub(self, idx: int):
-        self._sub = idx if idx in (0, 1, 2) else 0
-        self.contenedor.content = [self.vista_prep, self.vista_av, self.vista_conc][self._sub]
+        self._sub = idx if 0 <= idx < len(self.GRUPO_SUB) else 0
+        self.contenedor.content = self.vistas[self._sub]
         self.refrescar()
-        self._set_vivo(self._sub == 1 and bool(self.sw_vivo.value))
+        self._set_vivo(self._grupo == 1 and bool(self.sw_vivo.value))
 
     def refrescar(self, e=None):
         self._cargar_eventos()
-        if self._sub == 0:
+        if self._grupo == 0:
             self._cargar_preparacion()
-        elif self._sub == 1:
+        elif self._grupo == 1:
             self._cargar_avance()
         else:
             self._cargar_conciliacion()
@@ -366,7 +398,7 @@ class InventarioSede:
             def bucle():
                 while self._vivo:
                     time.sleep(10)
-                    if self._vivo and self._sub == 1:
+                    if self._vivo and self._grupo == 1:
                         try:
                             self._cargar_avance()
                             self._update()
@@ -837,8 +869,11 @@ class InventarioSede:
     def _cargar_avance(self):
         if not self._inv:
             self.lbl_pct.value, self.lbl_av.value, self.barra_av.value = "—", "Sin inventario.", 0
+            for k_, d_ in ((self.k_av_cont, self.d_av_cont), (self.k_av_rec, self.d_av_rec), (self.k_av_vac, self.d_av_vac),
+                           (self.k_av_sin, self.d_av_sin)):
+                k_.value, d_.value = "—", ""
             self.t_pas.rows, self.t_ult.rows = self._fila_vacia("Sin inventario.", 7), self._fila_vacia("", 7)
-            self.card_rec.visible = False
+            self.t_rec.rows = self._fila_vacia("Sin inventario.", 6)
             return
         try:
             self.tablero = dict(self._rpc("inv_tablero", {"p_inv": self._inv}) or {})
@@ -858,6 +893,14 @@ class InventarioSede:
         if res.get("skus_nuevos"):
             partes.append(f"{_n(res.get('skus_nuevos'))} SKU fuera de la maestra")
         self.lbl_av.value = " · ".join(partes)
+        self.k_av_cont.value = _pct(cont / tot if tot else None)
+        self.d_av_cont.value = f"{_n(cont)} de {_n(tot)} ubicaciones"
+        self.k_av_rec.value = _n(res.get("en_reconteo") or 0)
+        self.d_av_rec.value = "las cuenta otro contador"
+        self.k_av_vac.value = _n(res.get("vacias") or 0)
+        self.d_av_vac.value = "ubicaciones sin stock"
+        self.k_av_sin.value = _n(res.get("sin_asignar") or 0)
+        self.d_av_sin.value = "asígnelas en 2. Asignación" if res.get("sin_asignar") else "todo asignado"
         self.barra_av.value = cont / tot if tot else 0
         self.lbl_hora.value = f"Actualizado {datetime.now():%H:%M:%S}"
         ritmo = {u.get("usuario"): u for u in tb.get("usuarios") or []}
@@ -879,8 +922,7 @@ class InventarioSede:
             self.t_pas.rows = self._fila_vacia("Genere las tareas en Preparación.", 7)
         opciones = [ft.DropdownOption(key=str(u["usuario"]).upper(), text=str(u["usuario"])) for u in self.usuarios] if self.usuarios else []
         rec = tb.get("reconteos") or []
-        self.card_rec.visible = bool(rec)
-        self.t_rec.rows = []
+        self.t_rec.rows = [] if rec else self._fila_vacia("No hay reconteos pendientes.", 6)
         for r in rec:
             d = ft.Dropdown(dense=True, width=170, value=r.get("asignado_a") or None, options=opciones, bgcolor=UI["input"],
                             border_color=UI["borde"], text_style=ft.TextStyle(size=12, color=UI["texto"]))
@@ -1312,7 +1354,9 @@ class InventarioSede:
 
 
 # ====================================================================== portal Perú (usuarios 'Bodega Peru')
-SUBS = [("Preparación", "CHECKLIST_ROUNDED"), ("Avance", "MONITOR_HEART_OUTLINED"), ("Conciliación y cierre", "TASK_ALT_ROUNDED")]
+SUBS = [("Preparación", "CHECKLIST_ROUNDED"), ("Asignación", "ASSIGNMENT_IND_ROUNDED"), ("Avance", "MONITOR_HEART_OUTLINED"),
+        ("Por pasillo", "VIEW_COLUMN_OUTLINED"), ("Reconteos", "REPLAY_ROUNDED"), ("Conteos en vivo", "BOLT_ROUNDED"),
+        ("Conciliación", "COMPARE_ARROWS_ROUNDED"), ("Cierre", "TASK_ALT_ROUNDED")]
 
 
 def mostrar_portal_peru(page: ft.Page, al_salir):
