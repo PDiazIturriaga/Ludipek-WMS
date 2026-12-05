@@ -186,7 +186,7 @@ const bool kDescontarStockAlPickear = true;
 
 /// Versión de esta app (AAAA.MM.DD). Debe ser >= wms_config.version_minima_rf (script 12);
 /// si no, la app pide recargar para que nadie trabaje con una versión antigua.
-const String kVersionApp = '2026.12.04.4';
+const String kVersionApp = '2026.12.04.5';
 
 /// Bodega Perú (script 80): sus usuarios solo ven el Inventario Perú (esquema "peru").
 const String kBodegaPeru = 'Bodega Peru';
@@ -260,6 +260,31 @@ class UpperCaseTextFormatter extends TextInputFormatter {
       text: newValue.text.toUpperCase(),
       selection: newValue.selection,
     );
+  }
+}
+
+/// Ubicación de rack al digitar: pone solo los guiones ("A" → "A-", "A01" → "A-01-", "A0102" → "A-01-02").
+/// Otros códigos (ESTANTE-GIWI, ANDEN, MERMA…) quedan tal cual se escriben, en mayúsculas.
+class UbicacionInputFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
+    String t = newValue.text.toUpperCase();
+    final creciendo = t.length > oldValue.text.length;
+    // Letra + letra: no es rack (ej. "ES" de ESTANTE): se quita el guion que se puso después de la primera letra
+    if (RegExp(r'^[A-Z]-[A-Z]').hasMatch(t)) t = t[0] + t.substring(2);
+    final m = RegExp(r'^([A-Z])([\d-]*)$').firstMatch(t);
+    if (m != null) {
+      final d = m.group(2)!.replaceAll('-', '');
+      if (d.length <= 4) {
+        final b = StringBuffer(m.group(1)!);
+        if (d.isNotEmpty || creciendo) b.write('-');
+        b.write(d.length > 2 ? d.substring(0, 2) : d);
+        if (d.length > 2 || (d.length == 2 && creciendo)) b.write('-');
+        if (d.length > 2) b.write(d.substring(2));
+        t = b.toString();
+      }
+    }
+    return TextEditingValue(text: t, selection: TextSelection.collapsed(offset: t.length));
   }
 }
 
@@ -4558,7 +4583,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
               TextField(
                 controller: _txtInvgenUbic,
                 textCapitalization: TextCapitalization.characters,
-                inputFormatters: [UpperCaseTextFormatter()],
+                inputFormatters: [UbicacionInputFormatter()],
                 decoration: InputDecoration(
                   labelText: 'Escanear ubicación para contarla',
                   prefixIcon: const Icon(Icons.qr_code_scanner_rounded),
@@ -4675,7 +4700,7 @@ class _TerminalRfScreenState extends State<TerminalRfScreen> {
                 controller: _txtInvgenUbic,
                 autofocus: true,
                 textCapitalization: TextCapitalization.characters,
-                inputFormatters: [UpperCaseTextFormatter()],
+                inputFormatters: [UbicacionInputFormatter()],
                 decoration: InputDecoration(
                   labelText: 'Ubicación',
                   prefixIcon: const Icon(Icons.location_on_outlined),

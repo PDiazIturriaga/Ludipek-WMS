@@ -162,7 +162,18 @@ class InventarioGeneralModulo:
             self.barra,
             ui_tarjeta(ui_tabla(self.t_usr, 300), titulo="Avance por usuario", icono=_ic("GROUPS_ROUNDED", "PEOPLE_ROUNDED")),
         ], spacing=12)
+        self.txt_rec_ubic = ft.TextField(label="Ubicación (ej. A-01-02)", dense=True, width=220, bgcolor=UI["input"],
+                                         border_color=UI["borde"], text_style=ft.TextStyle(size=12, color=UI["texto"]),
+                                         on_submit=lambda e: self._dialogo_reconteo(self.txt_rec_ubic.value))
         self.vista_pasillos = ft.Column([
+            ui_tarjeta(ft.Row([
+                self.txt_rec_ubic,
+                ui_boton("Mandar a reconteo", _ic("REPLAY_ROUNDED", "REFRESH_ROUNDED"),
+                         lambda e: self._dialogo_reconteo(self.txt_rec_ubic.value), "secundario"),
+            ], spacing=10, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                titulo="Mandar una ubicación a reconteo",
+                subtitulo="Para cualquier ubicación ya contada, aunque haya salido OK. La cuenta otro usuario.",
+                icono=_ic("REPLAY_ROUNDED", "REFRESH_ROUNDED")),
             ft.ResponsiveRow([
                 ui_tarjeta(ui_tabla(self.t_pas, 360, encabezado_fijo=True), titulo="Avance por pasillo",
                            icono=_ic("VIEW_COLUMN_OUTLINED", "GRID_VIEW_ROUNDED"), col={"xs": 12, "xl": 7}),
@@ -200,6 +211,9 @@ class InventarioGeneralModulo:
                 ui_kpi(self.k_valor, "Diferencia NetSuite valorizada", _ic("ATTACH_MONEY_ROUNDED", "PAID_OUTLINED"), UI["alerta"], self.d_valor),
             ], spacing=12, run_spacing=12),
             ui_tarjeta(ft.Row([
+                ui_boton("Reporte de diferencias (Excel)", _ic("SUMMARIZE_ROUNDED", "ASSESSMENT_ROUNDED", "DOWNLOAD_ROUNDED"),
+                         self._excel_diferencias, "secundario",
+                         tooltip="Solo lo que no cuadró: resumen, SKU-lote con diferencia y ubicaciones con diferencia"),
                 ui_boton("Excel completo", ft.Icons.DOWNLOAD_ROUNDED, self._excel, "secundario"),
                 ui_boton("Archivo de ajuste NetSuite (CSV)", _ic("UPLOAD_FILE_ROUNDED", "FILE_UPLOAD_ROUNDED"), self._csv_netsuite, "secundario"),
                 self.btn_ajustar, self.btn_cerrar,
@@ -765,7 +779,66 @@ class InventarioGeneralModulo:
         self.page.show_dialog(ft.AlertDialog(
             bgcolor=UI["card"], title=ft.Text(f"Ubicación {ubicacion}", size=18, weight=ft.FontWeight.W_700, color=UI["texto"]),
             content=ft.Container(width=820, height=520, content=ft.Column(bloques, spacing=8, scroll=ft.ScrollMode.AUTO)),
-            actions=[ui_boton("Cerrar", None, self._cerrar_dialogo, "texto")], actions_alignment=ft.MainAxisAlignment.END))
+            actions=[
+                *([ui_boton("Mandar a reconteo", _ic("REPLAY_ROUNDED", "REFRESH_ROUNDED"),
+                            lambda e, u=ubicacion: (self._cerrar_dialogo(), self._dialogo_reconteo(u)), "secundario")]
+                  if (self.evento or {}).get("estado") == "CONTEO" else []),
+                ui_boton("Cerrar", None, self._cerrar_dialogo, "texto"),
+            ], actions_alignment=ft.MainAxisAlignment.END))
+
+    def _dialogo_reconteo(self, ubicacion):
+        """Pide a quién y por qué, y manda la ubicación a una nueva ronda de conteo."""
+        ubic = str(ubicacion or "").strip().upper()
+        if not self._ev_id:
+            return
+        if not ubic:
+            self._notificar("Escriba la ubicación que quiere recontar.", "#D97706")
+            return
+        if (self.evento or {}).get("estado") != "CONTEO":
+            self._notificar("El inventario no está en conteo.", "#D97706")
+            return
+        try:
+            if not self.usuarios:
+                self.usuarios = [u for u in self._todo("wms_usuarios", "usuario,nombre_completo,rol,activo")
+                                 if u.get("activo") is not False]
+        except Exception:
+            pass
+        dd_usr = ft.Dropdown(label="Asignar a (otro usuario)", dense=True, width=300, value=None,
+                             options=[ft.DropdownOption(key="", text="Sin asignar (elegir después)")] +
+                                     [ft.DropdownOption(key=str(u["usuario"]).upper(),
+                                                        text=f"{u['usuario']} · {u.get('nombre_completo') or ''}".strip(" ·"))
+                                      for u in sorted(self.usuarios, key=lambda x: str(x.get("usuario") or ""))],
+                             bgcolor=UI["input"], border_color=UI["borde"], text_style=ft.TextStyle(size=12, color=UI["texto"]))
+        txt_motivo = ft.TextField(label="Motivo *", dense=True, width=420, bgcolor=UI["input"], border_color=UI["borde"],
+                                  text_style=ft.TextStyle(size=12, color=UI["texto"]))
+
+        def enviar(e=None):
+            try:
+                r = self._rpc("wms_invgen_mandar_reconteo", {
+                    "p_evento": self._ev_id, "p_ubicacion": ubic, "p_asignado": dd_usr.value or None,
+                    "p_motivo": txt_motivo.value, "p_usuario": self._usuario()}) or {}
+            except Exception as ex:
+                msg = _error(ex)
+                if "wms_invgen_mandar_reconteo" in msg and ("PGRST202" in msg or "Could not find" in msg):
+                    msg = "falta ejecutar 96_invgen_mandar_reconteo.sql en Supabase"
+                self._notificar(f"No se mandó a reconteo: {msg}", "#B91C1C")
+                return
+            self._cerrar_dialogo()
+            self.txt_rec_ubic.value = ""
+            self._notificar(f"{r.get('ubicacion')} va a reconteo ({r.get('conteo')}, ronda {r.get('ronda')}) · "
+                            f"{r.get('asignado_a') or 'sin asignar: elíjalo en Reconteos pendientes'}.", "#047857")
+            self.refrescar()
+
+        self.page.show_dialog(ft.AlertDialog(
+            bgcolor=UI["card"], title=ft.Text(f"Mandar {ubic} a reconteo", size=18, weight=ft.FontWeight.W_700, color=UI["texto"]),
+            content=ft.Container(width=460, content=ft.Column([
+                ft.Text("Se crea una nueva ronda de conteo ciego para esta ubicación. Debe contarla un usuario distinto "
+                        "a los que ya la contaron.", size=12, color=UI["texto_2"]),
+                dd_usr, txt_motivo,
+            ], spacing=12, tight=True)),
+            actions=[ui_boton("Cancelar", None, self._cerrar_dialogo, "texto"),
+                     ui_boton("Mandar a reconteo", _ic("REPLAY_ROUNDED", "REFRESH_ROUNDED"), enviar)],
+            actions_alignment=ft.MainAxisAlignment.END))
 
     # ==================================================================
     # 3. conciliación y cierre
@@ -901,6 +974,145 @@ class InventarioGeneralModulo:
             w.writerows(filas)
         self._notificar(f"Archivo de ajuste listo ({len(filas)} líneas). Cárguelo en NetSuite › Importar CSV › Ajuste de inventario.", "#047857")
         descargar_o_abrir_archivo(self.page, ruta)
+
+    def _excel_diferencias(self, e=None):
+        """Reporte corto para gerencia: resumen, diferencias por SKU-lote y ubicaciones con diferencia."""
+        if not self._ev_id:
+            return
+        try:
+            if not self.conciliacion:
+                self._cargar_conciliacion()
+            from openpyxl import Workbook
+            from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+            from openpyxl.utils import get_column_letter
+            ev = self.evento or {}
+            c = self.conciliacion or {}
+            k, ks = c.get("kpi") or {}, c.get("kpi_sku") or {}
+            con_ns = bool(ev.get("foto_ns_en"))
+            difs = [f for f in c.get("filas") or [] if f.get("clasificacion") != "OK"]
+            difs.sort(key=lambda f: -abs(float(f.get("valor_dif_ns") or 0) or float(f.get("dif_wms") or 0)))
+            ubics = sorted(c.get("ubicaciones_dif") or [], key=lambda u: u.get("ubicacion") or "")
+
+            wb = Workbook()
+            AZUL, GRIS = "1F3864", "D9E1F2"
+            f_tit = Font(name="Arial", bold=True, size=14, color=AZUL)
+            f_enc = Font(name="Arial", bold=True, color="FFFFFF")
+            f_txt = Font(name="Arial", size=10)
+            f_neg = Font(name="Arial", size=10, bold=True)
+            borde = Border(bottom=Side(style="thin", color="BFBFBF"))
+            n_entero, n_dif, n_pct, n_peso = "#,##0", "+#,##0;-#,##0;0", "0.0%", "$#,##0;-$#,##0;-"
+
+            def encabezado(ws, fila, cols):
+                for i, t in enumerate(cols, start=1):
+                    cel = ws.cell(row=fila, column=i, value=t)
+                    cel.font, cel.fill = f_enc, PatternFill("solid", fgColor=AZUL)
+                    cel.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
+            # --- Resumen
+            ws = wb.active
+            ws.title = "Resumen"
+            ws["A1"] = f"Reporte de diferencias · Inventario {ev.get('codigo') or ''}"
+            ws["A1"].font = f_tit
+            ws["A2"] = f"{ev.get('nombre') or ''} · {ev.get('bodega') or ''} · generado {datetime.now():%d/%m/%Y %H:%M} por {self._usuario()}"
+            ws["A2"].font = Font(name="Arial", size=10, italic=True, color="595959")
+            filas_res = [
+                ("Estado del inventario", ev.get("estado"), None),
+                ("Ubicaciones del inventario", k.get("ubicaciones"), n_entero),
+                ("Ubicaciones cerradas", k.get("cerradas"), n_entero),
+                ("Ubicaciones con diferencia confirmada", len(ubics), n_entero),
+                ("Exactitud de ubicaciones (IRA)", k.get("exactitud_ubicaciones"), n_pct),
+                ("Exactitud SKU-lote vs WMS", ks.get("exactitud_wms"), n_pct),
+                ("Unidades contadas (físico)", ks.get("unidades_fisico"), n_entero),
+                ("Unidades según WMS", ks.get("unidades_wms"), n_entero),
+                ("Diferencia WMS neta (UN)", ks.get("dif_wms_neta"), n_dif),
+                ("Diferencia WMS absoluta (UN)", ks.get("dif_wms_abs"), n_entero),
+            ]
+            if con_ns:
+                filas_res += [
+                    ("Exactitud SKU-lote vs NetSuite", ks.get("exactitud_ns"), n_pct),
+                    ("Unidades según NetSuite", ks.get("unidades_ns"), n_entero),
+                    ("Diferencia NetSuite neta (UN)", ks.get("dif_ns_neta"), n_dif),
+                    ("Diferencia NetSuite absoluta (UN)", ks.get("dif_ns_abs"), n_entero),
+                    ("Diferencia NetSuite valorizada neta ($)", ks.get("valor_ns_neto"), n_peso),
+                    ("Diferencia NetSuite valorizada absoluta ($)", ks.get("valor_ns_abs"), n_peso),
+                ]
+            else:
+                filas_res.append(("NetSuite", "Sin foto de NetSuite: solo se compara contra el WMS", None))
+            filas_res.append(("SKU-lote con diferencia", len(difs), n_entero))
+            encabezado(ws, 4, ["Indicador", "Valor"])
+            for i, (t, v, fmt) in enumerate(filas_res, start=5):
+                a, b = ws.cell(row=i, column=1, value=t), ws.cell(row=i, column=2, value=v)
+                a.font, b.font, a.border, b.border = f_txt, f_neg, borde, borde
+                if fmt and v is not None:
+                    b.number_format = fmt
+                b.alignment = Alignment(horizontal="right")
+            ws.column_dimensions["A"].width, ws.column_dimensions["B"].width = 44, 26
+            ws.freeze_panes = "A5"
+
+            # --- Diferencias por SKU y lote
+            ws2 = wb.create_sheet("Diferencias SKU-lote")
+            cols = ["SKU", "Descripción", "Lote", "Vencimiento", "Físico", "WMS", "Dif. WMS"]
+            if con_ns:
+                cols += ["NetSuite", "Dif. NetSuite", "Valor dif. NS ($)"]
+            cols.append("Acción sugerida")
+            encabezado(ws2, 1, cols)
+            for r, f in enumerate(difs, start=2):
+                vals = [f.get("sku"), f.get("descripcion"), f.get("lote"), str(f.get("vencimiento") or "")[:10],
+                        f.get("fisico"), f.get("wms"), f.get("dif_wms")]
+                if con_ns:
+                    vals += [f.get("ns"), f.get("dif_ns"), f.get("valor_dif_ns")]
+                vals.append(f.get("clasificacion"))
+                for cidx, v in enumerate(vals, start=1):
+                    cel = ws2.cell(row=r, column=cidx, value=v)
+                    cel.font = f_txt
+            ultima = len(difs) + 1
+            if difs:
+                tot = ultima + 1
+                ws2.cell(row=tot, column=1, value="TOTAL").font = f_neg
+                for cidx, nombre in enumerate(cols, start=1):
+                    if nombre in ("Físico", "WMS", "Dif. WMS", "NetSuite", "Dif. NetSuite", "Valor dif. NS ($)"):
+                        letra = get_column_letter(cidx)
+                        cel = ws2.cell(row=tot, column=cidx, value=f"=SUM({letra}2:{letra}{ultima})")
+                        cel.font = f_neg
+                        cel.fill = PatternFill("solid", fgColor=GRIS)
+            for cidx, nombre in enumerate(cols, start=1):
+                letra = get_column_letter(cidx)
+                fmt = {"Físico": n_entero, "WMS": n_entero, "NetSuite": n_entero, "Dif. WMS": n_dif,
+                       "Dif. NetSuite": n_dif, "Valor dif. NS ($)": n_peso}.get(nombre)
+                if fmt:
+                    for fila in ws2.iter_rows(min_row=2, min_col=cidx, max_col=cidx):
+                        fila[0].number_format = fmt
+                ws2.column_dimensions[letra].width = {"Descripción": 42, "Acción sugerida": 26, "SKU": 16}.get(nombre, 13)
+            ws2.freeze_panes = "B2"
+            if not difs:
+                ws2.cell(row=2, column=1, value="Sin diferencias por SKU-lote.").font = f_txt
+
+            # --- Ubicaciones con diferencia
+            ws3 = wb.create_sheet("Ubicaciones con diferencia")
+            cols3 = ["Ubicación", "Tipo", "ID conteo final", "Rondas", "Sistema UN", "Físico UN", "Diferencia UN"]
+            encabezado(ws3, 1, cols3)
+            for r, u in enumerate(ubics, start=2):
+                vals = [u.get("ubicacion"), str(u.get("tipo") or "").title(), u.get("conteo"), u.get("rondas"),
+                        int(u.get("sistema_un") or 0), int(u.get("fisico_un") or 0), None]
+                for cidx, v in enumerate(vals, start=1):
+                    ws3.cell(row=r, column=cidx, value=v).font = f_txt
+                ws3.cell(row=r, column=7, value=f"=F{r}-E{r}").font = f_neg
+                for cidx in (5, 6):
+                    ws3.cell(row=r, column=cidx).number_format = n_entero
+                ws3.cell(row=r, column=7).number_format = n_dif
+            if not ubics:
+                ws3.cell(row=2, column=1, value="Sin ubicaciones con diferencia confirmada.").font = f_txt
+            for cidx, ancho in enumerate([14, 12, 16, 9, 13, 13, 15], start=1):
+                ws3.column_dimensions[get_column_letter(cidx)].width = ancho
+            ws3.freeze_panes = "A2"
+
+            os.makedirs("reportes_recepcion", exist_ok=True)
+            ruta = os.path.join("reportes_recepcion", f"Diferencias_{ev.get('codigo')}_{datetime.now():%Y%m%d_%H%M}.xlsx")
+            wb.save(ruta)
+            self._notificar(f"Reporte de diferencias listo: {len(difs)} SKU-lote y {len(ubics)} ubicaciones.", "#047857")
+            descargar_o_abrir_archivo(self.page, ruta)
+        except Exception as ex:
+            self._notificar(f"Error generando el reporte de diferencias: {_error(ex)}", "#B91C1C")
 
     def _excel(self, e=None):
         if not self._ev_id:
