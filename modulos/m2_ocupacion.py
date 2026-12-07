@@ -90,7 +90,8 @@ class OcupacionCD:
                           "Mismos cálculos de la planilla: racks = ubicaciones con % > 0; piso = pallets × % de uso / capacidad.",
                 acciones=[
                     ui_boton("Actualizar", ft.Icons.SYNC_ROUNDED, lambda e: self.cargar(), "texto"),
-                    ui_boton("Capacidad de piso", _ic("TUNE_ROUNDED", "SETTINGS_ROUNDED"), self._dialogo_capacidades, "texto"),
+                    ui_boton("Zonas de piso (PIA)", _ic("TUNE_ROUNDED", "SETTINGS_ROUNDED"), self._dialogo_capacidades, "texto",
+                             tooltip="Agregar, modificar, activar o desactivar zonas de piso (PIA, CD2, MKT...) y su capacidad"),
                     self.btn_limpiar, self.btn_reabrir, self.btn_cerrar,
                     ui_boton("Descargar Excel", ft.Icons.DOWNLOAD_ROUNDED, self._excel),
                 ],
@@ -316,46 +317,126 @@ class OcupacionCD:
         self._confirmar("Reabrir medición", "La semana vuelve a quedar abierta para corregirla desde el celular.", hacer, "Reabrir")
 
     def _dialogo_capacidades(self, e=None):
+        """Zonas de piso (PIA0, PIA1... CD2, MKT, PASILLO): nombre, capacidad, orden y activa/inactiva, y agregar zonas.
+        El celular lee las zonas ACTIVAS de esta tabla (wms_ocupacion_lista) al abrir Ocupación o tocar Actualizar.
+        Una zona no se borra (las semanas anteriores la usan): se desactiva."""
         try:
-            zonas = list(supabase.table("wms_ocupacion_zonas").select("codigo,nombre,tipo,capacidad,orden")
-                         .eq("bodega", self._bodega()).eq("activo", True).order("orden").execute().data or [])
+            zonas = list(supabase.table("wms_ocupacion_zonas").select("codigo,nombre,tipo,capacidad,orden,activo")
+                         .eq("bodega", self._bodega()).order("orden").execute().data or [])
         except Exception as ex:
             self._notificar(f"No se pudieron leer las zonas: {_error(ex)}", "#B91C1C")
             return
-        campos = {}
-        filas = []
+
+        def campo(valor, ancho, etiqueta=None, numero=False, deshabilitado=False):
+            return ft.TextField(value=str(valor if valor is not None else ""), width=ancho, dense=True, label=etiqueta,
+                                text_align=ft.TextAlign.RIGHT if numero else ft.TextAlign.LEFT, disabled=deshabilitado,
+                                bgcolor=UI["input"], border_color=UI["borde"], text_style=ft.TextStyle(size=12, color=UI["texto"]))
+
+        lbl_total = ft.Text("", size=12, weight=ft.FontWeight.W_600, color=UI["acento"])
+        editores = []
+
+        def recalcular(ev=None):
+            tot = 0
+            for ed in editores:
+                if ed["tipo"] == "PISO" and ed["activo"].value:
+                    try:
+                        tot += int(str(ed["cap"].value or "0").strip() or 0)
+                    except ValueError:
+                        pass
+            lbl_total.value = f"Total piso (zonas activas): {tot:,} pallets".replace(",", ".")
+            try:
+                lbl_total.update()
+            except Exception:
+                pass
+
+        filas = [ft.Row([ft.Text(t, width=w, size=11, weight=ft.FontWeight.W_600, color=UI["texto_2"]) for t, w in
+                         [("Código", 80), ("Nombre", 200), ("Capacidad", 95), ("Orden", 70), ("Activa", 70)]], spacing=8)]
         for z in zonas:
-            if z.get("tipo") == "PASILLO":
-                continue
-            tf = ft.TextField(value=str(z.get("capacidad") or 0), width=110, dense=True, text_align=ft.TextAlign.RIGHT,
-                              label="Pallets", bgcolor=UI["input"], border_color=UI["borde"],
-                              text_style=ft.TextStyle(size=12, color=UI["texto"]))
-            campos[z["codigo"]] = tf
-            filas.append(ft.Row([ft.Text(z["codigo"], width=90, weight=ft.FontWeight.W_600, color=UI["texto"]),
-                                 ft.Text(z.get("nombre") or "", width=200, size=12, color=UI["texto_2"]), tf],
-                                vertical_alignment=ft.CrossAxisAlignment.CENTER))
+            pasillo = z.get("tipo") == "PASILLO"
+            ed = {"codigo": z["codigo"], "tipo": z.get("tipo") or "PISO", "orig": z,
+                  "nombre": campo(z.get("nombre") or "", 200),
+                  "cap": campo(z.get("capacidad") or 0, 95, numero=True, deshabilitado=pasillo),
+                  "orden": campo(z.get("orden") or 0, 70, numero=True),
+                  "activo": ft.Switch(value=bool(z.get("activo")), active_color=UI["exito"])}
+            ed["cap"].on_change = recalcular
+            ed["activo"].on_change = recalcular
+            editores.append(ed)
+            filas.append(ft.Row([
+                ft.Text(z["codigo"] + (" (pasillo)" if pasillo else ""), width=80, size=12, weight=ft.FontWeight.W_600,
+                        color=UI["texto"] if z.get("activo") else UI["texto_3"]),
+                ed["nombre"], ed["cap"], ed["orden"], ft.Container(ed["activo"], width=70),
+            ], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER))
+
+        orden_sig = max([int(z.get("orden") or 0) for z in zonas] or [0]) + 10
+        nuevo_cod = campo("", 80, "Código")
+        nuevo_nom = campo("", 200, "Nombre")
+        nuevo_cap = campo("", 95, "Capacidad", numero=True)
+        nuevo_ord = campo(orden_sig, 70, "Orden", numero=True)
+        recalcular()
+
+        def entero(tf, nombre):
+            try:
+                v = int(str(tf.value or "0").strip() or 0)
+            except ValueError:
+                raise ValueError(f"{nombre} debe ser un número entero.")
+            if v < 0:
+                raise ValueError(f"{nombre} no puede ser negativo.")
+            return v
 
         def guardar(ev):
+            cambios, nueva = [], None
             try:
-                for cod, tf in campos.items():
-                    cap = int(str(tf.value or "0").strip() or 0)
-                    supabase.table("wms_ocupacion_zonas").update({"capacidad": cap}) \
-                        .eq("bodega", self._bodega()).eq("codigo", cod).execute()
-            except ValueError:
-                self._notificar("Las capacidades deben ser números enteros.", "#D97706")
+                for ed in editores:
+                    o = ed["orig"]
+                    datos = {"nombre": (ed["nombre"].value or "").strip() or ed["codigo"],
+                             "orden": entero(ed["orden"], f"El orden de {ed['codigo']}"),
+                             "activo": bool(ed["activo"].value)}
+                    if ed["tipo"] != "PASILLO":
+                        datos["capacidad"] = entero(ed["cap"], f"La capacidad de {ed['codigo']}")
+                    if any(datos[k] != (o.get(k) if k != "nombre" else (o.get("nombre") or "")) for k in datos):
+                        cambios.append((ed["codigo"], datos))
+                cod = " ".join((nuevo_cod.value or "").upper().split())
+                if cod:
+                    if any(z["codigo"].upper() == cod for z in zonas):
+                        raise ValueError(f"La zona {cod} ya existe: modifíquela o actívela en la lista.")
+                    nueva = {"bodega": self._bodega(), "codigo": cod, "nombre": (nuevo_nom.value or "").strip() or cod,
+                             "tipo": "PISO", "capacidad": entero(nuevo_cap, "La capacidad de la zona nueva"),
+                             "orden": entero(nuevo_ord, "El orden de la zona nueva"), "activo": True}
+            except ValueError as ex:
+                self._notificar(str(ex), "#D97706")
                 return
+            if not cambios and not nueva:
+                self.page.pop_dialog()
+                return
+            try:
+                for cod, datos in cambios:
+                    supabase.table("wms_ocupacion_zonas").update(datos).eq("bodega", self._bodega()).eq("codigo", cod).execute()
+                if nueva:
+                    supabase.table("wms_ocupacion_zonas").insert(nueva).execute()
             except Exception as ex:
                 self._notificar(f"No se guardó: {_error(ex)}", "#B91C1C")
                 return
             self.page.pop_dialog()
-            self._notificar("Capacidades guardadas. Se aplican a las semanas abiertas.", "#047857")
+            partes = [f"{len(cambios)} zona(s) modificada(s)"] if cambios else []
+            if nueva:
+                partes.append(f"zona {nueva['codigo']} agregada")
+            texto = ", ".join(partes)
+            self._notificar(texto[:1].upper() + texto[1:] + ". En el celular se ve al abrir Ocupación o tocar Actualizar.",
+                            "#047857")
             self.cargar()
 
         self.page.show_dialog(ft.AlertDialog(
-            bgcolor=UI["card"], title=ft.Text("Capacidad del piso (pallets)", size=18, weight=ft.FontWeight.W_700, color=UI["texto"]),
-            content=ft.Container(width=460, content=ft.Column(
-                [ft.Text("Total Piso de la planilla = suma de estas capacidades. Las semanas cerradas guardan su total.",
-                         size=12, color=UI["texto_2"])] + filas, tight=True, spacing=8, scroll=ft.ScrollMode.AUTO)),
+            bgcolor=UI["card"],
+            title=ft.Text("Zonas de piso (PIA, CD2, MKT...)", size=18, weight=ft.FontWeight.W_700, color=UI["texto"]),
+            content=ft.Container(width=600, content=ft.Column(
+                [ft.Text("Total Piso de la planilla = suma de la capacidad de las zonas activas. Una zona inactiva no aparece en "
+                         "el celular ni suma capacidad; lo ya anotado en ella se mantiene. Las semanas cerradas guardan su total.",
+                         size=12, color=UI["texto_2"]),
+                 lbl_total] + filas + [
+                    ft.Divider(color=UI["borde"]),
+                    ft.Text("Agregar zona de piso", size=12.5, weight=ft.FontWeight.W_600, color=UI["texto"]),
+                    ft.Row([nuevo_cod, nuevo_nom, nuevo_cap, nuevo_ord], spacing=8),
+                ], tight=True, spacing=8, scroll=ft.ScrollMode.AUTO)),
             actions=[ui_boton("Cancelar", None, lambda e: self.page.pop_dialog(), "texto"), ui_boton("Guardar", None, guardar)],
             actions_alignment=ft.MainAxisAlignment.END))
 

@@ -1052,6 +1052,14 @@ extension _RfPicking on _TerminalRfScreenState {
     final numeroOv = ((_ovCabeceraActiva ?? const {})['numero_ov'] ?? '').toString();
     final destino = ((_ovCabeceraActiva ?? const {})['cliente_nombre'] ?? 'BODEGA CONCEPCIÓN').toString();
     final lineas = ((pallet['lineas'] as List?) ?? const []).map((x) => Map<String, dynamic>.from(x as Map)).toList();
+    // El servidor (wms_ot_estado) no manda la descripción: se completa con la de las líneas de la OT (maestra)
+    final descPorSku = <String, String>{
+      for (final l in _lineasOvFarmacia)
+        if (l is Map && (l['descripcion'] ?? '').toString().trim().isNotEmpty) skuBase(l['sku']): l['descripcion'].toString(),
+    };
+    for (final l in lineas) {
+      if ((l['descripcion'] ?? '').toString().trim().isEmpty) l['descripcion'] = descPorSku[skuBase(l['sku'])] ?? '';
+    }
     final pallets = (_otEstado?['pallets'] as List?) ?? const [];
     final idx = pallets.indexWhere((p) => p is Map && p['lpn'] == lpn);
     final estacion = await _enviarPalletAZebra(ot: numeroOv, lpn: lpn, lineas: lineas,
