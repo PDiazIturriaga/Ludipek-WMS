@@ -279,89 +279,162 @@ def reporte_ot_traslado(datos: dict, ruta: str, emitido: datetime = None) -> str
 
 # ============================================================================ PDF por pallet
 def generar_pdf_pallets_ot(datos: dict, lpns: list = None) -> bytes:
-    """Una hoja carta por pallet para pegar en el pallet: OT, destino, LPN con código de barras, totales y
-    el detalle de SKU, lote, vencimiento, cajas y unidades."""
-    from reportlab.graphics.barcode import code128
+    """Una hoja carta por pallet para pegar en el pallet. Mismo diseño que el PDF del celular
+    (lib/src/pdf_etiquetas.dart · generarPdfContenidoPalletOt): QR del LPN, OT, origen → destino, estado,
+    totales y detalle de SKU, lote, vencimiento, cajas (× unidades por caja), sueltas y unidades. Sin firmas."""
+    from reportlab.graphics.barcode.qr import QrCodeWidget
+    from reportlab.graphics.shapes import Drawing
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import letter
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.lib.units import mm
     from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-    azul = colors.HexColor("#1F3A52")
-    gris = colors.HexColor("#EAF1F6")
-    p_txt = ParagraphStyle("t", fontName="Helvetica", fontSize=8.5, leading=10)
-    p_lpn = ParagraphStyle("l", fontName="Helvetica-Bold", fontSize=30, leading=34)
-    p_sub = ParagraphStyle("s", fontName="Helvetica", fontSize=10, leading=13, textColor=colors.HexColor("#334155"))
-    p_pie = ParagraphStyle("p", fontName="Helvetica", fontSize=8, leading=10, textColor=colors.grey)
+    verde = colors.HexColor("#0F766E")
+    gris = colors.HexColor("#F1F5F9")
+    borde = colors.HexColor("#CBD5E1")
+    tinta = colors.HexColor("#0F172A")
+    tinta2 = colors.HexColor("#475569")
+    p_txt = ParagraphStyle("t", fontName="Helvetica", fontSize=9, leading=11)
+    p_lpn = ParagraphStyle("l", fontName="Helvetica-Bold", fontSize=26, leading=30, textColor=tinta)
+    p_ot = ParagraphStyle("o", fontName="Helvetica-Bold", fontSize=12, leading=15, textColor=tinta)
+    p_sub = ParagraphStyle("s", fontName="Helvetica", fontSize=10.5, leading=13, textColor=tinta2)
+
+    def miles(n):
+        return f"{int(n):,}".replace(",", ".")
 
     pallets = [p for p in datos["pallets"] if not lpns or p["lpn"] in lpns]
     total_pallets = len(datos["pallets"])
-    buf = io.BytesIO()
-    doc = SimpleDocTemplate(buf, pagesize=letter, leftMargin=12 * mm, rightMargin=12 * mm, topMargin=10 * mm,
-                            bottomMargin=10 * mm, title=f"Pallets {datos['numero']}")
-    ancho = letter[0] - 24 * mm
+    emitido = f"{datetime.now():%d-%m-%Y %H:%M}"
+    ancho = letter[0] - 20 * mm
+    # Pie por pallet: una marca al inicio de cada pallet dice qué pie va en las páginas siguientes
+    estado_pie = {"info": None, "inicio": 1}
+    inicios = {}       # índice de pallet -> página donde empieza (de la 1ª pasada)
+    paginas = {}       # índice de pallet -> cuántas páginas usa
+
+    from reportlab.platypus import Flowable
+
+    class _Marca(Flowable):
+        def __init__(self, idx, texto, lpn):
+            super().__init__()
+            self.idx, self.texto, self.lpn = idx, texto, lpn
+            self.width = self.height = 0
+
+        def draw(self):
+            pag = self.canv.getPageNumber()
+            inicios[self.idx] = pag
+            estado_pie.update(info=(self.idx, self.texto, self.lpn), inicio=pag)
+
+    def pie(canvas, doc_):
+        info = estado_pie["info"]
+        if not info:
+            return
+        idx, texto, lpn = info
+        n = canvas.getPageNumber() - estado_pie["inicio"] + 1
+        tot = paginas.get(idx)
+        canvas.saveState()
+        canvas.setStrokeColor(borde)
+        canvas.setLineWidth(0.6)
+        canvas.line(10 * mm, 12 * mm, letter[0] - 10 * mm, 12 * mm)
+        canvas.setFont("Helvetica", 8)
+        canvas.setFillColor(colors.HexColor("#616161"))
+        canvas.drawString(10 * mm, 8 * mm, texto)
+        canvas.drawRightString(letter[0] - 10 * mm, 8 * mm, f"Página {n}" + (f" de {tot}" if tot else "") + f" | {lpn}")
+        canvas.restoreState()
+
     hist = []
     for k, p in enumerate(pallets):
-        cab = Table([["LUDIPEK WMS · CONTENIDO DE PALLET", f"Pallet {p['numero']} de {total_pallets}"]],
-                    colWidths=[ancho * 0.7, ancho * 0.3])
+        filas_d = []
+        for d in p["lineas"]:
+            mult = max(int(d.get("mult") or 1), 1)
+            un = int(d.get("unidades") or 0)
+            cj, su = (un // mult, un % mult) if mult > 1 else (0, un)
+            filas_d.append((d, mult, cj, su, un))
+        tot_cj = sum(x[2] for x in filas_d)
+        tot_su = sum(x[3] for x in filas_d)
+        tot_un = sum(x[4] for x in filas_d)
+        texto_pie = ((f"Armado por: {p['operadores']} · " if p.get("operadores") else "")
+                     + f"Emitido {emitido} · Escanee el QR del LPN al recibir en Concepción.")
+
+        cab = Table([["LUDIPEK WMS - CONTENIDO DE PALLET", f"Pallet {p['numero']} de {total_pallets}  ·  {emitido}"]],
+                    colWidths=[ancho * 0.62, ancho * 0.38])
         cab.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (-1, -1), azul), ("TEXTCOLOR", (0, 0), (-1, -1), colors.white),
-            ("FONTNAME", (0, 0), (-1, -1), "Helvetica-Bold"), ("FONTSIZE", (0, 0), (0, 0), 14), ("FONTSIZE", (1, 0), (1, 0), 12),
+            ("FONTNAME", (0, 0), (-1, -1), "Helvetica-Bold"), ("FONTSIZE", (0, 0), (0, 0), 16), ("FONTSIZE", (1, 0), (1, 0), 9),
             ("ALIGN", (1, 0), (1, 0), "RIGHT"), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-            ("TOPPADDING", (0, 0), (-1, -1), 8), ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+            ("LINEBELOW", (0, 0), (-1, 0), 1, colors.black), ("LEFTPADDING", (0, 0), (-1, -1), 0),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
         ]))
-        barra = code128.Code128(p["lpn"], barHeight=18 * mm, barWidth=0.42 * mm, humanReadable=False)
-        estado = "EN ARMADO (aún abierto)" if p["estado"] == "ARMANDO" else (p["estado"] or "")
-        ident = Table([[[Paragraph(p["lpn"], p_lpn),
-                         Paragraph(f"<b>{datos['numero']}</b> · {ORIGEN} → <b>{DESTINO.upper()}</b>", p_sub),
-                         Paragraph(f"Estado: {estado}" + (f" · cerrado {p['cerrado']:%d-%m-%Y %H:%M}" if p["cerrado"] else ""),
-                                   p_sub)],
-                        barra]], colWidths=[ancho * 0.55, ancho * 0.45])
-        ident.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("ALIGN", (1, 0), (1, 0), "RIGHT"),
-                                   ("BOX", (0, 0), (-1, -1), 1.2, azul), ("TOPPADDING", (0, 0), (-1, -1), 8),
-                                   ("BOTTOMPADDING", (0, 0), (-1, -1), 8)]))
-        kpis = Table([["SKU", "Cajas", "Unid. sueltas", "Unidades", "Peso neto kg"],
-                      [str(p["skus"]), f"{p['cajas']:,}".replace(",", "."), f"{p['sueltas']:,}".replace(",", "."),
-                       f"{p['unidades']:,}".replace(",", "."),
-                       (f"{p['peso']:,.1f}".replace(",", "X").replace(".", ",").replace("X", ".") if datos.get("con_peso") else "—")]],
-                     colWidths=[ancho / 5] * 5)
+
+        qr = QrCodeWidget(p["lpn"])
+        b = qr.getBounds()
+        lado = 30 * mm
+        dib = Drawing(lado, lado, transform=[lado / (b[2] - b[0]), 0, 0, lado / (b[3] - b[1]), 0, 0])
+        dib.add(qr)
+        estado = "EN ARMADO (aún abierto)" if p["estado"] in ("ARMANDO", "ABIERTO") else (p["estado"] or "")
+        linea_estado = " · ".join(x for x in [f"Estado: {estado}" if estado else "",
+                                               f"cerrado {p['cerrado']:%d-%m-%Y %H:%M}" if p.get("cerrado") else ""] if x)
+        textos = [Paragraph(p["lpn"], p_lpn), Paragraph(f"OV / OT: {datos['numero']}", p_ot),
+                  Paragraph(f"Origen: {ORIGEN}  ·  Destino: {DESTINO.upper()}", p_sub)]
+        if linea_estado:
+            textos.append(Paragraph(linea_estado, p_sub))
+        ident = Table([[dib, textos]], colWidths=[lado + 8 * mm, ancho - lado - 8 * mm])
+        ident.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, -1), gris), ("BOX", (0, 0), (-1, -1), 0.8, borde),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("TOPPADDING", (0, 0), (-1, -1), 9),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 9), ("LEFTPADDING", (0, 0), (-1, -1), 9),
+        ]))
+
+        kpis = Table([["SKU", "Cajas", "Unid. sueltas", "Unidades"],
+                      [str(len({x[0]['sku'] for x in filas_d})), miles(tot_cj), miles(tot_su), miles(tot_un)]],
+                     colWidths=[ancho / 4] * 4)
         kpis.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (-1, -1), gris), ("FONTSIZE", (0, 0), (-1, 0), 8), ("TEXTCOLOR", (0, 0), (-1, 0), colors.grey),
-            ("FONTNAME", (0, 1), (-1, 1), "Helvetica-Bold"), ("FONTSIZE", (0, 1), (-1, 1), 16), ("TEXTCOLOR", (0, 1), (-1, 1), azul),
-            ("ALIGN", (0, 0), (-1, -1), "CENTER"), ("LINEAFTER", (0, 0), (-2, -1), 2, colors.white),
+            ("BACKGROUND", (0, 0), (-1, -1), gris), ("FONTSIZE", (0, 0), (-1, 0), 8), ("TEXTCOLOR", (0, 0), (-1, 0), tinta2),
+            ("FONTNAME", (0, 1), (-1, 1), "Helvetica-Bold"), ("FONTSIZE", (0, 1), (-1, 1), 16), ("TEXTCOLOR", (0, 1), (-1, 1), verde),
+            ("ALIGN", (0, 0), (-1, -1), "CENTER"), ("LINEAFTER", (0, 0), (-2, -1), 5, colors.white),
             ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 1), (-1, 1), 7),
         ]))
+
         filas = [["SKU", "Descripción", "Lote", "Vencimiento", "Cajas", "Sueltas", "Unidades"]]
-        for d in p["lineas"]:
-            filas.append([d["sku"], Paragraph(str(d["descripcion"] or "")[:70], p_txt), d["lote"], d["venc"] or "S/F",
-                          f"{d['cajas']:,}".replace(",", ".") + (f" × {d['mult']}" if d["mult"] > 1 and d["cajas"] else ""),
-                          f"{d['sueltas']:,}".replace(",", ".") if d["sueltas"] else "—",
-                          f"{d['unidades']:,}".replace(",", ".")])
-        filas.append(["TOTAL", "", "", "", f"{p['cajas']:,}".replace(",", "."), f"{p['sueltas']:,}".replace(",", "."),
-                      f"{p['unidades']:,}".replace(",", ".")])
-        tabla = Table(filas, repeatRows=1, colWidths=[24 * mm, 70 * mm, 22 * mm, 22 * mm, 22 * mm, 15 * mm, ancho - 175 * mm])
+        for d, mult, cj, su, un in filas_d:
+            filas.append([d["sku"], Paragraph(str(d["descripcion"] or "")[:70], p_txt), d["lote"] or "S/L", d["venc"] or "S/F",
+                          f"{miles(cj)} × {mult}" if cj else "-", miles(su) if su else "-", miles(un)])
+        filas.append(["TOTAL", "", "", "", miles(tot_cj), miles(tot_su), miles(tot_un)])
+        tabla = Table(filas, repeatRows=1, colWidths=[24 * mm, 70 * mm, 22 * mm, 24 * mm, 22 * mm, 17 * mm, ancho - 179 * mm])
         tabla.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (-1, 0), azul), ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("BACKGROUND", (0, 0), (-1, 0), verde), ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
             ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"), ("FONTSIZE", (0, 0), (-1, -1), 9),
-            ("FONTNAME", (0, 1), (0, -1), "Helvetica-Bold"),
-            ("GRID", (0, 0), (-1, -1), 0.3, colors.HexColor("#C9D6E2")), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("GRID", (0, 0), (-1, -1), 0.4, borde), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
             ("ALIGN", (4, 0), (-1, -1), "RIGHT"),
             ("BACKGROUND", (0, -1), (-1, -1), gris), ("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"),
-            ("ROWBACKGROUNDS", (0, 1), (-1, -2), [colors.white, colors.HexColor("#F8FAFC")]),
         ]))
-        firmas = Table([["", "", ""], ["Armado por (Santiago)", "Transportista", "Recibido por (Concepción)"]],
-                       colWidths=[ancho / 3] * 3, rowHeights=[16 * mm, 6 * mm])
-        firmas.setStyle(TableStyle([("LINEABOVE", (0, 1), (-1, 1), 0.6, colors.grey), ("FONTSIZE", (0, 1), (-1, 1), 8),
-                                    ("TEXTCOLOR", (0, 1), (-1, 1), colors.grey), ("ALIGN", (0, 0), (-1, -1), "CENTER"),
-                                    ("LEFTPADDING", (0, 0), (-1, -1), 10), ("RIGHTPADDING", (0, 0), (-1, -1), 10)]))
-        hist += [cab, Spacer(1, 4 * mm), ident, Spacer(1, 4 * mm), kpis, Spacer(1, 5 * mm), tabla, Spacer(1, 8 * mm), firmas,
-                 Spacer(1, 3 * mm),
-                 Paragraph(f"Armado por: {p['operadores'] or '—'} · Emitido {datetime.now():%d-%m-%Y %H:%M} · "
-                           "Escanee el código de barras del LPN al recibir en Concepción.", p_pie)]
+        hist += [_Marca(k, texto_pie, p["lpn"]), cab, Spacer(1, 4 * mm), ident, Spacer(1, 4 * mm), kpis, Spacer(1, 5 * mm), tabla]
         if k < len(pallets) - 1:
             hist.append(PageBreak())
     if not hist:
         hist = [Paragraph("Esta OT todavía no tiene pallets con cajas.", p_sub)]
-    doc.build(hist)
-    return buf.getvalue()
+    import copy
+
+    def construir(historia):
+        buf = io.BytesIO()
+        doc = SimpleDocTemplate(buf, pagesize=letter, leftMargin=10 * mm, rightMargin=10 * mm, topMargin=10 * mm,
+                                bottomMargin=16 * mm, title=f"Pallets {datos['numero']}")
+        estado_pie.update(info=None, inicio=1)
+        doc.build(historia, onFirstPage=lambda c, d: None, onLaterPages=lambda c, d: None,
+                  canvasmaker=_canvas_con_pie)
+        return buf.getvalue(), doc.page
+
+    from reportlab.pdfgen.canvas import Canvas
+
+    class _canvas_con_pie(Canvas):
+        def showPage(self):
+            pie(self, None)
+            super().showPage()
+
+    # 1ª pasada: páginas por pallet; 2ª: el pie con "Página n de N"
+    _, total_pag = construir(copy.deepcopy(hist))
+    orden = sorted(inicios.items(), key=lambda x: x[1])
+    for i, (idx, ini) in enumerate(orden):
+        fin = orden[i + 1][1] if i + 1 < len(orden) else total_pag + 1
+        paginas[idx] = max(fin - ini, 1)
+    pdf, _ = construir(hist)
+    return pdf
