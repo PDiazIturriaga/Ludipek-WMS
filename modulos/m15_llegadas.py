@@ -219,7 +219,8 @@ class LlegadasModulo:
         self.arribos = []
         self.tabla_arr = ft.DataTable(
             heading_row_height=38, data_row_min_height=44, data_row_max_height=72,
-            columns=[_col("ETA a CD"), _col("Marca"), _col("PO"), _col("Contenedor(es)"), _col("Estado"), _col("")], rows=[])
+            columns=[_col("ETA a CD"), _col("Marca"), _col("PO"), _col("OC NetSuite"), _col("Contenedor(es)"), _col("Estado"),
+                     _col("")], rows=[])
         self.txt_vacio_arr = _t("No hay arribos informados. Use «Pegar tabla del correo» o «Agregar PO».", 12.5, UI["texto_2"])
         self.grilla = ft.Column(spacing=4, tight=True)
         self.tabla = ft.DataTable(
@@ -393,6 +394,7 @@ class LlegadasModulo:
             ft.DataCell(_t(_fecha(a.get("eta")) if a.get("eta") else "—", 12.5, peso=ft.FontWeight.W_700)),
             ft.DataCell(_t(a.get("marca") or "—", 12)),
             ft.DataCell(_t(a.get("po"), 12.5, UI["acento"], ft.FontWeight.W_700)),
+            ft.DataCell(self._celda_oc(a)),
             ft.DataCell(ft.Column([
                 ft.Row([_t(x.get("contenedor"), 12, peso=ft.FontWeight.W_600),
                         _chip(*reversed(ESTADO_CONT_ARRIBO.get(x.get("estado"), (UI["texto_2"], x.get("estado") or ""))))
@@ -668,6 +670,21 @@ class LlegadasModulo:
     def _error(self, ex):
         return str(getattr(ex, "message", None) or ex).replace("WMS: ", "")
 
+    def _celda_oc(self, a):
+        """OC de NetSuite cuya nota trae la PO (o la elegida a mano)."""
+        oc = a.get("oc") or {}
+        if oc.get("tranid"):
+            est = str(oc.get("estado_ns") or "").split(":")[-1].strip()
+            return ft.Column([
+                _t(f"OC {oc.get('tranid')}" + (" (a mano)" if oc.get("como") == "MANUAL" else ""), 12.5, peso=ft.FontWeight.W_600),
+                _t(est[:30] or "—", 11, UI["texto_2"])], spacing=0, tight=True,
+                tooltip=f"{oc.get('proveedor') or ''} · nota: {oc.get('nota') or ''}")
+        if oc.get("como") == "POR_CONFIRMAR":
+            ops = ", ".join(str(o.get("tranid")) for o in oc.get("opciones") or [])
+            return ft.Container(content=_chip("Por confirmar", "#D97706"), ink=True, on_click=lambda e, x=a: self._arribo_editar(x),
+                                tooltip=f"Hay más de una OC con esta PO en la nota ({ops}). Clic para elegirla.")
+        return _t("Sin OC en NetSuite", 12, UI["texto_3"])
+
     def _arribos_pegar(self):
         """Pega la tabla «Próximos arribos» del correo: se revisa antes de guardar."""
         bodega = obtener_bodega_activa(self.page)
@@ -716,7 +733,15 @@ class LlegadasModulo:
         f_marca = self._campo("Marca", a.get("marca") or "", 200)
         f_po = self._campo("PO", a.get("po") or "", 260)
         f_eta = self._campo("ETA a CD (DD-MM-AAAA)", _fecha(a.get("eta")) if a.get("eta") else "", 200)
-        f_obs = self._campo("Observación (opcional)", a.get("observacion") or "")
+        f_obs = self._campo("Observación (opcional)", a.get("observacion") or "", 470)
+        oc = a.get("oc") or {}
+        f_oc = self._campo("OC NetSuite (opcional)", a.get("oc_manual") or "", 260,
+                           hint_text="Solo si no la encuentra sola")
+        ayuda_oc = (f"Encontrada por la nota: OC {oc.get('tranid')} ({oc.get('nota')})." if oc.get("como") == "NOTA" else
+                    "Más de una OC tiene esta PO en la nota: " + ", ".join(
+                        f"{o.get('tranid')} ({o.get('nota')})" for o in oc.get("opciones") or []) + ". Escriba la correcta."
+                    if oc.get("como") == "POR_CONFIRMAR" else
+                    "El WMS busca la OC cuya nota en NetSuite trae esta PO y la marca. Escríbala solo si no aparece o es otra.")
         dd = ft.Dropdown(label="Llega a", value=bodega, dense=True, width=240, bgcolor=UI["input"], color=UI["texto"],
                          border_color=UI["borde"], text_style=ft.TextStyle(size=12),
                          options=[ft.DropdownOption(key=v, text=v) for v in dict.fromkeys(list(BODEGAS_ARRIBO.values()) + [bodega])])
@@ -729,7 +754,8 @@ class LlegadasModulo:
             if not (f_po.value or "").strip():
                 self._notificar("Falta la PO.", "#D97706")
                 return
-            fila = {"marca": f_marca.value, "po": f_po.value, "eta": eta or "", "bodega": dd.value, "observacion": f_obs.value}
+            fila = {"marca": f_marca.value, "po": f_po.value, "eta": eta or "", "bodega": dd.value, "observacion": f_obs.value,
+                    "oc": (f_oc.value or "").strip()}
             if a.get("id"):
                 fila["id"] = a["id"]
             try:
@@ -741,17 +767,25 @@ class LlegadasModulo:
             except Exception as ex:
                 self._notificar(f"No se pudo guardar: {self._error(ex)}", "#B91C1C")
         self._dialogo("Editar arribo" if a.get("id") else "Agregar PO por llegar", ft.Column([
-            ft.Row([f_marca, f_po], spacing=10, wrap=True), ft.Row([f_eta, dd], spacing=10, wrap=True), f_obs],
+            ft.Row([f_marca, f_po], spacing=10, wrap=True), ft.Row([f_eta, dd], spacing=10, wrap=True),
+            ft.Row([f_oc], spacing=10), _t(ayuda_oc, 11.5, UI["texto_2"]), f_obs],
             spacing=10, tight=True),
             [ui_boton("Cancelar", None, self._cerrar, "texto"), ui_boton("Guardar", ft.Icons.SAVE_ROUNDED, guardar)], 560)
 
     def _arribo_contenedores(self, a):
         """Asigna el o los contenedores de la PO (uno por línea o separados por coma)."""
         actuales = [x.get("contenedor") for x in (a.get("contenedores") or []) if x.get("contenedor")]
+        sugeridos = [c for c in (a.get("contenedores_oc") or []) if c and c not in actuales]
         txt = self._campo("Contenedor(es)", "\n".join(actuales), 480, multiline=True, min_lines=2, max_lines=6,
                           hint_text="Ej. MSKU1234567 · uno por línea o separados por coma")
         aviso = _t("", 12, "#D97706")
         estado = {"confirmar": False}
+
+        def agregar(c):
+            lineas = [x for x in re.split(r"[,;\n]+", txt.value or "") if x.strip()]
+            if c not in [contenedor_normal(x) for x in lineas]:
+                txt.value = "\n".join(lineas + [c])
+                self._update()
 
         def guardar(e):
             partes = [p for p in re.split(r"[,;\n]+", txt.value or "") if p.strip()]
@@ -789,6 +823,9 @@ class LlegadasModulo:
             _t(f"{a.get('marca') or ''} · ETA {_fecha(a.get('eta')) if a.get('eta') else 'sin fecha'}", 12.5, UI["texto_2"]),
             _t("Con el contenedor asignado, el arribo sigue solo: cuando se cargue su PL, se agende o se reciba el primer pallet, "
                "aquí se ve.", 12, UI["texto_2"]),
+            *([ft.Row([_t(f"La OC {(a.get('oc') or {}).get('tranid')} ya tiene en el WMS: ", 12, UI["texto_2"]),
+                       *[ui_boton(c, ft.Icons.ADD_ROUNDED, lambda e, cc=c: agregar(cc), "texto") for c in sugeridos]],
+                      spacing=4, wrap=True)] if sugeridos else []),
             txt, aviso], spacing=10, tight=True),
             [ui_boton("Cancelar", None, self._cerrar, "texto"), ui_boton("Guardar", ft.Icons.SAVE_ROUNDED, guardar)], 520)
 
