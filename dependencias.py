@@ -326,7 +326,7 @@ def cerrar_sesion_pc(page=None) -> None:
 #   ese token sin pedir la contraseña. A los PC_MINUTOS_INACTIVIDAD sin uso la sesión se cierra.
 # ---------------------------------------------------------------------
 CLAVE_TOKEN_SESION_PC = "ludipek_wms_sesion_pc"
-PC_MINUTOS_INACTIVIDAD = 15
+PC_MINUTOS_INACTIVIDAD = 30   # también en wms_config.pc_minutos_inactividad (script 100)
 
 
 def _cliente_de(page=None):

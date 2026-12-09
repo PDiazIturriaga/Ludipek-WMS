@@ -1537,7 +1537,7 @@ def main(page: ft.Page):
                 llegadas.sel_sub,
                 [
                     ("1. Calendario de llegadas", _ico("CALENDAR_MONTH_OUTLINED", "EVENT_NOTE_OUTLINED")),
-                    ("2. PL por agendar", _ico("PENDING_ACTIONS_ROUNDED", "EVENT_NOTE_OUTLINED")),
+                    ("2. Próximos arribos y PL", _ico("PENDING_ACTIONS_ROUNDED", "EVENT_NOTE_OUTLINED")),
                     ("3. Contenedores del mes", _ico("VIEW_LIST_ROUNDED", "LIST_ALT_ROUNDED")),
                     ("4. Recibido y reportes", _ico("MOVE_TO_INBOX_ROUNDED", "INVENTORY_2_OUTLINED")),
                     ("5. Esperado sin recibir", _ico("SCHEDULE_ROUNDED", "EVENT_AVAILABLE_OUTLINED")),

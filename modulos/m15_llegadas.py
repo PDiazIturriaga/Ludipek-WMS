@@ -35,6 +35,51 @@ ESTADOS = {
     "LLEGO": ("#0ca30c", "Recepcionado"),
 }
 
+# Próximos arribos del correo (script 99): PO con ETA, antes de saber el contenedor
+ESTADO_ARRIBO = {
+    "SIN_CONTENEDOR": ("#F59E0B", "ETA informada · sin contenedor"),
+    "CON_CONTENEDOR": ("#38BDF8", "Con contenedor"),
+    "LLEGO": ("#0ca30c", "Recepcionado"),
+}
+ESTADO_CONT_ARRIBO = {
+    "EN_CAMINO": ("#94A3B8", "En camino"),
+    "PL_CARGADO": ("#38BDF8", "PL cargado"),
+    "AGENDADO": ("#A78BFA", "Agendado"),
+    "LLEGO": ("#0ca30c", "Recepcionado"),
+}
+BODEGAS_ARRIBO = {"SCL": "Bodega Santiago", "CCP": "Bodega Concepcion"}
+RE_FECHA_CORREO = re.compile(r"(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})")
+
+
+def leer_tabla_arribos(texto: str, bodega_defecto: str) -> list:
+    """Filas de la tabla «Próximos arribos» copiada del correo: MARCA · PO · ETA A CD.
+    La marca puede venir solo en la primera fila de su grupo (celdas combinadas): se repite hacia abajo.
+    El destino sale del final de la PO («- CCP» Concepción, «- SCL» Santiago); si no dice, la bodega activa."""
+    filas, marca = [], ""
+    for linea in (texto or "").splitlines():
+        if not linea.strip():
+            continue
+        m = RE_FECHA_CORREO.search(linea)
+        if not m:
+            continue                                   # encabezados, títulos y líneas sin fecha
+        try:
+            eta = date(int(m.group(3)), int(m.group(2)), int(m.group(1))).isoformat()
+        except ValueError:
+            continue
+        antes = linea[:m.start()]
+        celdas = [c.strip() for c in (antes.split("\t") if "\t" in antes else re.split(r"\s{2,}", antes)) if c.strip()]
+        if not celdas:
+            continue
+        if len(celdas) >= 2:
+            marca, po = celdas[0], " ".join(celdas[1:])
+        else:
+            po = celdas[0]
+        dest = re.search(r"-\s*(CCP|SCL)\s*$", po.upper())
+        filas.append({"marca": marca.upper(), "po": re.sub(r"\s+", " ", po), "eta": eta,
+                      "bodega": BODEGAS_ARRIBO[dest.group(1)] if dest else bodega_defecto})
+    return filas
+
+
 PROMPT_PL = (
     "Actúa como especialista en comercio exterior. Extrae los datos del packing list adjunto y devuelve SOLO un JSON válido. "
     "CONTENEDOR: solo números de contenedor ISO 6346 (4 letras + 7 números, ej. MSKU1234567). El nombre del barco, la nave, "
@@ -137,6 +182,10 @@ def leer_llegadas(page, desde: date, hasta: date) -> list:
                              ).execute().data or [])
 
 
+def leer_arribos(page) -> list:
+    return list(supabase.rpc("wms_arribos_programados", {"p_bodega": obtener_bodega_activa(page)}).execute().data or [])
+
+
 class LlegadasModulo:
     def __init__(self, page: ft.Page, panel_recepciones=None, recepcion=None):
         self.page = page
@@ -167,13 +216,19 @@ class LlegadasModulo:
             columns=[_col("Contenedor"), _col("OC"), _col("Proveedor"), _col("PL"), _col("Unidades", True), _col("Informado"),
                      _col("ETA"), _col("")], rows=[])
         self.txt_vacio_pa = _t("No hay PL informados pendientes de agenda.", 12.5, UI["texto_2"])
+        self.arribos = []
+        self.tabla_arr = ft.DataTable(
+            heading_row_height=38, data_row_min_height=44, data_row_max_height=72,
+            columns=[_col("ETA a CD"), _col("Marca"), _col("PO"), _col("Contenedor(es)"), _col("Estado"), _col("")], rows=[])
+        self.txt_vacio_arr = _t("No hay arribos informados. Use «Pegar tabla del correo» o «Agregar PO».", 12.5, UI["texto_2"])
         self.grilla = ft.Column(spacing=4, tight=True)
         self.tabla = ft.DataTable(
             heading_row_height=38, data_row_min_height=40, data_row_max_height=52, show_checkbox_column=False,
             columns=[_col("Fecha"), _col("Hora"), _col("Contenedor"), _col("OC"), _col("Proveedor"), _col("PL"),
                      _col("Unidades PL", True), _col("Estado")], rows=[])
         self.txt_vacio = _t("No hay contenedores agendados este mes. Use «Agendar contenedores».", 12.5, UI["texto_2"])
-        leyenda = ft.Row([_chip(t, c) for c, t in ESTADOS.values()], spacing=8, wrap=True)
+        leyenda = ft.Row([_chip(t, c) for c, t in ESTADOS.values()] + [_chip("ETA del correo · sin contenedor", "#F59E0B")],
+                         spacing=8, wrap=True)
 
         # Cabecera común (mes, acciones e indicadores) y un cuerpo por sub-módulo: calendario / PL por agendar / del mes
         self.cabecera_cal = ft.Column([
@@ -204,11 +259,20 @@ class LlegadasModulo:
                 ui_kpi(self.k_mes, "Contenedores del mes", ft.Icons.CALENDAR_MONTH_OUTLINED, UI["acento"], self.k_mes_d),
             ], spacing=12, run_spacing=12),
         ], spacing=14, tight=True)
-        self.cuerpo_pa = ui_tarjeta(ft.Column([ui_tabla(self.tabla_pa, 520), self.txt_vacio_pa], spacing=8, tight=True),
+        self.cuerpo_arr = ui_tarjeta(
+            ft.Column([ui_tabla(self.tabla_arr, 420), self.txt_vacio_arr], spacing=8, tight=True),
+            titulo="Próximos arribos (correo)",
+            subtitulo="PO con su ETA a CD, antes de saber el contenedor. Cuando llegue el dato, «Contenedor». Con el contenedor "
+                      "asignado, el estado avanza solo: PL cargado, agendado y recepcionado.",
+            acciones=[ui_boton("Pegar tabla del correo", ft.Icons.CONTENT_PASTE_ROUNDED, lambda e: self._arribos_pegar()),
+                      ui_boton("Agregar PO", ft.Icons.ADD_ROUNDED, lambda e: self._arribo_editar(None), "secundario")],
+            icono=ft.Icons.SAILING_OUTLINED)
+        self.cuerpo_pl = ui_tarjeta(ft.Column([ui_tabla(self.tabla_pa, 520), self.txt_vacio_pa], spacing=8, tight=True),
                        titulo="PL informados por agendar",
                        subtitulo="Ricci informa el PL antes de la liberación: se carga aquí con «Cargar PL». Cuando Marco da la "
                                  "hora, «Agendar» (o pegue su correo en «Agenda de Marco»).",
                        icono=ft.Icons.PENDING_ACTIONS_ROUNDED)
+        self.cuerpo_pa = ft.Column([self.cuerpo_arr, self.cuerpo_pl], spacing=14, tight=True)
         self.cuerpo_cal = ui_tarjeta(ft.Column([leyenda, self.grilla], spacing=10, tight=True), titulo="Calendario de llegada de contenedores",
                        subtitulo="Agendados en su día de cita; los recepcionados, en el día que el WMS escaneó el primer pallet. "
                                  "Clic en un contenedor para ver su OC, la línea de tiempo y el PL contra lo recibido.",
@@ -250,6 +314,15 @@ class LlegadasModulo:
             if "wms_llegadas_contenedores" in msg or "PGRST202" in msg:
                 msg = "falta ejecutar 82_llegadas_contenedores.sql en Supabase"
             self._notificar(f"No se pudo leer la agenda: {msg}", "#B91C1C")
+        try:
+            self.arribos = leer_arribos(self.page)
+        except Exception as ex:
+            self.arribos = []
+            msg = str(getattr(ex, "message", None) or ex)
+            if "wms_arribos_programados" in msg or "PGRST202" in msg:
+                self.txt_vacio_arr.value = "Falta ejecutar 99_arribos_programados.sql en Supabase."
+            else:
+                self._notificar(f"No se pudieron leer los próximos arribos: {msg}", "#B91C1C")
         self._pintar()
 
     def _refrescar_si_visible(self):
@@ -313,6 +386,32 @@ class LlegadasModulo:
                 ft.DataCell(ui_boton("Agendar", ft.Icons.EVENT_AVAILABLE_OUTLINED, lambda e, x=c: self._agendar_uno(x), "texto")),
             ]) for c in por_agendar]
         self.txt_vacio_pa.visible = not por_agendar
+        q = (self.txt_buscar.value or "").strip().upper()
+        arribos = [a for a in self.arribos
+                   if not q or q in f"{a.get('marca')} {a.get('po')} {' '.join(x.get('contenedor') or '' for x in a.get('contenedores') or [])}".upper()]
+        self.tabla_arr.rows = [ft.DataRow(cells=[
+            ft.DataCell(_t(_fecha(a.get("eta")) if a.get("eta") else "—", 12.5, peso=ft.FontWeight.W_700)),
+            ft.DataCell(_t(a.get("marca") or "—", 12)),
+            ft.DataCell(_t(a.get("po"), 12.5, UI["acento"], ft.FontWeight.W_700)),
+            ft.DataCell(ft.Column([
+                ft.Row([_t(x.get("contenedor"), 12, peso=ft.FontWeight.W_600),
+                        _chip(*reversed(ESTADO_CONT_ARRIBO.get(x.get("estado"), (UI["texto_2"], x.get("estado") or ""))))
+                        if x.get("estado") != "AGENDADO" else
+                        _chip(f"Agendado {_fecha(x.get('fecha_cita'))} {x.get('hora_cita') or ''}".strip(), ESTADO_CONT_ARRIBO["AGENDADO"][0])],
+                       spacing=6) for x in (a.get("contenedores") or [])] or [_t("Sin contenedor", 12, UI["texto_3"])],
+                spacing=2, tight=True)),
+            ft.DataCell(_chip("ETA pasada · sin contenedor", "#d03b3b")
+                        if a.get("estado") == "SIN_CONTENEDOR" and a.get("eta") and str(a["eta"])[:10] < hoy.isoformat() else
+                        _chip(*reversed(ESTADO_ARRIBO.get(a.get("estado"), (UI["texto_2"], a.get("estado") or ""))))),
+            ft.DataCell(ft.Row([
+                ui_boton("Contenedor", ft.Icons.DIRECTIONS_BOAT_OUTLINED, lambda e, x=a: self._arribo_contenedores(x), "texto"),
+                ft.IconButton(icon=ft.Icons.EDIT_OUTLINED, icon_color=UI["texto_2"], tooltip="Editar ETA, marca o PO",
+                              on_click=lambda e, x=a: self._arribo_editar(x)),
+                ft.IconButton(icon=ft.Icons.DELETE_OUTLINE_ROUNDED, icon_color="#d03b3b", tooltip="Quitar este arribo",
+                              on_click=lambda e, x=a: self._arribo_quitar(x)),
+            ], spacing=0, tight=True)),
+        ]) for a in arribos]
+        self.txt_vacio_arr.visible = not arribos
         atr = [c for c in todas if c.get("estado") == "ATRASADO"]
         self.k_hoy.value = str(len(hoy_l))
         llegaron = sum(1 for c in hoy_l if c.get("estado") == "LLEGO")
@@ -326,7 +425,11 @@ class LlegadasModulo:
         por_dia = {}
         for c in del_mes:
             por_dia.setdefault(str(c.get("fecha"))[:10], []).append(c)
-        self._pintar_grilla(por_dia)
+        eta_dia = {}
+        for a in arribos:      # en el calendario: solo los que aún no tienen contenedor, en su ETA
+            if a.get("estado") == "SIN_CONTENEDOR" and a.get("eta") and ini.isoformat() <= str(a["eta"])[:10] <= fin.isoformat():
+                eta_dia.setdefault(str(a["eta"])[:10], []).append(a)
+        self._pintar_grilla(por_dia, eta_dia)
         self.tabla.rows = [ft.DataRow(
             on_select_change=lambda e, x=c: self._detalle(x),
             cells=[
@@ -348,7 +451,7 @@ class LlegadasModulo:
             nombre = f"Recepcionado {formatear_fecha_hora_chile(c.get('llego_en'))[-5:]}"
         return _chip(nombre, color)
 
-    def _pintar_grilla(self, por_dia):
+    def _pintar_grilla(self, por_dia, eta_dia=None):
         hoy = date.today()
         semanas = calendar.Calendar(firstweekday=0).monthdatescalendar(self.anio, self.mes)
         filas = [ft.Row([ft.Container(expand=1, content=_t(d, 11.5, UI["texto_2"], ft.FontWeight.W_600)) for d in DIAS], spacing=4)]
@@ -372,6 +475,18 @@ class LlegadasModulo:
                         ], spacing=0, tight=True)))
                 if len(lista) > 4:
                     chips.append(ft.Text(f"+{len(lista) - 4} más", size=10.5, color=UI["acento"]))
+                etas = (eta_dia or {}).get(d.isoformat(), [])
+                cupo = max(0, 4 - len(lista[:4]))
+                for a in etas[:cupo]:
+                    chips.append(ft.Container(
+                        padding=ft.Padding.symmetric(horizontal=6, vertical=2), border_radius=4,
+                        bgcolor=ft.Colors.with_opacity(0.10, "#F59E0B"), border=ft.Border.all(1, ft.Colors.with_opacity(0.6, "#F59E0B")),
+                        ink=True, on_click=lambda e, x=a: self._arribo_contenedores(x),
+                        tooltip=f"ETA del correo · {a.get('marca') or ''} {a.get('po')} · sin contenedor (clic para asignarlo)",
+                        content=ft.Text(f"ETA  {a.get('po')}", size=10.5, color=UI["texto"], weight=ft.FontWeight.W_600,
+                                        max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)))
+                if len(etas) > cupo:
+                    chips.append(ft.Text(f"+{len(etas) - cupo} ETA", size=10.5, color="#F59E0B"))
                 celdas.append(ft.Container(
                     expand=1, height=150, padding=6, border_radius=6,
                     bgcolor=UI["card_alt"] if del_mes else UI["bg"],
@@ -541,6 +656,154 @@ class LlegadasModulo:
                 self._notificar(f"No se pudo cancelar: {ex}", "#B91C1C")
         self._dialogo("Cancelar cita", _t(f"Se cancela la cita de {c.get('contenedor')} del {_fecha(c.get('fecha_cita'))}.", 13),
                       [ui_boton("Volver", None, self._cerrar, "texto"), ui_boton("Cancelar cita", None, ok, "peligro")], 420)
+
+    # ================================================================== próximos arribos (correo, script 99)
+    def _campo(self, label, value="", width=None, **kw):
+        return ft.TextField(label=label, value=value, dense=True, width=width, bgcolor=UI["input"], color=UI["texto"],
+                            border_color=UI["borde"], focused_border_color=UI["acento"], text_style=ft.TextStyle(size=12), **kw)
+
+    def _usuario(self):
+        return str(getattr(self.page, "usuario_actual", "") or "PC")
+
+    def _error(self, ex):
+        return str(getattr(ex, "message", None) or ex).replace("WMS: ", "")
+
+    def _arribos_pegar(self):
+        """Pega la tabla «Próximos arribos» del correo: se revisa antes de guardar."""
+        bodega = obtener_bodega_activa(self.page)
+        txt = self._campo("Pegue aquí la tabla del correo (MARCA · PO · ETA A CD)", None, 630, multiline=True, min_lines=6, max_lines=10)
+        vista = ft.Column(spacing=4, tight=True)
+        estado = {"filas": []}
+        btn = ui_boton("Guardar arribos", ft.Icons.SAVE_ROUNDED, None, disabled=True)
+
+        def revisar(e=None):
+            estado["filas"] = leer_tabla_arribos(txt.value, bodega)
+            vista.controls = [ft.Row([
+                _t(_fecha(f["eta"]), 12, peso=ft.FontWeight.W_700), _t(f["marca"] or "—", 12, UI["texto_2"]),
+                _t(f["po"], 12, UI["acento"], ft.FontWeight.W_600),
+                _t("Llega a " + ("Concepción" if "Concep" in f["bodega"] else "Santiago" if "Santiago" in f["bodega"] else f["bodega"]),
+                   12, UI["texto_2"])], spacing=12) for f in estado["filas"]] or [
+                _t("Todavía no se reconoce ninguna fila con fecha (DD-MM-AAAA).", 12, UI["texto_3"])]
+            btn.disabled = not estado["filas"]
+            btn.content.value = f"Guardar {len(estado['filas'])} arribo(s)" if estado["filas"] else "Guardar arribos"
+            self._update()
+
+        def guardar(e):
+            try:
+                r = supabase.rpc("wms_arribos_guardar", {"p_filas": estado["filas"], "p_bodega": bodega,
+                                                          "p_usuario": self._usuario(), "p_origen": "Correo próximos arribos"}).execute().data or {}
+                self._cerrar()
+                self._notificar(f"Arribos guardados: {r.get('nuevos', 0)} nuevos, {r.get('actualizados', 0)} con ETA actualizada.",
+                                "#047857")
+                self.refrescar()
+            except Exception as ex:
+                self._notificar(f"No se pudieron guardar: {self._error(ex)}", "#B91C1C")
+
+        txt.on_change = revisar
+        btn.on_click = guardar
+        revisar()
+        self._dialogo("Pegar arribos del correo", ft.Column([
+            _t("Copie la tabla del correo (desde el encabezado hasta la última fila) y péguela. Si una PO ya está registrada, "
+               "se actualiza su ETA. Las PO que terminan en «- CCP» quedan para Concepción y «- SCL» para Santiago; "
+               "las demás, para la bodega activa.", 12, UI["texto_2"]),
+            txt, _t("Se van a guardar:", 12.5, peso=ft.FontWeight.W_600),
+            ft.Container(content=ft.Column([vista], scroll=ft.ScrollMode.AUTO), height=200)], spacing=10, tight=True),
+            [ui_boton("Cancelar", None, self._cerrar, "texto"), btn], 660)
+
+    def _arribo_editar(self, a):
+        a = a or {}
+        bodega = a.get("bodega") or obtener_bodega_activa(self.page)
+        f_marca = self._campo("Marca", a.get("marca") or "", 200)
+        f_po = self._campo("PO", a.get("po") or "", 260)
+        f_eta = self._campo("ETA a CD (DD-MM-AAAA)", _fecha(a.get("eta")) if a.get("eta") else "", 200)
+        f_obs = self._campo("Observación (opcional)", a.get("observacion") or "")
+        dd = ft.Dropdown(label="Llega a", value=bodega, dense=True, width=240, bgcolor=UI["input"], color=UI["texto"],
+                         border_color=UI["borde"], text_style=ft.TextStyle(size=12),
+                         options=[ft.DropdownOption(key=v, text=v) for v in dict.fromkeys(list(BODEGAS_ARRIBO.values()) + [bodega])])
+
+        def guardar(e):
+            eta = _fecha_iso(f_eta.value) if (f_eta.value or "").strip() else None
+            if (f_eta.value or "").strip() and not eta:
+                self._notificar("ETA inválida: use DD-MM-AAAA.", "#D97706")
+                return
+            if not (f_po.value or "").strip():
+                self._notificar("Falta la PO.", "#D97706")
+                return
+            fila = {"marca": f_marca.value, "po": f_po.value, "eta": eta or "", "bodega": dd.value, "observacion": f_obs.value}
+            if a.get("id"):
+                fila["id"] = a["id"]
+            try:
+                supabase.rpc("wms_arribos_guardar", {"p_filas": [fila], "p_bodega": dd.value, "p_usuario": self._usuario(),
+                                                      "p_origen": "Agregado a mano"}).execute()
+                self._cerrar()
+                self._notificar(f"Arribo {f_po.value.strip()} guardado.", "#047857")
+                self.refrescar()
+            except Exception as ex:
+                self._notificar(f"No se pudo guardar: {self._error(ex)}", "#B91C1C")
+        self._dialogo("Editar arribo" if a.get("id") else "Agregar PO por llegar", ft.Column([
+            ft.Row([f_marca, f_po], spacing=10, wrap=True), ft.Row([f_eta, dd], spacing=10, wrap=True), f_obs],
+            spacing=10, tight=True),
+            [ui_boton("Cancelar", None, self._cerrar, "texto"), ui_boton("Guardar", ft.Icons.SAVE_ROUNDED, guardar)], 560)
+
+    def _arribo_contenedores(self, a):
+        """Asigna el o los contenedores de la PO (uno por línea o separados por coma)."""
+        actuales = [x.get("contenedor") for x in (a.get("contenedores") or []) if x.get("contenedor")]
+        txt = self._campo("Contenedor(es)", "\n".join(actuales), 480, multiline=True, min_lines=2, max_lines=6,
+                          hint_text="Ej. MSKU1234567 · uno por línea o separados por coma")
+        aviso = _t("", 12, "#D97706")
+        estado = {"confirmar": False}
+
+        def guardar(e):
+            partes = [p for p in re.split(r"[,;\n]+", txt.value or "") if p.strip()]
+            lista, malos, dudosos = [], [], []
+            for p in partes:
+                c = contenedor_normal(p)
+                if not c:
+                    malos.append(p.strip())
+                    continue
+                if not digito_control_ok(c):
+                    dudosos.append(c)
+                lista.append(c)
+            if malos:
+                aviso.value = f"No es un contenedor (4 letras y 7 números): {', '.join(malos)}"
+                aviso.color = "#B91C1C"
+                self._update()
+                return
+            if dudosos and not estado["confirmar"]:
+                estado["confirmar"] = True
+                aviso.value = (f"Revise {', '.join(dudosos)}: el dígito de control no calza (suele ser un error de tipeo). "
+                               "Si está bien, toque Guardar otra vez.")
+                aviso.color = "#D97706"
+                self._update()
+                return
+            try:
+                supabase.rpc("wms_arribo_contenedores", {"p_id": a.get("id"), "p_contenedores": list(dict.fromkeys(lista)),
+                                                         "p_usuario": self._usuario()}).execute()
+                self._cerrar()
+                self._notificar(f"{a.get('po')}: " + (f"{len(lista)} contenedor(es) asignado(s)." if lista else "sin contenedor."),
+                                "#047857")
+                self.refrescar()
+            except Exception as ex:
+                self._notificar(f"No se pudo asignar: {self._error(ex)}", "#B91C1C")
+        self._dialogo(f"Contenedor de {a.get('po')}", ft.Column([
+            _t(f"{a.get('marca') or ''} · ETA {_fecha(a.get('eta')) if a.get('eta') else 'sin fecha'}", 12.5, UI["texto_2"]),
+            _t("Con el contenedor asignado, el arribo sigue solo: cuando se cargue su PL, se agende o se reciba el primer pallet, "
+               "aquí se ve.", 12, UI["texto_2"]),
+            txt, aviso], spacing=10, tight=True),
+            [ui_boton("Cancelar", None, self._cerrar, "texto"), ui_boton("Guardar", ft.Icons.SAVE_ROUNDED, guardar)], 520)
+
+    def _arribo_quitar(self, a):
+        def ok(e):
+            try:
+                supabase.rpc("wms_arribo_anular", {"p_id": a.get("id"), "p_usuario": self._usuario()}).execute()
+                self._cerrar()
+                self._notificar(f"Arribo {a.get('po')} quitado.", "#047857")
+                self.refrescar()
+            except Exception as ex:
+                self._notificar(f"No se pudo quitar: {self._error(ex)}", "#B91C1C")
+        self._dialogo("Quitar arribo", _t(f"Se quita {a.get('po')} ({a.get('marca') or ''}) de los próximos arribos. "
+                                          "Úselo si la PO no va a llegar o se registró dos veces.", 13),
+                      [ui_boton("Volver", None, self._cerrar, "texto"), ui_boton("Quitar", None, ok, "peligro")], 460)
 
     def _agendar(self):
         if self.panel_recepciones is None:
