@@ -194,6 +194,9 @@ class AvanceOtPanel:
         self.btn_excel_guia = ui_boton("Excel para guía", _ic("TABLE_VIEW_ROUNDED", "DOWNLOAD_ROUNDED"),
                                        lambda e: self._excel_guia(), "secundario",
                                        tooltip="Resumen, consolidado por SKU (lote, vencimiento, cajas, unidades, peso) y detalle por pallet")
+        self.btn_lote = ui_boton("Cambiar lote / fecha", _ic("EDIT_CALENDAR_ROUNDED", "EDIT_OUTLINED"),
+                                 lambda e: self._dialogo_lote(), "secundario",
+                                 tooltip="Corrige el lote o el vencimiento de cajas pickeadas (y el stock de Santiago)")
         self.btn_pdf_pallets = ui_boton("PDF de pallets", _ic("PICTURE_AS_PDF_ROUNDED"), lambda e: self._pdf_pallets(),
                                         "secundario",
                                         tooltip="Una hoja por pallet para pegar: LPN con código de barras, SKU, lote, vencimiento y cantidades")
@@ -216,7 +219,11 @@ class AvanceOtPanel:
 
         self.tabla_pallets = _tabla([("#", True), ("LPN", False), ("Estado", False), ("Cajas", True), ("Unidades", True),
                                      ("SKU", True), ("Operadores", False), ("Inicio", False), ("Última caja / cierre", False),
-                                     ("Duración", False)])
+                                     ("Duración", False), ("Revisión packing", False)])
+        # Revisión de packing (script 101): pallets contados a ciegas en el celular antes de enviar
+        self.revisiones = []
+        self.lbl_revision = ft.Text("", size=12.5, color=UI["texto_2"])
+        self.col_revision = ft.Column(spacing=10, tight=True)
         self.tabla_oper = _tabla([("Operador", False), ("Cajas", True), ("Unidades", True), ("Cajas última hora", True),
                                   ("Última caja", False)])
         self.fila_horas = ft.Row(spacing=6, vertical_alignment=ft.CrossAxisAlignment.END, scroll=ft.ScrollMode.AUTO)
@@ -267,18 +274,24 @@ class AvanceOtPanel:
             ], spacing=14, tight=True),
             "skus": ui_tarjeta(ui_tabla(self.tabla_lineas, 520), titulo="SKU de la OT", icono=_ic("LIST_ALT_ROUNDED"),
                                acciones=[self.lbl_lineas, self.sw_pend]),
+            "revision": ui_tarjeta(ft.Column([self.lbl_revision, self.col_revision], spacing=12, tight=True),
+                                   titulo="Revisión de packing",
+                                   subtitulo="Pallets contados a ciegas en el celular (módulo «Revisión de pallets OT») antes de "
+                                             "enviar. Una diferencia de lote o fecha se corrige con «Corregir» (o «Cambiar lote / fecha» "
+                                             "arriba) y después se marca resuelta.",
+                                   icono=_ic("PLAYLIST_ADD_CHECK_ROUNDED", "FACT_CHECK_OUTLINED")),
         }
         self.seccion = "resumen"
         self.cuerpo = ft.Container(content=self.secciones["resumen"])
         self.vista = ft.Column([
             ft.Row([self.dd_ot, ui_boton("Actualizar", _ic("REFRESH_ROUNDED"), lambda e: self.refrescar(), "secundario"),
-                    self.btn_sumar, self.btn_excel_guia, self.btn_pdf_pallets, self.sw_auto, self.lbl_hora],
+                    self.btn_sumar, self.btn_lote, self.btn_excel_guia, self.btn_pdf_pallets, self.sw_auto, self.lbl_hora],
                    spacing=10, wrap=True, run_spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
             self.cuerpo,
         ], spacing=14, tight=True)
 
     def mostrar(self, seccion: str):
-        """Cambia de sub-módulo: resumen, pallets, fotos, operadores o skus."""
+        """Cambia de sub-módulo: resumen, pallets, fotos, operadores, skus o revision."""
         self.seccion = seccion if seccion in self.secciones else "resumen"
         self.cuerpo.content = self.secciones[self.seccion]
 
@@ -347,11 +360,16 @@ class AvanceOtPanel:
 
     def _cargar_ot(self):
         self.data = None
+        self.revisiones = []
         if self.orden_id:
             try:
                 self.data = self._rpc("wms_ot_avance", {"p_orden_id": int(self.orden_id)}) or None
             except Exception as ex:
                 self._notificar(f"No se pudo leer el avance de la OT: {_error(ex)}", "#B91C1C")
+            try:
+                self.revisiones = list(self._rpc("wms_ot_revisiones_lista", {"p_orden_id": int(self.orden_id)}) or [])
+            except Exception:
+                self.revisiones = []          # falta 101_ot_revision_packing.sql: el resto sigue igual
         self._pintar()
         self._update()
 
@@ -513,8 +531,226 @@ class AvanceOtPanel:
                 _celda(_hora(p.get("primera") or p.get("creado_en")), UI["texto_2"]),
                 _celda(_hora(p.get("ultima")) if abierto else _hora(p.get("cerrado_en")), UI["texto_2"]),
                 _celda(dur, UI["texto_2"]),
+                ft.DataCell(self._chip_revision(self._ultima_revision().get(str(p.get("lpn") or "").upper()))),
             ]))
         self.tabla_pallets.rows = filas
+        self._pintar_revision()
+
+    # ------------------------------------------------------------------ revisión de packing
+    def _ultima_revision(self) -> dict:
+        ultima = {}
+        for r in sorted(self.revisiones or [], key=lambda x: x.get("id") or 0):
+            ultima[str(r.get("lpn") or "").upper()] = r
+        return ultima
+
+    @staticmethod
+    def _chip(texto, color):
+        return ft.Container(
+            padding=ft.Padding.symmetric(horizontal=8, vertical=2), border_radius=10,
+            bgcolor=ft.Colors.with_opacity(0.15, color), border=ft.Border.all(1, ft.Colors.with_opacity(0.5, color)),
+            content=ft.Text(texto, size=10.5, color=color, weight=ft.FontWeight.W_700))
+
+    def _chip_revision(self, r):
+        if r is None:
+            return self._chip("Sin revisar", UI["texto_3"])
+        if r.get("resultado") == "CONFORME":
+            return self._chip("Conforme", UI["exito"])
+        return self._chip("Corregida", "#38BDF8") if r.get("resuelta_en") else self._chip("Con diferencias", UI["alerta"])
+
+    def _pintar_revision(self):
+        pallets = [p for p in ((self.data or {}).get("pallets") or []) if p.get("estado") != "ABIERTO"]
+        ultima = self._ultima_revision()
+        revisados = [p for p in pallets if str(p.get("lpn") or "").upper() in ultima]
+        pend = sum(1 for r in ultima.values() if r.get("resultado") == "CON_DIFERENCIAS" and not r.get("resuelta_en"))
+        self.lbl_revision.value = (f"{len(revisados)} de {len(pallets)} pallets cerrados revisados"
+                                   + (f" · {pend} con diferencias por corregir" if pend else "")
+                                   if pallets else "Esta OT todavía no tiene pallets cerrados.")
+        self.lbl_revision.color = UI["alerta"] if pend else UI["texto_2"]
+        nombres = {"OK": ("Coincide", UI["exito"]), "FALTAN": ("Faltan", UI["alerta"]), "SOBRAN": ("Sobran", UI["alerta"]),
+                   "LOTE_FECHA_DISTINTA": ("Lote o fecha distinta", UI["alerta"]),
+                   "NO_ENCONTRADO": ("No se encontró en el pallet", "#d03b3b"), "NO_ESTABA": ("No debía estar", "#d03b3b")}
+        bloques = []
+        for r in sorted(self.revisiones or [], key=lambda x: -(x.get("id") or 0)):
+            ok = r.get("resultado") == "CONFORME"
+            color = UI["exito"] if ok else ("#38BDF8" if r.get("resuelta_en") else UI["alerta"])
+            lineas = []
+            for l in r.get("lineas") or []:
+                nombre, col = nombres.get(l.get("estado"), (l.get("estado"), UI["texto_2"]))
+                if l.get("estado") in ("FALTAN", "SOBRAN"):
+                    nombre += f" {abs(_n(l.get('unidades_contadas')) - _n(l.get('unidades_sistema')))} UN"
+                sis = (f"sistema {_miles(l.get('unidades_sistema'))} UN · {l.get('lote_sistema') or 'S/L'} · "
+                       f"{l.get('venc_sistema') or 'S/F'}" if l.get("lote_sistema") or l.get("venc_sistema") else "")
+                cnt = (f"contado {_miles(l.get('unidades_contadas'))} UN · {l.get('lote_contado') or 'S/L'} · "
+                       f"{l.get('venc_contado') or 'S/F'}" if l.get("lote_contado") or l.get("venc_contado") else "")
+                corregir = []
+                if (l.get("estado") == "LOTE_FECHA_DISTINTA" and (l.get("lote_sistema") or l.get("venc_sistema"))
+                        and not ok and not r.get("resuelta_en")):
+                    contada = next((x for x in r.get("lineas") or [] if x.get("sku") == l.get("sku")
+                                    and x.get("estado") == "LOTE_FECHA_DISTINTA" and (x.get("lote_contado") or x.get("venc_contado"))), {})
+                    corregir = [ft.TextButton("Corregir", icon=_ic("EDIT_CALENDAR_ROUNDED", "EDIT_OUTLINED"),
+                                              on_click=lambda e, rr=r, ll=l, cc=contada: self._dialogo_lote(
+                                                  lpn=rr.get("lpn"), sku=ll.get("sku"), lote=ll.get("lote_sistema"),
+                                                  venc=ll.get("venc_sistema"), nuevo_lote=cc.get("lote_contado"),
+                                                  nuevo_venc=cc.get("venc_contado"),
+                                                  motivo=f"Revisión de packing de {rr.get('lpn')}: la caja dice "
+                                                         f"{cc.get('lote_contado') or 'S/L'} · {cc.get('venc_contado') or 'S/F'}"))]
+                lineas.append(ft.Row([ft.Text(str(l.get("sku") or ""), size=12, weight=ft.FontWeight.W_700, color=UI["texto"], width=80),
+                                      self._chip(nombre, col),
+                                      ft.Text("  ·  ".join(x for x in (sis, cnt) if x), size=11.5, color=UI["texto_2"], expand=True),
+                                      *corregir],
+                                     spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER))
+            acciones = ([ui_boton("Marcar resuelta", _ic("TASK_ALT_ROUNDED", "CHECK_CIRCLE_OUTLINE"),
+                                  lambda e, x=r: self._resolver_revision(x), "secundario")]
+                        if not ok and not r.get("resuelta_en") else [])
+            bloques.append(ft.Container(
+                padding=10, border_radius=8, bgcolor=UI["card_alt"], border=ft.Border(left=ft.BorderSide(3, color)),
+                content=ft.Column([
+                    ft.Row([ft.Text(f"{r.get('lpn')} · {formatear_fecha_hora_chile(r.get('creado_en'))} · {r.get('usuario') or ''}"
+                                    + (" · sorteado" if r.get("sorteado") else ""), size=12.5, weight=ft.FontWeight.W_700,
+                                    color=UI["texto"], expand=True),
+                            self._chip("Conforme" if ok else ("Corregida" if r.get("resuelta_en") else "Con diferencias"), color),
+                            *acciones], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                    *([ft.Text(f"Obs.: {r.get('observacion')}", size=11.5, color=UI["texto_2"])] if r.get("observacion") else []),
+                    *([ft.Text(f"Resuelta {formatear_fecha_hora_chile(r.get('resuelta_en'))} · {r.get('resuelta_por') or ''}: "
+                               f"{r.get('nota_resolucion') or ''}", size=11.5, color="#38BDF8")] if r.get("resuelta_en") else []),
+                    *lineas,
+                ], spacing=4, tight=True)))
+        self.col_revision.controls = bloques or [ft.Text(
+            "Ningún pallet de esta OT se ha revisado. Se hace en el celular: módulo «Revisión de pallets OT».",
+            size=12.5, color=UI["texto_3"])]
+
+    # ------------------------------------------------------------------ cambiar lote / fecha (antes solo en Cargas de camión)
+    def _asegurar_cajas(self) -> list:
+        if self.cajas_detalle is None and self.orden_id:
+            try:
+                self.cajas_detalle = list(self._rpc("wms_ot_cajas_detalle", {"p_orden_id": int(self.orden_id)}) or [])
+            except Exception as ex:
+                self.cajas_detalle = []
+                self._notificar(f"No se pudieron leer las cajas de la OT: {_error(ex)}", "#B91C1C")
+        return self.cajas_detalle or []
+
+    def _dialogo_lote(self, lpn=None, sku=None, lote=None, venc=None, nuevo_lote=None, nuevo_venc=None, motivo=""):
+        """Elegir pallet y producto (SKU · lote · vencimiento) y corregir el lote o la fecha de sus cajas.
+        Usa wms_ot_ajustar_lote (script 40): corrige el stock de Santiago y regenera el packing list."""
+        cajas = self._asegurar_cajas()
+        if not cajas:
+            self._notificar("Esta OT no tiene cajas pickeadas.", "#D97706")
+            return
+
+        def campo(label, ancho, valor="", **kw):
+            return ft.TextField(label=label, value=valor or "", dense=True, width=ancho, bgcolor=UI["input"], color=UI["texto"],
+                                border_color=UI["borde"], focused_border_color=UI["acento"], text_style=ft.TextStyle(size=12), **kw)
+
+        def clave(c):
+            return f"{c.get('sku')}|{c.get('lote') or 'S/L'}|{c.get('fecha_vencimiento_cl') or 'S/F'}"
+
+        lpns = sorted({str(c.get("lpn") or "") for c in cajas})
+        estilo_dd = dict(dense=True, bgcolor=UI["input"], border_color=UI["borde"], focused_border_color=UI["acento"],
+                         color=UI["texto"], text_style=ft.TextStyle(size=12, color=UI["texto"]),
+                         label_style=ft.TextStyle(color=UI["texto_2"]))
+        dd_lpn = ft.Dropdown(label="Pallet (LPN)", width=220, value=lpn if lpn in lpns else (lpns[0] if lpns else None),
+                             options=[ft.DropdownOption(key=x, text=x) for x in lpns], **estilo_dd)
+        dd_prod = ft.Dropdown(label="Producto · lote · vencimiento", width=440, **estilo_dd)
+        lbl_info = ft.Text("", size=12, color=UI["texto"])
+        txt_cant = campo("Cajas a cambiar", 140, keyboard_type=ft.KeyboardType.NUMBER)
+        txt_lote = campo("Lote correcto", 200, nuevo_lote)
+        txt_venc = campo("Vencimiento (DD-MM-AAAA)", 220, str(nuevo_venc or "").replace("/", "-"))
+        txt_motivo = campo("Motivo", 460, motivo, multiline=True)
+        sw_stock = ft.Switch(label="Corregir también el stock de Santiago (devuelve el lote anterior y descuenta el nuevo)",
+                             value=True, active_color=UI["exito"], label_text_style=ft.TextStyle(size=12, color=UI["texto"]))
+        grupos = {}
+
+        def pintar_productos(e=None, inicial=False):
+            grupos.clear()
+            for c in cajas:
+                if str(c.get("lpn") or "") == dd_lpn.value:
+                    grupos.setdefault(clave(c), []).append(c)
+            dd_prod.options = [ft.DropdownOption(
+                key=k, text=f"{k.split('|')[0]} · lote {k.split('|')[1]} · vence {k.split('|')[2]} · "
+                            f"{len(v)} cj · {_miles(sum(_n(x.get('unidades')) for x in v))} UN")
+                for k, v in sorted(grupos.items())]
+            pedido = f"{sku}|{lote or 'S/L'}|{str(venc or 'S/F').replace('/', '-')}" if inicial and sku else None
+            dd_prod.value = pedido if pedido in grupos else (next(iter(sorted(grupos)), None))
+            elegir_producto()
+
+        def elegir_producto(e=None):
+            g = grupos.get(dd_prod.value) or []
+            lbl_info.value = (f"{g[0].get('descripcion') or ''} · {len(g)} caja(s) · {_miles(sum(_n(x.get('unidades')) for x in g))} UN"
+                              if g else "Elija el producto.")
+            txt_cant.value = str(len(g)) if g else ""
+            if g and not (txt_lote.value or "").strip() and not nuevo_lote:
+                txt_lote.value = str(g[0].get("lote") or "")
+            if g and not (txt_venc.value or "").strip() and not nuevo_venc:
+                txt_venc.value = str(g[0].get("fecha_vencimiento_cl") or "")
+            self._update()
+
+        evento = "on_select" if "on_select" in inspect.signature(ft.Dropdown.__init__).parameters else "on_change"
+        setattr(dd_lpn, evento, pintar_productos)
+        setattr(dd_prod, evento, elegir_producto)
+        pintar_productos(inicial=True)
+
+        def confirmar(e=None):
+            g = sorted(grupos.get(dd_prod.value) or [], key=lambda x: x.get("id") or 0)
+            try:
+                n = int(str(txt_cant.value or "0").strip())
+            except ValueError:
+                n = 0
+            if not g or n <= 0 or n > len(g):
+                self._notificar(f"Cajas a cambiar: entre 1 y {len(g)}.", "#D97706")
+                return
+            if len((txt_motivo.value or "").strip()) < 4:
+                self._notificar("Escriba el motivo.", "#D97706")
+                return
+            try:
+                r = self._rpc("wms_ot_ajustar_lote", {
+                    "p_caja_ids": [c.get("id") for c in g[:n]], "p_lote": (txt_lote.value or "").strip(),
+                    "p_vencimiento": (txt_venc.value or "").strip().replace("/", "-"), "p_motivo": txt_motivo.value.strip(),
+                    "p_usuario": self._usuario(), "p_mover_stock": bool(sw_stock.value)}) or {}
+            except Exception as ex:
+                self._notificar(f"No se pudo cambiar el lote: {_error(ex)}", "#B91C1C")
+                return
+            self.page.pop_dialog()
+            sin = _n(r.get("stock_sin_registro"))
+            self._notificar(f"{r.get('cajas')} caja(s) corregidas en {r.get('numero_ov')}."
+                            + (f" Atención: {sin} UN del lote nuevo no estaban en el stock (revisar con conteo)." if sin else "")
+                            + (" Si la diferencia de la revisión quedó resuelta, márquela como resuelta." if lpn else ""),
+                            "#B45309" if sin else "#047857")
+            self.cajas_detalle = None
+            self._cargar_ot()
+
+        self.page.show_dialog(ft.AlertDialog(
+            bgcolor=UI["card"], title=ft.Text("Cambiar lote / fecha", size=18, weight=ft.FontWeight.W_700, color=UI["texto"]),
+            content=ft.Container(width=600, content=ft.Column([
+                ft.Row([dd_lpn, dd_prod], spacing=10, wrap=True),
+                lbl_info,
+                ft.Row([txt_cant, txt_lote, txt_venc], spacing=10, wrap=True),
+                txt_motivo, sw_stock,
+                ft.Text("Si no cambia todas las cajas, se cambian las primeras pickeadas. El packing list de la OT se actualiza: "
+                        "Concepción recibe con el lote corregido.", size=11.5, color=UI["texto_3"]),
+            ], spacing=10, tight=True)),
+            actions=[ui_boton("Cancelar", None, lambda e: self.page.pop_dialog(), "texto"),
+                     ui_boton("Guardar", _ic("SAVE_ROUNDED"), confirmar)]))
+
+    def _resolver_revision(self, r):
+        txt = ft.TextField(label="¿Qué se hizo? (ej. se cambió el lote con «Cambiar lote / fecha»)", multiline=True,
+                           min_lines=2, dense=True, bgcolor=UI["input"], color=UI["texto"], border_color=UI["borde"],
+                           text_style=ft.TextStyle(size=12), width=500)
+
+        def confirmar(e=None):
+            try:
+                self._rpc("wms_ot_revision_resolver", {"p_id": r.get("id"), "p_nota": txt.value or "", "p_usuario": self._usuario()})
+            except Exception as ex:
+                self._notificar(f"No se pudo marcar: {_error(ex)}", "#B91C1C")
+                return
+            self.page.pop_dialog()
+            self._notificar(f"Revisión de {r.get('lpn')} marcada como resuelta.", "#047857")
+            self._cargar_ot()
+        self.page.show_dialog(ft.AlertDialog(
+            bgcolor=UI["card"], title=ft.Text(f"Resolver diferencia · {r.get('lpn')}", size=18, weight=ft.FontWeight.W_700,
+                                              color=UI["texto"]),
+            content=txt,
+            actions=[ui_boton("Cancelar", None, lambda e: self.page.pop_dialog(), "texto"),
+                     ui_boton("Marcar resuelta", _ic("TASK_ALT_ROUNDED", "CHECK_CIRCLE_OUTLINE"), confirmar)]))
 
     def _pintar_oper(self):
         filas = []

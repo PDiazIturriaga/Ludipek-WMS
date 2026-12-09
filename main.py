@@ -1584,6 +1584,7 @@ def main(page: ft.Page):
                         ("5. Fotos de la fecha", _ico("PHOTO_LIBRARY_OUTLINED", "PHOTO_CAMERA_OUTLINED")),
                         ("6. Operadores y ritmo", _ico("PEOPLE_ALT_OUTLINED", "GROUPS_OUTLINED")),
                         ("7. SKU de la OT", _ico("FORMAT_LIST_NUMBERED_ROUNDED", "LIST_ALT_ROUNDED")),
+                        ("8. Revisión de packing", _ico("PLAYLIST_ADD_CHECK_ROUNDED", "FACT_CHECK_OUTLINED")),
                     ],
                 )
             )

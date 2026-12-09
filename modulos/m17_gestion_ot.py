@@ -12,6 +12,7 @@ from modulos.m16_avance_ot import AvanceOtPanel, _tabla, _celda, _miles, _n, _er
 #   2. Últimas OT: lista con estado y avance.
 #   3-7. Avance de una OT, cada cosa en su pantalla: avance, pallets LPN, fotos de la fecha, operadores y ritmo,
 #        SKU (antes todo junto en Cargas de camión). La fila de arriba (OT, Sumar Excel) es común.
+#   8. Revisión de packing: pallets contados a ciegas en el celular antes de enviar (script 101).
 # La creación de la OT es la misma de siempre (hoja "Traslado", columna "SCL a CCP (Un)"), con una
 # vista previa antes de grabar.
 # =====================================================================
@@ -105,10 +106,10 @@ class GestionOtModulo:
     # ==================================================================
     # Navegación (submenú del portal)
     # ==================================================================
-    SECCIONES = {2: "resumen", 3: "pallets", 4: "fotos", 5: "operadores", 6: "skus"}
+    SECCIONES = {2: "resumen", 3: "pallets", 4: "fotos", 5: "operadores", 6: "skus", 7: "revision"}
 
     def sel_sub(self, idx: int):
-        self.sub = idx if 0 <= idx <= 6 else 0
+        self.sub = idx if 0 <= idx <= 7 else 0
         self.avance.activo = self.sub >= 2
         if self.sub >= 2:
             self.avance.mostrar(self.SECCIONES[self.sub])
