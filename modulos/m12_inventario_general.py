@@ -165,6 +165,26 @@ class InventarioGeneralModulo:
         self.txt_rec_ubic = ft.TextField(label="Ubicación (ej. A-01-02)", dense=True, width=220, bgcolor=UI["input"],
                                          border_color=UI["borde"], text_style=ft.TextStyle(size=12, color=UI["texto"]),
                                          on_submit=lambda e: self._dialogo_reconteo(self.txt_rec_ubic.value))
+        # Ubicación que no estaba registrada (script 103): se agrega al inventario y se cuenta
+        self.txt_nueva_ubic = ft.TextField(label="Ubicación nueva", hint_text="ZONA-ARENA-1", dense=True, width=220, bgcolor=UI["input"],
+                                           border_color=UI["borde"], text_style=ft.TextStyle(size=12, color=UI["texto"]),
+                                           on_submit=lambda e: self._agregar_ubicacion())
+        self.dd_nueva_tipo = dd("Cómo se cuenta", 230)
+        self.dd_nueva_tipo.options = [ft.DropdownOption(key="", text="Según el código")] + \
+            [ft.DropdownOption(key=k, text=t) for k, t in TIPOS]
+        self.dd_nueva_tipo.value = ""
+        self.dd_nueva_usr = dd("Asignar a", 220)
+        self.t_agregadas = tabla(["Ubicación", "Tipo", "Agregada por", "Hora", "Asignado a", "Estado", "Físico UN", "Nueva en el WMS"],
+                                 numericas=(6,))
+        self.card_agregadas = ui_tarjeta(ft.Column([
+            ft.Row([self.txt_nueva_ubic, self.dd_nueva_tipo, self.dd_nueva_usr,
+                    ui_boton("Agregar al inventario", ft.Icons.ADD_LOCATION_ALT_OUTLINED, lambda e: self._agregar_ubicacion(), "secundario")],
+                   spacing=10, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            ui_tabla(self.t_agregadas, 260, encabezado_fijo=True),
+        ], spacing=10), titulo="Ubicaciones que no estaban registradas",
+            subtitulo="Las agregan los contadores desde el celular o usted desde aquí. Si no existían en el WMS se crean "
+                      "(zona especial). Lo que se cuente en ellas va a reconteo por otro usuario.",
+            icono=_ic("ADD_LOCATION_ALT_OUTLINED", "ADD_LOCATION_ROUNDED", "PLACE_ROUNDED"))
         self.vista_pasillos = ft.Column([
             ui_tarjeta(ft.Row([
                 self.txt_rec_ubic,
@@ -181,6 +201,7 @@ class InventarioGeneralModulo:
                            subtitulo="Los hace otro usuario. Sin asignar: elija a quién.",
                            icono=_ic("REPLAY_ROUNDED", "REFRESH_ROUNDED"), col={"xs": 12, "xl": 5}),
             ], spacing=12, run_spacing=12),
+            self.card_agregadas,
         ], spacing=12)
         self.vista_conteos = ft.Column([
             ui_tarjeta(ui_tabla(self.t_ult, 520, encabezado_fijo=True), titulo="Conteos en vivo",
@@ -731,6 +752,8 @@ class InventarioGeneralModulo:
                                           on_click=lambda e, u=r.get("ubicacion"): self._detalle_ubicacion(u))),
             ]))
 
+        self._pintar_agregadas()
+
         self.t_ult.rows = []
         for c in tb.get("ultimos") or []:
             dif = int(c.get("fisico_un") or 0) - int(c.get("sistema_un") or 0)
@@ -747,6 +770,70 @@ class InventarioGeneralModulo:
                     (_s(dif) if dif else "0", UI["peligro"] if dif else UI["texto_2"]),
                     (_n(c.get("hallazgos")), UI["alerta"] if c.get("hallazgos") else UI["texto_2"]),
                     (res_txt, COLOR_ESTADO.get(est, UI["texto"]))]]))
+
+    # ------------------------------------------------------------------ ubicaciones agregadas (script 103)
+    def _pintar_agregadas(self):
+        if not self.usuarios:
+            try:
+                self.usuarios = [u for u in self._todo("wms_usuarios", "usuario,nombre_completo,rol,activo") if u.get("activo") is not False]
+            except Exception:
+                pass
+        if not self.dd_nueva_usr.options:
+            self.dd_nueva_usr.options = [ft.DropdownOption(key="", text="Sin asignar")] + [
+                ft.DropdownOption(key=str(u["usuario"]).upper(), text=str(u["usuario"]))
+                for u in sorted(self.usuarios, key=lambda x: str(x.get("usuario") or ""))]
+            self.dd_nueva_usr.value = ""
+        filas = []
+        if self._ev_id:
+            try:
+                filas = list(self._rpc("wms_invgen_ubicaciones_agregadas", {"p_evento": self._ev_id}) or [])
+            except Exception as ex:
+                msg = _error(ex)
+                txt = ("Falta ejecutar 103_inventario_ubicacion_nueva.sql en Supabase." if "agregadas" in msg
+                       else f"No se pudo leer: {msg}")
+                self.t_agregadas.rows = [ft.DataRow(cells=[ft.DataCell(ft.Text(txt if i == 0 else "", size=12, color=UI["alerta"]))
+                                                           for i in range(8)])]
+                return
+        col_est = {"OK": UI["exito"], "DIFERENCIA": UI["peligro"], "EN_RECONTEO": UI["alerta"], "PENDIENTE": UI["texto_2"]}
+        self.t_agregadas.rows = [ft.DataRow(
+            on_select_change=lambda e, u=f.get("ubicacion"): self._detalle_ubicacion(u),
+            cells=[ft.DataCell(ft.Text(str(v), size=12, color=c)) for v, c in [
+                (f.get("ubicacion"), UI["texto"]), (str(f.get("tipo") or "").title(), UI["texto_2"]),
+                (f.get("agregada_por") or "", UI["texto"]), (_hora(f.get("agregada_en")), UI["texto_2"]),
+                (f.get("asignado_a") or "SIN ASIGNAR", UI["texto"] if f.get("asignado_a") else UI["alerta"]),
+                (str(f.get("estado") or "").replace("_", " ").title(), col_est.get(f.get("estado"), UI["texto"])),
+                (_n(f.get("fisico_un")), UI["texto"]), ("Sí" if f.get("creada_en_maestra") else "No", UI["texto_2"])]])
+            for f in filas] or [ft.DataRow(cells=[ft.DataCell(ft.Text("Ninguna por ahora." if i == 0 else "", size=12,
+                                                                     color=UI["texto_2"])) for i in range(8)])]
+
+    def _agregar_ubicacion(self):
+        ubic = str(self.txt_nueva_ubic.value or "").strip().upper()
+        if not self._ev_id or (self.evento or {}).get("estado") != "CONTEO":
+            self._notificar("El inventario no está en conteo.", "#D97706")
+            return
+        if not ubic:
+            self._notificar("Escriba la ubicación que quiere agregar.", "#D97706")
+            return
+        try:
+            r = self._rpc("wms_invgen_agregar_ubicacion", {
+                "p_bodega": self._bodega(), "p_ubicacion": ubic, "p_tipo": self.dd_nueva_tipo.value or None,
+                "p_asignado": self.dd_nueva_usr.value or "", "p_usuario": self._usuario()}) or {}
+        except Exception as ex:
+            msg = _error(ex)
+            if "wms_invgen_agregar_ubicacion" in msg and ("PGRST202" in msg or "Could not find" in msg):
+                msg = "falta ejecutar 103_inventario_ubicacion_nueva.sql en Supabase"
+            self._notificar(f"No se agregó: {msg}", "#B91C1C")
+            return
+        self.txt_nueva_ubic.value = ""
+        if r.get("agregada"):
+            self._notificar(f"{r.get('ubicacion')} agregada ({r.get('conteo')}) · "
+                            f"{r.get('asignado_a') or 'sin asignar: asígnela en Asignación por pasillo'}"
+                            f"{' · creada en el WMS' if r.get('creada_en_maestra') else ''}.", "#047857")
+        else:
+            self._notificar(f"{r.get('ubicacion')} ya estaba en el inventario ({r.get('conteo')}, "
+                            f"{r.get('asignado_a') or 'sin asignar'}).", "#D97706")
+        self._cargar_tablero()
+        self._update()
 
     def _detalle_ubicacion(self, ubicacion):
         if not ubicacion or not self._ev_id:

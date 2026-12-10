@@ -226,9 +226,26 @@ class InventarioSede:
                 ft.Row([self.lbl_pct, self.lbl_av], spacing=14, vertical_alignment=ft.CrossAxisAlignment.END, wrap=True),
                 self.barra_av], spacing=10), titulo="Avance del inventario", icono=_ic("MONITOR_HEART_OUTLINED", "TIMELINE_ROUNDED")),
         ], spacing=12)
+        # Ubicación que no estaba registrada (script 103): se agrega al inventario y se cuenta
+        self.txt_nueva_ubic = self._campo("Ubicación nueva", "", 200)
+        self.txt_nueva_ubic.on_submit = lambda e: self._agregar_ubicacion()
+        self.dd_nueva_tipo = self._dd("Tipo", 170)
+        self.dd_nueva_tipo.options = [ft.DropdownOption(key="", text="Según el código")] + [
+            ft.DropdownOption(key=k, text=t) for k, t in (("PISO", "Piso / zona"), ("PICKING", "Picking"), ("ALTURA", "Altura"))]
+        self.dd_nueva_tipo.value = ""
+        self.dd_nueva_usr = self._dd("Asignar a", 220)
+        self.t_agregadas = self._tabla(["Ubicación", "Tipo", "Agregada por", "Hora", "Contador", "Estado", "Físico UN"], (6,))
         self.vista_pas = ft.Column([
             ui_tarjeta(ui_tabla(self.t_pas, 520, encabezado_fijo=True), titulo="Avance por pasillo o zona",
                        icono=_ic("VIEW_COLUMN_OUTLINED", "GRID_VIEW_ROUNDED")),
+            ui_tarjeta(ft.Column([
+                ft.Row([self.txt_nueva_ubic, self.dd_nueva_tipo, self.dd_nueva_usr,
+                        ui_boton("Agregar al inventario", ft.Icons.ADD_LOCATION_ALT_OUTLINED, lambda e: self._agregar_ubicacion(),
+                                 "secundario")], spacing=10, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                ui_tabla(self.t_agregadas, 240, encabezado_fijo=True),
+            ], spacing=10), titulo="Ubicaciones que no estaban registradas",
+                subtitulo="Las agregan los contadores desde el celular o usted desde aquí, y se cuentan como cualquier otra.",
+                icono=_ic("ADD_LOCATION_ALT_OUTLINED", "ADD_LOCATION_ROUNDED", "PLACE_ROUNDED")),
         ], spacing=12)
         self.vista_rec = ft.Column([self.card_rec], spacing=12)
         self.vista_ult = ft.Column([
@@ -920,6 +937,7 @@ class InventarioSede:
             ]))
         if not self.t_pas.rows:
             self.t_pas.rows = self._fila_vacia("Genere las tareas en Preparación.", 7)
+        self._pintar_agregadas()
         opciones = [ft.DropdownOption(key=str(u["usuario"]).upper(), text=str(u["usuario"])) for u in self.usuarios] if self.usuarios else []
         rec = tb.get("reconteos") or []
         self.t_rec.rows = [] if rec else self._fila_vacia("No hay reconteos pendientes.", 6)
@@ -948,6 +966,55 @@ class InventarioSede:
                    ft.DataCell(_chip("VACÍA", UI["texto_3"]) if c.get("resultado") == "VACIA"
                                else (_chip(f"Reconteo {c.get('ronda')}", UI["alerta"]) if int(c.get("ronda") or 1) > 1 else _t("")))])
             for c in (tb.get("ultimos") or [])[:40]] or self._fila_vacia("Todavía no hay conteos.", 7)
+
+    # ------------------------------------------------------------------ ubicaciones agregadas (script 103)
+    def _pintar_agregadas(self):
+        self._cargar_usuarios()
+        if not self.dd_nueva_usr.options:
+            self.dd_nueva_usr.options = [ft.DropdownOption(key="", text="Sin contador")] + [
+                ft.DropdownOption(key=str(u["usuario"]).upper(), text=str(u["usuario"])) for u in self.usuarios]
+            self.dd_nueva_usr.value = ""
+        try:
+            filas = list(self._rpc("ubicaciones_agregadas", {"p_inv": self._inv}) or []) if self._inv else []
+        except Exception as ex:
+            msg = _error(ex)
+            self.t_agregadas.rows = self._fila_vacia("Falta ejecutar 103_inventario_ubicacion_nueva.sql en Supabase."
+                                                     if "agregadas" in msg else f"No se pudo leer: {msg}", 7)
+            return
+        col_est = {"CONTADA": UI["exito"], "EN_RECONTEO": UI["alerta"], "PENDIENTE": UI["texto_2"]}
+        self.t_agregadas.rows = [ft.DataRow(
+            on_select_change=lambda e, u=f.get("ubicacion"): self._detalle_ubicacion(u),
+            cells=[ft.DataCell(_t(f.get("ubicacion"), 12.5, peso=ft.FontWeight.W_600)),
+                   ft.DataCell(_t(str(f.get("tipo") or "").title(), 12, UI["texto_2"])),
+                   ft.DataCell(_t(f.get("agregada_por") or "", 12)), ft.DataCell(_t(_hora(f.get("agregada_en")), 12, UI["texto_2"])),
+                   ft.DataCell(_t(f.get("asignado_a") or "SIN CONTADOR", 12, UI["texto"] if f.get("asignado_a") else UI["alerta"])),
+                   ft.DataCell(_t(str(f.get("estado") or "").replace("_", " ").title(), 12, col_est.get(f.get("estado"), UI["texto"]))),
+                   ft.DataCell(_t(_n(f.get("fisico_un")), 12))])
+            for f in filas] or self._fila_vacia("Ninguna por ahora.", 7)
+
+    def _agregar_ubicacion(self):
+        ubic = str(self.txt_nueva_ubic.value or "").strip().upper()
+        if not self._inv or not self._abierto:
+            self._notificar("No hay un inventario en conteo.", "#D97706")
+            return
+        if not ubic:
+            self._notificar("Escriba la ubicación que quiere agregar.", "#D97706")
+            return
+        try:
+            r = self._rpc("agregar_ubicacion", {"p_ubicacion": ubic, "p_tipo": self.dd_nueva_tipo.value or None,
+                                                "p_asignado": self.dd_nueva_usr.value or "", "p_usuario": self._usuario()}) or {}
+        except Exception as ex:
+            msg = _error(ex)
+            if "agregar_ubicacion" in msg and ("PGRST202" in msg or "Could not find" in msg):
+                msg = "falta ejecutar 103_inventario_ubicacion_nueva.sql en Supabase"
+            self._notificar(f"No se agregó: {msg}", "#B91C1C")
+            return
+        self.txt_nueva_ubic.value = ""
+        self._notificar(f"{r.get('ubicacion')} {'agregada' if r.get('agregada') else 'ya estaba en el inventario'} "
+                        f"({r.get('conteo')}) · {r.get('asignado_a') or 'sin contador'}.",
+                        "#047857" if r.get("agregada") else "#D97706")
+        self._cargar_avance()
+        self._update()
 
     def _detalle_ubicacion(self, ubicacion):
         try:
