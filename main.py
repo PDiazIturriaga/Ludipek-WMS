@@ -10,6 +10,7 @@ import traceback
 import flet as ft
 from datetime import datetime
 from dependencias import *
+from servicios.menu_superior import MenuSuperior, armar_grupos_torre
 from modulos import m0_dashboard, m1_recepcion, m2_putaway, m3_picking, m4_inventario, m5_maestra, m6_impresion, m7_ruteo_facturacion, m8_recepcion_ccp, m9_desarrollador, m10_cargas, m11_despachos, m12_inventario_general, m13_calidad_aql, m14_peru, m14_inventario_sede, m15_llegadas
 os.environ["TZ"] = "America/Santiago"
 if hasattr(time, "tzset"):
@@ -1691,7 +1692,7 @@ def main(page: ft.Page):
             return obtener_perfil_responsive(page)["compacto"]
 
         def ancho_rail() -> int:
-            return 68 if rail_compacto() else 212
+            return 0      # el menú lateral se reemplazó por el menú superior (servicios/menu_superior.py)
 
         def perfil_ui() -> dict:
             """Perfil responsive con el ancho real del menú lateral (para calcular el ancho de cada pantalla)."""
@@ -1946,6 +1947,7 @@ def main(page: ft.Page):
                 pass
             pintar_rail()
             pintar_barra_modulo(idx_sel, sub_idx)
+            menu_sup.marcar_modulo(idx_sel)
             btn_home.visible = True
             page.bgcolor = "#1B2122"
             mostrar_area_modulos(True)
@@ -1989,6 +1991,7 @@ def main(page: ft.Page):
             btn_home.visible = False
             page.bgcolor = COLOR_BG_PORTAL
             pintar_rail()
+            menu_sup.marcar_modulo(-1)
             cargar_datos_vivos_panel_izquierdo()
             cargar_indicadores_portal()
             ocultar_cargando()
@@ -2245,7 +2248,7 @@ def main(page: ft.Page):
         def tarjeta_indicador_portal(lbl_valor: ft.Text, etiqueta: str, color: str, destino: tuple):
             permitido = modulo_permitido(destino[0])
             return ft.Container(
-                col={"xs": 6, "md": 3},
+                col={"xs": 6, "md": 3}, visible=permitido,      # sin candados: lo no habilitado no se muestra
                 padding=14, border_radius=12, bgcolor="#232B2D",
                 border=ft.Border(left=ft.BorderSide(3, color), top=ft.BorderSide(1, "#334044"),
                                  right=ft.BorderSide(1, "#334044"), bottom=ft.BorderSide(1, "#334044")),
@@ -2480,6 +2483,32 @@ def main(page: ft.Page):
             ], spacing=6, tight=True),
         )
 
+        # "Tus módulos": solo los habilitados del usuario, en el orden del menú superior
+        def tarjeta_mi_modulo(i: int):
+            return ft.Container(
+                col={"xs": 12, "sm": 6, "md": 4, "xl": 3}, padding=14, border_radius=12, bgcolor="#232B2D",
+                border=ft.Border.all(1, "#334044"), ink=True, on_click=lambda e, k=i: activar_modulo_principal(k),
+                content=ft.Row([
+                    ft.Container(width=38, height=38, border_radius=9, alignment=ft.Alignment.CENTER,
+                                 bgcolor=ft.Colors.with_opacity(0.15, "#38BDF8"),
+                                 content=ft.Icon(vistas_mapa[i][1], size=20, color="#38BDF8")),
+                    ft.Column([
+                        ft.Text(nombre_corto(i), size=13.5, weight=ft.FontWeight.W_700, color="#F1F5F9",
+                                max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                        ft.Text(descripcion_modulo(i), size=11.5, color="#94A3B8", max_lines=2,
+                                overflow=ft.TextOverflow.ELLIPSIS),
+                    ], spacing=2, tight=True, expand=True),
+                ], spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            )
+
+        grupos_menu = armar_grupos_torre(vistas_mapa, codigos_mod, modulo_permitido, nombre_corto,
+                                         descripcion_modulo, texto_sub)
+        grilla_mis_modulos = ft.Column([
+            ft.Text("Tus módulos", size=15, weight=ft.FontWeight.W_700, color="#F1F5F9"),
+            ft.ResponsiveRow([tarjeta_mi_modulo(m["idx"]) for g in grupos_menu for m in g["modulos"]],
+                             spacing=12, run_spacing=12),
+        ], spacing=10, tight=True)
+
         vista_portal_home = ft.Container(
             expand=True,
             padding=ft.Padding.only(left=32, top=26, right=32, bottom=24),
@@ -2491,6 +2520,7 @@ def main(page: ft.Page):
                         ft.Text(f"{fecha_larga}  ·  {getattr(page, 'bodega_actual', 'Bodega Santiago')}", size=13, color="#94A3B8"),
                     ], spacing=2),
                     fila_indicadores_portal,
+                    grilla_mis_modulos,
                     ft.ResponsiveRow([
                         ft.Container(col={"xs": 12, "lg": 8}, content=bloque_alertas_portal),
                         ft.Container(col={"xs": 12, "lg": 4}, content=tarjeta_accesos),
@@ -2654,6 +2684,9 @@ def main(page: ft.Page):
             ],
         )
 
+        menu_sup = MenuSuperior(page, grupos_menu, al_ir=lambda i, s: activar_modulo_principal(i, s),
+                                al_inicio=volver_al_home)
+
         encabezado = ft.Container(
             bgcolor=COLOR_HEADER,
             padding=ft.Padding.symmetric(horizontal=12, vertical=8),
@@ -2661,12 +2694,6 @@ def main(page: ft.Page):
                 [
                     ft.Row(
                         [
-                            ft.IconButton(
-                                icon=ft.Icons.MENU,
-                                icon_color=ft.Colors.WHITE,
-                                tooltip="Contraer / expandir el menú de módulos",
-                                on_click=toggle_menu_tres_rayas,
-                            ),
                             ft.Container(
                                 ink=True,
                                 on_click=volver_al_home,
@@ -2677,22 +2704,24 @@ def main(page: ft.Page):
                                             width=34, height=34, bgcolor=ft.Colors.WHITE, border_radius=6, padding=2,
                                             content=ft.Image(src="/logo.png", width=30, height=30),
                                         ), ft.Container(width=4)] if os.path.exists(os.path.join("assets", "logo.png")) else []),
-                                        ft.Text("LUDIPEK", color=ft.Colors.WHITE, size=18, weight=ft.FontWeight.W_900),
-                                        ft.Container(width=10),
-                                        ft.Text("WMS Ludipek", color="#94A3B8", size=13),
+                                        ft.Column([
+                                            ft.Text("LUDIPEK WMS", color=ft.Colors.WHITE, size=15, weight=ft.FontWeight.W_900),
+                                            ft.Text("Torre de control", color="#94A3B8", size=11),
+                                        ], spacing=0, tight=True),
                                     ],
                                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                                 ),
                             ),
+                            ft.Container(width=14),
+                            menu_sup.barra,
                         ],
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
                     ),
                     ft.Row(
                         [
+                            menu_sup.buscador,
                             dd_bodega_header,
-                            btn_home,
                             btn_reportar,
-                            menu_apps_rapido,
                             menu_usuario_header,
                         ],
                         spacing=10,
@@ -2706,6 +2735,9 @@ def main(page: ft.Page):
         def adaptar_resolucion_automatica(e=None):
             perfil = perfil_ui()
             pintar_rail()
+            ancho_pag = page.width or 1400
+            menu_sup.buscador.width = 250 if ancho_pag >= 1600 else (180 if ancho_pag >= 1300 else 140)
+            dd_bodega_header.width = 195 if ancho_pag >= 1600 else 178
             modulos_responsive = [dash, recep, puta, pick, mon_cola, inv, mae, imp, ruteo, cargas, despachos]
             if recep_ccp is not None:
                 modulos_responsive.append(recep_ccp)
@@ -2733,7 +2765,9 @@ def main(page: ft.Page):
         page.controls.clear()
         
         page.bgcolor = COLOR_BG_PORTAL
-        page.add(ft.Column([franja_ambiente(), encabezado, cuerpo_principal], spacing=0, expand=True))
+        rail.visible = False      # reemplazado por el menú superior
+        page.add(ft.Column([franja_ambiente(), encabezado,
+                            ft.Stack([cuerpo_principal, menu_sup.capa], expand=True)], spacing=0, expand=True))
         adaptar_resolucion_automatica()
 
 

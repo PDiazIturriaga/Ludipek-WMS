@@ -1462,18 +1462,30 @@ def mostrar_portal_peru(page: ft.Page, al_salir):
         al_salir()
 
     page._al_vencer_sesion_pc = lambda: salir()
+    # Mismo menú superior que Santiago y Concepción, solo con lo habilitado en Perú
+    from servicios.menu_superior import MenuSuperior
+    menu = MenuSuperior(page, [{"titulo": "Inventario", "modulos": [{
+        "idx": 0, "nombre": "Inventario Perú", "desc": "Conteo ciego por ubicación, contra NetSuite",
+        "icono": _ic("FACT_CHECK_OUTLINED", "INVENTORY_2_OUTLINED"),
+        "pantallas": [(i, t) for i, (t, _ico) in enumerate(SUBS)]}]}],
+        al_ir=lambda _idx, sub: ir(sub), al_inicio=lambda: ir(0), mostrar_inicio=False)
+    menu.marcar_modulo(0)
     encabezado = ft.Container(
         bgcolor="#141A1B", padding=ft.Padding.symmetric(horizontal=18, vertical=10),
         content=ft.Row([
-            ft.Row([ft.Text("🇵🇪", size=22), ft.Column([
-                ft.Text("LUDIPEK WMS · PERÚ", size=17, weight=ft.FontWeight.W_700, color="#FFFFFF"),
-                ft.Text("Inventario general", size=11.5, color="#94A3B8")], spacing=0, tight=True)], spacing=10),
-            ft.Row([ft.Text(f"{getattr(page, 'usuario_actual', '')}", size=12.5, color="#CBD5E1"),
-                    ui_boton("Salir", ft.Icons.LOGOUT_ROUNDED, salir, "texto")], spacing=10),
+            ft.Row([ft.Column([
+                ft.Text("LUDIPEK WMS", size=15, weight=ft.FontWeight.W_900, color="#FFFFFF"),
+                ft.Text("Bodega Perú", size=11, color="#94A3B8")], spacing=0, tight=True),
+                ft.Container(width=14), menu.barra], spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            ft.Row([menu.buscador, ft.Text(f"{getattr(page, 'usuario_actual', '')}", size=12.5, color="#CBD5E1"),
+                    ui_boton("Salir", ft.Icons.LOGOUT_ROUNDED, salir, "texto")], spacing=10,
+                   vertical_alignment=ft.CrossAxisAlignment.CENTER),
         ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN))
     permisos = {x.strip().upper() for x in str(getattr(page, "modulos_pc_usuario", "") or "").split(",") if x.strip()}
     rol = str(getattr(page, "rol_actual", "") or "").upper()
     if permisos and "PC_INVENTARIO_PERU" not in permisos and not any(r in rol for r in ("ADMIN", "SUPERVISOR", "JEFE")):
+        menu.barra.visible = False
+        menu.buscador.visible = False
         page.add(ft.Column([encabezado, ft.Container(padding=40, content=ft.Text(
             "Su usuario cuenta desde el celular. El PC de Perú es para quien administra el inventario "
             "(permiso «Inventario Perú» en Admin › Usuarios).", size=14, color=UI["texto"]))], spacing=0, expand=True))
@@ -1481,6 +1493,7 @@ def mostrar_portal_peru(page: ft.Page, al_salir):
         return None
     barra = ft.Container(bgcolor="#1F2729", padding=ft.Padding.only(left=12, right=12, top=4),
                          border=ft.Border(bottom=ft.BorderSide(1, "#334044")), content=fila_tabs)
-    page.add(ft.Column([encabezado, barra, modulo.vista], spacing=0, expand=True))
+    page.add(ft.Column([encabezado, ft.Stack([ft.Column([barra, modulo.vista], spacing=0, expand=True), menu.capa],
+                                             expand=True)], spacing=0, expand=True))
     ir(0)
     return modulo
