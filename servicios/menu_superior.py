@@ -20,6 +20,8 @@ C_TEXTO = "#E2E8F0"
 C_TEXTO_2 = "#94A3B8"
 C_ACENTO = "#38BDF8"
 C_ACTIVO = "#0E3A47"
+ANCHO_LISTA = 330      # columna de módulos del desplegable
+ANCHO_SUB = 290        # menú lateral con las pantallas del módulo
 
 
 def _norm(t: str) -> str:
@@ -40,12 +42,16 @@ class MenuSuperior:
         self.abierto = None          # índice del grupo desplegado, "buscar" o None
         self.grupo_activo = -1       # grupo del módulo abierto (-1 = Inicio)
         self.botones = []
+        self.x_boton = {}           # posición horizontal de cada botón de grupo (para abrir el menú debajo)
+        self.mod_activo = None      # módulo con el menú lateral abierto
+        self.filas_mod = {}
 
         # ---- barra de grupos ----
         self.btn_inicio = self._boton("Inicio", None, lambda e: self._ir_inicio()) if mostrar_inicio else None
         for i, g in enumerate(self.grupos):
             self.botones.append(self._boton(g["titulo"], i, lambda e, k=i: self._alternar(k)))
-        self.barra = ft.Row(([self.btn_inicio] if self.btn_inicio else []) + self.botones, spacing=2, tight=True,
+        self.barra = ft.Row(([self.btn_inicio] if self.btn_inicio else []) + [b.data["envoltorio"] for b in self.botones],
+                            spacing=2, tight=True,
                             vertical_alignment=ft.CrossAxisAlignment.CENTER)
 
         # ---- buscador ----
@@ -66,18 +72,20 @@ class MenuSuperior:
             ], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER))
 
         # ---- capa desplegable (va en un Stack encima del contenido) ----
+        # Desplegable: tarjeta bajo el botón del grupo, con los módulos hacia abajo y, al pasar por uno,
+        # sus pantallas en un menú al lado.
         self.panel = ft.Container(
-            bgcolor=C_PANEL, border=ft.Border(bottom=ft.BorderSide(1, C_BORDE)),
+            top=0, left=0, bgcolor=C_PANEL, border=ft.Border.all(1, C_BORDE),
+            border_radius=ft.BorderRadius.only(bottom_left=12, bottom_right=12),
             shadow=ft.BoxShadow(blur_radius=30, color="#73000000", offset=ft.Offset(0, 14)),
-            padding=ft.Padding.only(left=32, right=32, top=20, bottom=24),
-            on_hover=lambda e: None)
+            padding=8, on_hover=lambda e: None)
         self.fondo = ft.Container(
-            expand=True, bgcolor=ft.Colors.with_opacity(0.35, "#000000"),
+            left=0, top=0, right=0, bottom=0, bgcolor=ft.Colors.with_opacity(0.35, "#000000"),
             on_hover=lambda e: self.cerrar() if _es_true(e.data) and self.abierto != "buscar" else None,
             on_click=lambda e: self.cerrar())
         self.capa = ft.Container(
             left=0, top=0, right=0, bottom=0, visible=False,
-            content=ft.Column([self.panel, self.fondo], spacing=0, expand=True))
+            content=ft.Stack([self.fondo, self.panel], expand=True))
 
         self._instalar_atajo()
 
@@ -88,9 +96,14 @@ class MenuSuperior:
         cont = ft.Container(
             padding=ft.Padding.only(left=12, right=8 if idx is not None else 12, top=8, bottom=8), border_radius=8,
             ink=True, on_click=al_click,
-            on_hover=(lambda e, k=idx: self._hover_boton(k, e)),
+            on_hover=(lambda e: self._hover_boton(None, e)) if idx is None else None,
             content=ft.Row(fila, spacing=2, tight=True, vertical_alignment=ft.CrossAxisAlignment.CENTER))
-        cont.data = {"lbl": lbl, "idx": idx}
+        cont.data = {"lbl": lbl, "idx": idx, "envoltorio": cont}
+        if idx is not None:
+            # El GestureDetector entrega la posición del puntero: con ella el desplegable se abre bajo el botón
+            cont.data["envoltorio"] = ft.GestureDetector(
+                content=cont, mouse_cursor=ft.MouseCursor.CLICK,
+                on_enter=lambda e, k=idx: self._entrar_boton(k, e))
         return cont
 
     def _pintar_botones(self):
@@ -103,10 +116,13 @@ class MenuSuperior:
             b.bgcolor = C_ACTIVO if abierto else ("#1E2A2E" if activo else None)
             b.data["lbl"].color = "#7DD3FC" if abierto else ("#FFFFFF" if activo else "#CBD5E1")
 
-    def _columna_modulo(self, m: dict):
-        filas = [ft.Container(
-            padding=ft.Padding.only(left=10, right=10, bottom=8), ink=True, border_radius=8,
+    def _fila_modulo(self, m: dict):
+        con_menu = len(m.get("pantallas") or []) > 1
+        flecha = ft.Icon(ft.Icons.CHEVRON_RIGHT_ROUNDED, size=20, color=C_TEXTO_2, visible=con_menu)
+        fila = ft.Container(
+            padding=ft.Padding.only(left=10, right=6, top=8, bottom=8), border_radius=9, ink=True,
             on_click=lambda e, i=m["idx"]: self._ir(i, 0),
+            on_hover=lambda e, mm=m: self._hover_modulo(mm, e),
             content=ft.Row([
                 ft.Container(width=32, height=32, border_radius=8, bgcolor=C_ACTIVO, alignment=ft.Alignment.CENTER,
                              content=ft.Icon(m.get("icono") or ft.Icons.APPS_ROUNDED, size=18, color=C_ACENTO)),
@@ -115,13 +131,22 @@ class MenuSuperior:
                     ft.Text(m.get("desc") or "", size=11.5, color=C_TEXTO_2, max_lines=1,
                             overflow=ft.TextOverflow.ELLIPSIS),
                 ], spacing=0, tight=True, expand=True),
-            ], spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER))]
+                flecha,
+            ], spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER))
+        fila.data = {"flecha": flecha}
+        return fila
+
+    def _menu_lateral(self, m: dict):
+        filas = [ft.Container(padding=ft.Padding.only(left=12, top=6, bottom=6),
+                              content=ft.Text(m["nombre"].upper(), size=10.5, weight=ft.FontWeight.W_700,
+                                              color=C_TEXTO_2))]
         for s_idx, texto in m.get("pantallas") or []:
             filas.append(ft.Container(
-                padding=ft.Padding.only(left=52, right=10, top=6, bottom=6), border_radius=7, ink=True,
+                padding=ft.Padding.symmetric(horizontal=12, vertical=8), border_radius=7, ink=True,
                 on_click=lambda e, i=m["idx"], s=s_idx: self._ir(i, s),
+                on_hover=self._hover_pantalla,
                 content=ft.Text(texto, size=13, color="#CBD5E1")))
-        return ft.Container(col={"xs": 12, "md": 6, "lg": 3}, content=ft.Column(filas, spacing=0, tight=True))
+        return ft.Column(filas, spacing=0, tight=True)
 
     def _resultados(self, texto: str):
         q = _norm(texto)
@@ -138,6 +163,31 @@ class MenuSuperior:
         return hits[:12]
 
     # ------------------------------------------------------------------ acciones
+    def _entrar_boton(self, idx, e):
+        try:
+            self.x_boton[idx] = float(e.global_position.x) - float(e.local_position.x)
+        except Exception:
+            pass
+        if self.abierto != idx:
+            self.abrir(idx)
+
+    def _hover_modulo(self, m: dict, e):
+        if not _es_true(e.data) or self.mod_activo == m["idx"]:
+            return
+        self.mod_activo = m["idx"]
+        for idx_m, fila in self.filas_mod.items():
+            activo = idx_m == self.mod_activo
+            fila.bgcolor = C_ACTIVO if activo else None
+            fila.data["flecha"].color = C_ACENTO if activo else C_TEXTO_2
+        con_menu = len(m.get("pantallas") or []) > 1
+        self.sub.content = self._menu_lateral(m) if con_menu else None
+        self.sub.visible = con_menu
+        self.page.update()
+
+    def _hover_pantalla(self, e):
+        e.control.bgcolor = "#1E2A2E" if _es_true(e.data) else None
+        e.control.update()
+
     def _hover_boton(self, idx, e):
         if not _es_true(e.data):
             return
@@ -157,8 +207,21 @@ class MenuSuperior:
     def abrir(self, idx: int):
         g = self.grupos[idx]
         self.abierto = idx
-        self.panel.content = ft.ResponsiveRow([self._columna_modulo(m) for m in g["modulos"]],
-                                              spacing=26, run_spacing=18)
+        self.mod_activo = None
+        self.filas_mod = {m["idx"]: self._fila_modulo(m) for m in g["modulos"]}
+        self.sub = ft.Container(
+            width=ANCHO_SUB, visible=False, margin=ft.Margin.only(left=8),
+            padding=ft.Padding.only(left=8), border=ft.Border(left=ft.BorderSide(1, C_BORDE)))
+        self.panel.content = ft.Row([
+            ft.Container(width=ANCHO_LISTA, content=ft.Column(list(self.filas_mod.values()), spacing=2, tight=True)),
+            self.sub,
+        ], spacing=0, tight=True, vertical_alignment=ft.CrossAxisAlignment.START)
+        # Bajo el botón del grupo, sin salirse de la pantalla por la derecha
+        x = self.x_boton.get(idx, 220 + 110 * idx)
+        ancho = ANCHO_LISTA + 18 + (ANCHO_SUB + 17 if any(len(m.get("pantallas") or []) > 1 for m in g["modulos"]) else 0)
+        ancho_pag = float(getattr(self.page, "width", None) or 1400)
+        self.panel.left = max(8, min(x, ancho_pag - ancho - 12))
+        self.panel.right = None
         self.capa.visible = True
         self._pintar_botones()
         self.page.update()
@@ -215,8 +278,10 @@ class MenuSuperior:
                 ], spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER)))
         if not hits:
             filas.append(ft.Text("No hay pantallas con ese nombre entre tus módulos.", size=13, color=C_TEXTO))
-        self.panel.content = ft.Row([ft.Container(width=640, content=ft.Column(filas, spacing=2, tight=True))],
-                                    alignment=ft.MainAxisAlignment.END)
+        self.panel.content = ft.Container(width=640, padding=ft.Padding.symmetric(horizontal=12, vertical=8),
+                                          content=ft.Column(filas, spacing=2, tight=True))
+        self.panel.left = None
+        self.panel.right = 16
         self.abierto = "buscar"
         self.capa.visible = True
         self._pintar_botones()
