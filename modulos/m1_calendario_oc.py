@@ -17,7 +17,8 @@ import pandas as pd
 import flet as ft
 import re
 from dependencias import (supabase, UI, ui_boton, ui_tarjeta, ui_tabla, ui_kpi, notificar_global,
-                          formatear_fecha_hora_chile, descargar_o_abrir_archivo, obtener_bodega_activa)
+                          formatear_fecha_hora_chile, descargar_o_abrir_archivo, obtener_bodega_activa,
+                          ubicacion_ns_es_de_bodega)
 from modulos.m1_oc_marca import PanelOcPorProveedor
 
 # OC abiertas en NetSuite: por aprobar, pendiente de recepción, parcialmente recibida, parcial/por facturar
@@ -602,10 +603,13 @@ class PanelCalendarioOc:
     # Pintado
     # ==================================================================
     def _filtradas(self):
+        # Cada bodega ve las OC de su ubicación de NetSuite (Perú: Céntrica / Trujillo; Chile: el resto)
+        bod = obtener_bodega_activa(self.page)
+        filas = [f for f in self.filas if ubicacion_ns_es_de_bodega(f.get("ubicacion"), bod)]
         q = (self.txt_buscar.value or "").strip().upper()
         if not q:
-            return list(self.filas)
-        return [f for f in self.filas
+            return filas
+        return [f for f in filas
                 if q in str(f.get("tranid") or "").upper() or q in str(f.get("numero_oc") or "").upper()
                 or q in str(f.get("proveedor") or "").upper()]
 

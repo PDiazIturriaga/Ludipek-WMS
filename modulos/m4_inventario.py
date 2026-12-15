@@ -51,7 +51,7 @@ class InventarioModulo:
         # --- HELPER MULTI-BODEGA ---
         def obtener_bodega_actual() -> str:
             bod = str(getattr(self.page, "bodega_actual", "") or "").strip()
-            return bod if bod in ("Bodega Santiago", "Bodega Concepcion") else "Bodega Santiago"
+            return bod if bod in BODEGAS_WMS else "Bodega Santiago"
 
         # --- 3. FUNCIONES AUXILIARES UI ---
         def notificar(texto: str, color: str = "#0284C7"):

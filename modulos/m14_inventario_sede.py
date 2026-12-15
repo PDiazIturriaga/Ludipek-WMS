@@ -137,7 +137,9 @@ def _chip(texto, color):
 
 
 def es_bodega_peru(bodega: str) -> bool:
-    return "PERU" in str(bodega or "").upper().replace("Ú", "U")
+    """Bodega del inventario Perú en su esquema propio (scripts 80/83): SOLO la antigua 'Bodega Peru'.
+    Las bodegas Perú del WMS ('Bodega Peru Centrica' / 'Bodega Peru Trujillo', script 105) entran a la torre normal."""
+    return str(bodega or "").strip().upper().replace("Ú", "U") == "BODEGA PERU"
 
 
 # ====================================================================== módulo

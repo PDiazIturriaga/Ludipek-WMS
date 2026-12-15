@@ -47,7 +47,8 @@ ESTADO_CONT_ARRIBO = {
     "AGENDADO": ("#A78BFA", "Agendado"),
     "LLEGO": ("#0ca30c", "Recepcionado"),
 }
-BODEGAS_ARRIBO = {"SCL": "Bodega Santiago", "CCP": "Bodega Concepcion"}
+BODEGAS_ARRIBO = {"SCL": "Bodega Santiago", "CCP": "Bodega Concepcion",
+                  "PEC": "Bodega Peru Centrica", "PET": "Bodega Peru Trujillo"}
 RE_FECHA_CORREO = re.compile(r"(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})")
 
 

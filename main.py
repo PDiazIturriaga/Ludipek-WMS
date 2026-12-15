@@ -978,7 +978,9 @@ def main(page: ft.Page):
         options=[
             ft.DropdownOption(key="Bodega Santiago", text="Bodega Santiago (CD Central)"),
             ft.DropdownOption(key="Bodega Concepcion", text="Bodega Concepción (CCP)"),
-            ft.DropdownOption(key="Bodega Peru", text="Bodega Perú (solo inventario)"),
+            ft.DropdownOption(key="Bodega Peru Centrica", text="Perú · Céntrica"),
+            ft.DropdownOption(key="Bodega Peru Trujillo", text="Perú · Trujillo"),
+            ft.DropdownOption(key="Bodega Peru", text="Perú (solo inventario Perú)"),
         ],
     )
     lbl_login_error = ft.Text("", color="#B91C1C", size=12, weight=ft.FontWeight.BOLD)
@@ -2517,7 +2519,7 @@ def main(page: ft.Page):
                 [
                     ft.Column([
                         ft.Text(f"{saludo}, {nombre_saludo}", size=24, weight=ft.FontWeight.W_700, color="#F1F5F9"),
-                        ft.Text(f"{fecha_larga}  ·  {getattr(page, 'bodega_actual', 'Bodega Santiago')}", size=13, color="#94A3B8"),
+                        ft.Text(f"{fecha_larga}  ·  {NOMBRE_BODEGA.get(getattr(page, 'bodega_actual', 'Bodega Santiago'), getattr(page, 'bodega_actual', 'Bodega Santiago'))}", size=13, color="#94A3B8"),
                     ], spacing=2),
                     fila_indicadores_portal,
                     grilla_mis_modulos,
@@ -2649,6 +2651,8 @@ def main(page: ft.Page):
             options=[
                 ft.DropdownOption(key="Bodega Santiago", text="Bodega Santiago"),
                 ft.DropdownOption(key="Bodega Concepcion", text="Bodega Concepción"),
+                ft.DropdownOption(key="Bodega Peru Centrica", text="Perú · Céntrica"),
+                ft.DropdownOption(key="Bodega Peru Trujillo", text="Perú · Trujillo"),
             ],
             on_select=cambiar_bodega_activa_pc,
         )
@@ -2706,7 +2710,8 @@ def main(page: ft.Page):
                                         ), ft.Container(width=4)] if os.path.exists(os.path.join("assets", "logo.png")) else []),
                                         ft.Column([
                                             ft.Text("LUDIPEK WMS", color=ft.Colors.WHITE, size=15, weight=ft.FontWeight.W_900),
-                                            ft.Text("Torre de control", color="#94A3B8", size=11),
+                                            ft.Text(NOMBRE_BODEGA.get(getattr(page, "bodega_actual", ""), "Torre de control"),
+                                                    color="#94A3B8", size=11),
                                         ], spacing=0, tight=True),
                                     ],
                                     vertical_alignment=ft.CrossAxisAlignment.CENTER,

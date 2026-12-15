@@ -43,7 +43,7 @@ class PutawayModulo:
         # --- HELPERS DE AISLAMIENTO MULTI-BODEGA CON RESPALDO SEGURO ---
         def obtener_bodega_actual() -> str:
             bod = str(getattr(self.page, "bodega_actual", "") or "").strip()
-            return bod if bod in ("Bodega Santiago", "Bodega Concepcion") else "Bodega Santiago"
+            return bod if bod in BODEGAS_WMS else "Bodega Santiago"
 
         def coincide_bodega_fila(fila: dict, bodega_objetivo: str = None) -> bool:
             if not isinstance(fila, dict):

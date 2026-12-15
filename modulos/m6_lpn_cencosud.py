@@ -15,7 +15,8 @@ import flet as ft
 from dependencias import *
 from servicios import etiquetas_impresion as EI
 
-BODEGAS_LPN = [("Bodega Santiago", "Santiago"), ("Bodega Concepcion", "Concepción")]
+BODEGAS_LPN = [("Bodega Santiago", "Santiago"), ("Bodega Concepcion", "Concepción"),
+               ("Bodega Peru Centrica", "Perú · Céntrica"), ("Bodega Peru Trujillo", "Perú · Trujillo")]   # script 113
 
 
 class PanelesLpnCencosud:
@@ -49,8 +50,10 @@ class PanelesLpnCencosud:
     # 1) LPN POR BODEGA
     # ==================================================================
     def _construir_panel_lpn_nuevos(self):
-        es_ccp = "CONCEP" in obtener_bodega_activa(self.page).upper()
-        self.bodega_lpn = "Bodega Concepcion" if es_ccp else "Bodega Santiago"
+        bod_act = obtener_bodega_activa(self.page)
+        cod_lpn = [b for b, _ in BODEGAS_LPN]
+        idx_lpn = cod_lpn.index(bod_act) if bod_act in cod_lpn else 0
+        self.bodega_lpn = cod_lpn[idx_lpn]
         self.lbl_lpn_ultimo = ft.Text("—", size=22, weight=ft.FontWeight.W_900, color=self.CYAN)
         self.lbl_lpn_proximo = ft.Text("", size=11, color=self.MUTED)
         self.txt_lpn_cantidad = self._campo("¿Cuántos LPN imprimir?", width=200, value="40")
@@ -58,13 +61,14 @@ class PanelesLpnCencosud:
         self.lbl_lpn_resultado = ft.Text("", size=11, color=self.MUTED)
         self.tabla_lotes_lpn = self._tabla(["FECHA", "RANGO", "CANT.", "USUARIO", "REIMPRIMIR"])
         self.pestanas_lpn = ui_pestanas(
-            [("Bodega Santiago", ft.Icons.WAREHOUSE_ROUNDED), ("Bodega Concepción", ft.Icons.LOCATION_CITY_ROUNDED)],
-            self._cambiar_bodega_lpn, 1 if es_ccp else 0,
+            [("Bodega Santiago", ft.Icons.WAREHOUSE_ROUNDED), ("Bodega Concepción", ft.Icons.LOCATION_CITY_ROUNDED),
+             ("Perú · Céntrica", ft.Icons.PUBLIC_ROUNDED), ("Perú · Trujillo", ft.Icons.PUBLIC_ROUNDED)],
+            self._cambiar_bodega_lpn, idx_lpn,
         )
         return self._tarjeta(ft.Column([
             self._titulo_seccion(ft.Icons.QR_CODE_2_ROUNDED, "GENERAR ETIQUETAS LPN NUEVAS",
                                  "Etiqueta 10 × 20 cm con QR. Cada bodega tiene su propio correlativo "
-                                 "(Santiago LPN-1xxxxx · Concepción LPN-CCP-0001) y nunca se repite."),
+                                 "(Santiago LPN-1xxxxx · Concepción LPN-CCP-0001 · Céntrica LPN-9xxxxx · Trujillo LPN-97xxxx) y nunca se repite."),
             ft.Divider(color=self.BORDER, height=2),
             ft.Row([ft.Text("Bodega:", size=12, color=self.MUTED), self.pestanas_lpn], spacing=10, wrap=True),
             ft.ResponsiveRow([
@@ -84,7 +88,7 @@ class PanelesLpnCencosud:
         ], spacing=10))
 
     def _cambiar_bodega_lpn(self, idx: int):
-        self.bodega_lpn = BODEGAS_LPN[idx if 0 <= idx < 2 else 0][0]
+        self.bodega_lpn = BODEGAS_LPN[idx if 0 <= idx < len(BODEGAS_LPN) else 0][0]
         self._cargar_estado_lpn()
         self.page.update()
 

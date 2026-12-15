@@ -45,6 +45,10 @@ def normalizar_bodega(valor) -> str:
     texto = str(valor or "").strip().upper().replace("Ó", "O")
     if "CONCEPCION" in texto:
         return "BODEGA CONCEPCION"
+    if "TRUJILLO" in texto:
+        return "BODEGA PERU TRUJILLO"
+    if "CENTRICA" in texto.replace("É", "E"):
+        return "BODEGA PERU CENTRICA"
     if "SANTIAGO" in texto:
         return "BODEGA SANTIAGO"
     return texto

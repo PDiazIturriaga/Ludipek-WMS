@@ -212,6 +212,8 @@ class MaestraModulo:
             options=[
                 opt_w("Bodega Santiago", "Bodega Santiago"),
                 opt_w("Bodega Concepcion", "Bodega Concepcion"),
+                opt_w("Bodega Peru Centrica", "Perú · Céntrica"),
+                opt_w("Bodega Peru Trujillo", "Perú · Trujillo"),
                 opt_w("Bodega Peru", "Bodega Peru (solo inventario Perú)"),
             ],
         )

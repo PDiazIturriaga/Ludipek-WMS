@@ -543,11 +543,34 @@ ai_client = genai.Client(api_key=GEMINI_API_KEY) if (GEMINI_DISPONIBLE and GEMIN
 # =====================================================================
 # 3. ADAPTADORES INTELIGENTES DE ESQUEMA Y MULTI-BODEGA
 # =====================================================================
+# Bodegas que opera el WMS (script 105: Perú con dos bodegas, como en NetSuite)
+BODEGAS_WMS = ("Bodega Santiago", "Bodega Concepcion", "Bodega Peru Centrica", "Bodega Peru Trujillo")
+NOMBRE_BODEGA = {"Bodega Santiago": "Bodega Santiago", "Bodega Concepcion": "Bodega Concepción",
+                 "Bodega Peru Centrica": "Perú · Céntrica", "Bodega Peru Trujillo": "Perú · Trujillo"}
+# Palabra que identifica la ubicación de NetSuite de cada bodega de Perú ("Céntrica 1", "Bodega Trujillo Norte 1")
+UBICACION_NS_PERU = {"Bodega Peru Centrica": "CENTRICA", "Bodega Peru Trujillo": "TRUJILLO"}
+
+
+def es_bodega_peru_wms(bodega) -> bool:
+    return str(bodega or "").strip() in UBICACION_NS_PERU
+
+
+def ubicacion_ns_es_de_bodega(ubicacion_ns, bodega) -> bool:
+    """¿Un documento de NetSuite (OC) con esa ubicación corresponde a la bodega? Las bodegas de Perú ven solo lo de
+    su ubicación; Santiago y Concepción ven todo menos lo de Perú (sin ubicación: Chile)."""
+    import unicodedata
+    u = "".join(c for c in unicodedata.normalize("NFD", str(ubicacion_ns or "").upper()) if unicodedata.category(c) != "Mn")
+    clave = UBICACION_NS_PERU.get(str(bodega or "").strip())
+    if clave:
+        return clave in u
+    return not any(k in u for k in UBICACION_NS_PERU.values())
+
+
 def obtener_bodega_activa(page) -> str:
-    """Devuelve siempre la bodega activa de la sesión ('Bodega Santiago' o 'Bodega Concepcion')."""
+    """Devuelve siempre la bodega activa de la sesión (una de BODEGAS_WMS; si no, 'Bodega Santiago')."""
     if page is not None:
         bod = str(getattr(page, "bodega_actual", "") or "").strip()
-        if bod in ("Bodega Santiago", "Bodega Concepcion"):
+        if bod in BODEGAS_WMS:
             return bod
     return "Bodega Santiago"
 
