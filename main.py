@@ -1326,6 +1326,7 @@ def main(page: ft.Page):
             pass
         bodega_sesion_normalizada = str(getattr(page, "bodega_actual", "") or "").upper().replace("Ó", "O")
         es_bodega_concepcion = "CONCEPCION" in bodega_sesion_normalizada
+        es_bodega_peru_sesion = es_bodega_peru_wms(getattr(page, "bodega_actual", ""))   # Céntrica / Trujillo
         recep_ccp = (
             m8_recepcion_ccp.RecepcionTrasladosCcpModulo(page, tarjetas_adaptables, kpis_adaptables)
             if es_bodega_concepcion
@@ -1851,6 +1852,9 @@ def main(page: ft.Page):
                 return False
             cod_req = codigos_mod[idx_sel] if idx_sel < len(codigos_mod) else "PC_RECEPCION_CCP"
             if cod_req == "PC_RECEPCION_CCP" and not es_bodega_concepcion:
+                return False
+            # Perú (Céntrica / Trujillo) no ve lo que es solo del traslado Santiago → Concepción
+            if es_bodega_peru_sesion and cod_req in MODULOS_SOLO_CHILE:
                 return False
             if cod_req == "PC_DESARROLLADOR":
                 return es_desarrollador
@@ -2452,6 +2456,9 @@ def main(page: ft.Page):
                 btn_ver_todas_alertas.visible = False
                 lbl_resumen_alertas.value = ""
                 return
+            if es_bodega_peru_wms(bodega_act):
+                # Las alertas de traslados Santiago → Concepción son de Chile: no se muestran en Perú
+                alertas = [a for a in alertas if a.get("codigo") not in ALERTAS_SOLO_CHILE]
             orden = {"ALTA": 0, "MEDIA": 1, "BAJA": 2}
             alertas.sort(key=lambda a: (orden.get(a.get("severidad"), 3), -int(a.get("cantidad") or 0)))
             alertas_estado["lista"] = alertas
@@ -2620,7 +2627,8 @@ def main(page: ft.Page):
             page.bodega_actual = dd_bodega_header.value or "Bodega Santiago"
             fijar_contexto_errores_pc(bodega=page.bodega_actual)
             nueva_es_ccp = "CONCEPCION" in str(page.bodega_actual).upper().replace("Ó", "O")
-            if nueva_es_ccp != es_bodega_concepcion:
+            nueva_es_peru = es_bodega_peru_wms(page.bodega_actual)
+            if nueva_es_ccp != es_bodega_concepcion or nueva_es_peru != es_bodega_peru_sesion:
                 # El módulo "Recepción Traslados (Concepción)" se construye al iniciar la torre:
                 # al cruzar entre Santiago y Concepción se reconstruye para mostrarlo/ocultarlo.
                 sesion_activa = False

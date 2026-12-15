@@ -551,6 +551,11 @@ NOMBRE_BODEGA = {"Bodega Santiago": "Bodega Santiago", "Bodega Concepcion": "Bod
 UBICACION_NS_PERU = {"Bodega Peru Centrica": "CENTRICA", "Bodega Peru Trujillo": "TRUJILLO"}
 
 
+# Módulos y alertas del traslado Santiago → Concepción que no aplican en Perú (Céntrica / Trujillo)
+MODULOS_SOLO_CHILE = {"PC_INVENTARIO_CCP", "PC_GESTION_OT", "PC_CARGAS"}
+ALERTAS_SOLO_CHILE = {"TRASLADO_DIFERENCIA", "TRASLADO_DEMORADO"}
+
+
 def es_bodega_peru_wms(bodega) -> bool:
     return str(bodega or "").strip() in UBICACION_NS_PERU
 
