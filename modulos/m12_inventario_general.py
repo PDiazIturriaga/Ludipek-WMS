@@ -124,7 +124,23 @@ class InventarioGeneralModulo:
                                               border_color=UI["borde"], text_style=ft.TextStyle(size=12, color=UI["texto"]))
         # Un sub-módulo por cosa (8 pantallas): pasos · asignación · avance · pasillos y reconteos · conteos en vivo ·
         # cierre · conciliación por SKU · ubicaciones con diferencia
+        self.col_previo = ft.Column(spacing=6)
+        self.lbl_previo = ft.Text("", size=11, color=UI["texto_2"])
+        self._previo = {}
+        self.card_previo = ui_tarjeta(ft.Column([
+            ft.Text("Primera toma con el sistema: es esperable encontrar pallets que nunca se registraron en el WMS. "
+                    "No es un error de la toma: se cuentan, quedan como hallazgo y el WMS queda con lo que realmente hay "
+                    "en cada ubicación. Lo de esta lista conviene resolverlo antes de la foto; nada aquí bloquea la foto.",
+                    size=11.5, color=UI["texto_2"]),
+            self.col_previo,
+            ft.Row([ui_boton("Revisar de nuevo", ft.Icons.SYNC_ROUNDED, lambda e: self._revisar_previo(), "secundario"),
+                    ui_boton("Descargar detalle (Excel)", ft.Icons.DOWNLOAD_ROUNDED, lambda e: self._excel_previo(), "texto"),
+                    self.lbl_previo], spacing=10, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+        ], spacing=10), titulo="¿Listo para fotografiar el WMS?",
+            subtitulo="Lo que no está en una ubicación registrada o sigue en proceso no entra en la foto y después aparece como diferencia",
+            icono=_ic("FACT_CHECK_ROUNDED", "CHECKLIST_ROUNDED"))
         self.vista_prep = ft.Column([
+            self.card_previo,
             ui_tarjeta(ft.Column([
                 self.lbl_pasos,
                 ft.Row([self.btn_foto_wms, self.btn_foto_ns, self.btn_anular], spacing=10, wrap=True),
@@ -156,6 +172,10 @@ class InventarioGeneralModulo:
         self.t_recont = tabla(["ID conteo", "Ubicación", "Ronda", "Ya contaron", "Asignado a", ""])
         self.t_ult = tabla(["ID conteo", "Hora", "Ubicación", "Tipo", "Ronda", "Usuario", "Sistema UN", "Físico UN", "Dif.",
                             "Hallazgos", "Resultado"], numericas=(4, 6, 7, 8, 9))
+        self.t_desemp = tabla(["Contador", "Contadas", "Reconteos hechos", "Evaluadas", "Coinciden con el final", "Exactitud",
+                               "Fueron a reconteo", "Hallazgos", "Ritmo (ubic/h)", "Primer conteo", "Último conteo"],
+                              numericas=(1, 2, 3, 4, 5, 6, 7, 8))
+        self.lbl_desemp = ft.Text("", size=11, color=UI["texto_2"])
         self.vista_vivo = ft.Column([
             ft.Row([self.sw_vivo, self.lbl_hora], spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER),
             self.lbl_alerta,
@@ -167,6 +187,15 @@ class InventarioGeneralModulo:
             ], spacing=12, run_spacing=12),
             self.barra,
             ui_tarjeta(ui_tabla(self.t_usr, 300), titulo="Avance por usuario", icono=_ic("GROUPS_ROUNDED", "PEOPLE_ROUNDED")),
+            ui_tarjeta(ft.Column([
+                ft.Row([ui_boton("Calcular desempeño", _ic("INSIGHTS_ROUNDED", "QUERY_STATS_ROUNDED"),
+                                 lambda e: self._pintar_desempeno(), "secundario"), self.lbl_desemp],
+                       spacing=10, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                ui_tabla(self.t_desemp, 320, encabezado_fijo=True),
+            ], spacing=10), titulo="Desempeño por contador",
+                subtitulo="Exactitud = de sus ubicaciones ya cerradas, en cuántas su conteo coincidió con el resultado final. "
+                          "Se calcula a pedido (no en vivo) porque lee todos los conteos.",
+                icono=_ic("MILITARY_TECH_ROUNDED", "LEADERBOARD_ROUNDED", "INSIGHTS_ROUNDED")),
         ], spacing=12)
         self.txt_rec_ubic = ft.TextField(label="Ubicación (ej. A-01-02)", dense=True, width=220, bgcolor=UI["input"],
                                          border_color=UI["borde"], text_style=ft.TextStyle(size=12, color=UI["texto"]),
@@ -242,6 +271,8 @@ class InventarioGeneralModulo:
                          self._excel_diferencias, "secundario",
                          tooltip="Solo lo que no cuadró: resumen, SKU-lote con diferencia y ubicaciones con diferencia"),
                 ui_boton("Excel completo", ft.Icons.DOWNLOAD_ROUNDED, self._excel, "secundario"),
+                ui_boton("Acta de cierre (PDF)", _ic("PICTURE_AS_PDF_ROUNDED", "PICTURE_AS_PDF_OUTLINED"), self._acta_pdf, "secundario",
+                         tooltip="Documento informativo: datos del inventario, indicadores, equipo y diferencias"),
                 ui_boton("Archivo de ajuste NetSuite (CSV)", _ic("UPLOAD_FILE_ROUNDED", "FILE_UPLOAD_ROUNDED"), self._csv_netsuite, "secundario"),
                 self.btn_ajustar, self.btn_cerrar,
             ], spacing=10, wrap=True), titulo="Cierre", icono=_ic("TASK_ALT_ROUNDED", "DONE_ALL_ROUNDED"),
@@ -442,6 +473,8 @@ class InventarioGeneralModulo:
     # 1. preparación
     # ==================================================================
     def _cargar_preparacion(self):
+        if self._sub == 0:
+            self._revisar_previo(actualizar=False)
         ev = self.evento or {}
         abierto = ev.get("estado") in ("PREPARACION", "CONTEO")
         hay_conteos = False
@@ -1212,6 +1245,341 @@ class InventarioGeneralModulo:
             descargar_o_abrir_archivo(self.page, ruta)
         except Exception as ex:
             self._notificar(f"Error generando el reporte de diferencias: {_error(ex)}", "#B91C1C")
+
+    # ------------------------------------------------------------------
+    # ¿Listo para fotografiar? (solo lectura)
+    # ------------------------------------------------------------------
+    def _revisar_previo(self, actualizar: bool = True):
+        bod = self._bodega()
+        d = {"andén": [], "fuera": [], "negativos": [], "oc": [], "kpis": {}, "error": ""}
+        try:
+            dash = dict(self._rpc("wms_dashboard_resumen", {"p_bodega": bod, "p_dias": 1}) or {})
+            d["kpis"] = dash.get("kpis") or {}
+            d["oc"] = list(dash.get("oc_abiertas") or [])
+        except Exception as ex:
+            d["error"] = f"panel: {_error(ex)}"
+        try:
+            d["andén"] = [str(x.get("lpn") if isinstance(x, dict) else x) for x in (self._rpc("wms_lpns_en_anden", {"p_bodega": bod}) or [])]
+        except Exception:
+            d["andén"] = None
+        try:
+            registradas = {str(u.get("codigo_ubicacion") or "").strip().upper()
+                           for u in self._todo("bodega_ubicaciones", "codigo_ubicacion", bodega=bod)}
+            stock = self._todo("bodega_inventario_ubicacion", "codigo_ubicacion,sku,lote,lpn,cantidad_unidades", bodega=bod)
+            for r in stock:
+                q = int(r.get("cantidad_unidades") or 0)
+                if q < 0:
+                    d["negativos"].append(r)
+                elif q > 0 and str(r.get("codigo_ubicacion") or "").strip().upper() not in registradas:
+                    d["fuera"].append(r)
+        except Exception as ex:
+            d["error"] = (d["error"] + " · " if d["error"] else "") + f"stock: {_error(ex)}"
+        self._previo = d
+        k = d["kpis"]
+        n_anden = len(d["andén"]) if d["andén"] is not None else int(k.get("anden") or 0)
+        un_fuera = sum(int(r.get("cantidad_unidades") or 0) for r in d["fuera"])
+        ub_fuera = len({str(r.get("codigo_ubicacion") or "").strip().upper() for r in d["fuera"]})
+        en_proceso = int(k.get("ov_picking") or 0) + int(k.get("ov_packing") or 0) + int(k.get("ov_por_facturar") or 0)
+        items = [
+            ("critico" if n_anden else "ok", "Pallets en andén sin ubicar", _n(n_anden),
+             "No entran en la foto. Ubicarlos con ALMACENAMIENTO antes de fotografiar."),
+            ("critico" if d["fuera"] else "ok", "Stock en ubicaciones que no existen en el maestro de ubicaciones",
+             f"{_n(un_fuera)} UN" if d["fuera"] else "0",
+             (f"{_n(len(d['fuera']))} registros en {_n(ub_fuera)} ubicaciones. No entran en la foto: crear la ubicación o mover el stock."
+              if d["fuera"] else "Todo el stock está en ubicaciones registradas.")),
+            ("critico" if d["negativos"] else "ok", "Registros de stock negativo", _n(len(d["negativos"])),
+             "Un negativo es un error del WMS: revisarlo antes del conteo." if d["negativos"] else "Sin negativos."),
+            ("aviso" if d["oc"] else "ok", "Recepciones abiertas", _n(len(d["oc"])),
+             "Terminar y cerrar, o dejar su mercadería separada y fuera del conteo." if d["oc"] else "Sin recepciones abiertas."),
+            ("aviso" if en_proceso else "ok", "Pedidos en picking, packing o por facturar", _n(en_proceso),
+             (f"{_n(k.get('ov_picking'))} en picking · {_n(k.get('ov_packing'))} en packing · {_n(k.get('ov_por_facturar'))} por facturar. "
+              "Terminar o pausar: si salen después de la foto, generan diferencias.") if en_proceso else "Sin pedidos en proceso."),
+            ("aviso" if int(k.get("ov_en_transito") or 0) else "ok", "Traslados en tránsito", _n(k.get("ov_en_transito")),
+             "Mercadería que salió y aún no se recibe en destino: no está en ninguna de las dos bodegas."
+             if int(k.get("ov_en_transito") or 0) else "Sin traslados en tránsito."),
+        ]
+        colores = {"ok": UI["exito"], "aviso": UI["alerta"], "critico": UI["peligro"]}
+        iconos = {"ok": ft.Icons.CHECK_CIRCLE_ROUNDED, "aviso": ft.Icons.WARNING_AMBER_ROUNDED, "critico": ft.Icons.REPORT_ROUNDED}
+        self.col_previo.controls = [ft.Container(
+            padding=ft.Padding.symmetric(horizontal=10, vertical=8), border_radius=8, bgcolor=UI["card_alt"],
+            content=ft.Row([
+                ft.Icon(iconos[nv], size=18, color=colores[nv]),
+                ft.Column([ft.Text(t, size=12.5, weight=ft.FontWeight.W_600, color=UI["texto"]),
+                           ft.Text(det, size=11, color=UI["texto_2"])], spacing=1, tight=True, expand=True),
+                ft.Text(v, size=14, weight=ft.FontWeight.W_700, color=colores[nv] if nv != "ok" else UI["texto"]),
+            ], spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER)) for nv, t, v, det in items]
+        n_crit = sum(1 for it in items if it[0] == "critico")
+        self.lbl_previo.value = (f"Revisado {datetime.now():%H:%M} · " +
+                                 (f"{n_crit} punto(s) a resolver antes de la foto" if n_crit else "listo para fotografiar") +
+                                 (f" · aviso: {d['error']}" if d["error"] else ""))
+        if actualizar:
+            self._update()
+
+    def _excel_previo(self):
+        d = self._previo or {}
+        if not d:
+            self._revisar_previo()
+            d = self._previo or {}
+        try:
+            hojas = [
+                ("Pallets en andén", pd.DataFrame({"LPN": d.get("andén") or []})),
+                ("Fuera de ubicaciones", pd.DataFrame([{"Ubicación": r.get("codigo_ubicacion"), "SKU": r.get("sku"), "Lote": r.get("lote"),
+                                                        "LPN": r.get("lpn"), "Unidades": r.get("cantidad_unidades")}
+                                                       for r in d.get("fuera") or []])),
+                ("Stock negativo", pd.DataFrame([{"Ubicación": r.get("codigo_ubicacion"), "SKU": r.get("sku"), "Lote": r.get("lote"),
+                                                  "LPN": r.get("lpn"), "Unidades": r.get("cantidad_unidades")}
+                                                 for r in d.get("negativos") or []])),
+                ("Recepciones abiertas", pd.DataFrame([{"OC / recepción": o.get("codigo"), "Proveedor": o.get("proveedor"),
+                                                        "Pallets": o.get("lpns"), "Unidades": o.get("unidades"), "Estado": o.get("estado")}
+                                                       for o in d.get("oc") or []])),
+            ]
+            os.makedirs("reportes_recepcion", exist_ok=True)
+            ruta = os.path.join("reportes_recepcion", f"Previo_inventario_{self._bodega().replace(' ', '_')}_{datetime.now():%Y%m%d_%H%M}.xlsx")
+            from openpyxl.styles import Font, PatternFill
+            from openpyxl.utils import get_column_letter
+            with pd.ExcelWriter(ruta, engine="openpyxl") as xw:
+                for hoja, df in hojas:
+                    (df if not df.empty else pd.DataFrame({"Sin registros": []})).to_excel(xw, sheet_name=hoja, index=False)
+                    ws = xw.sheets[hoja]
+                    for cel in ws[1]:
+                        cel.font = Font(name="Arial", bold=True, color="FFFFFF")
+                        cel.fill = PatternFill("solid", fgColor="1F3864")
+                    for i in range(1, ws.max_column + 1):
+                        ws.column_dimensions[get_column_letter(i)].width = 22
+                    ws.freeze_panes = "A2"
+            self._notificar(f"Excel generado: {os.path.basename(ruta)}", "#047857")
+            descargar_o_abrir_archivo(self.page, ruta)
+        except Exception as ex:
+            self._notificar(f"Error generando el Excel: {_error(ex)}", "#B91C1C")
+
+    # ------------------------------------------------------------------
+    # Desempeño por contador (solo lectura)
+    # ------------------------------------------------------------------
+    def _desempeno(self) -> list:
+        """Por contador: ubicaciones contadas y cuántas veces su conteo coincidió con el resultado final de la ubicación.
+        La comparación usa la misma firma que el WMS (LPN + SKU + lote en altura/otras; SKU + lote en picking)."""
+        if not self._ev_id:
+            return []
+        tareas = [t for t in self._todo("wms_invgen_tareas", "id,ubicacion,tipo,ronda,contado_por,contado_en,estado",
+                                        evento_id=self._ev_id) if t.get("contado_en") and t.get("estado") != "ANULADA"]
+        conteos = self._todo("wms_invgen_conteos", "tarea_id,lpn,sku,lote,unidades,hallazgo", evento_id=self._ev_id)
+        finales = {u.get("ubicacion"): u.get("tarea_final")
+                   for u in self._todo("wms_invgen_ubicaciones", "ubicacion,estado,tarea_final", evento_id=self._ev_id)
+                   if u.get("estado") in ("OK", "DIFERENCIA") and u.get("tarea_final")}
+        tipo = {t["id"]: t.get("tipo") for t in tareas}
+        firma, hallazgos = {}, {}
+        for c in conteos:
+            tid = c.get("tarea_id")
+            clave = ("" if tipo.get(tid) == "PICKING" else str(c.get("lpn") or "").upper() + "|") + f"{c.get('sku')}|{c.get('lote')}"
+            f = firma.setdefault(tid, {})
+            f[clave] = f.get(clave, 0) + int(c.get("unidades") or 0)
+            if c.get("hallazgo"):
+                hallazgos[tid] = True
+        norma = lambda tid: tuple(sorted((k, v) for k, v in (firma.get(tid) or {}).items() if v))
+        por = {}
+        for t in tareas:
+            u = str(t.get("contado_por") or "—").upper()
+            r = por.setdefault(u, {"contador": u, "contadas": 0, "reconteos": 0, "evaluadas": 0, "coinciden": 0,
+                                   "a_reconteo": 0, "hallazgos": 0, "horas": []})
+            r["contadas"] += 1
+            r["reconteos"] += 1 if int(t.get("ronda") or 1) > 1 else 0
+            r["a_reconteo"] += 1 if t.get("estado") == "DIFERENCIA" else 0
+            r["hallazgos"] += 1 if hallazgos.get(t["id"]) else 0
+            r["horas"].append(str(t.get("contado_en")))
+            fin = finales.get(t.get("ubicacion"))
+            if fin:
+                r["evaluadas"] += 1
+                r["coinciden"] += 1 if (fin == t["id"] or norma(fin) == norma(t["id"])) else 0
+        salida = []
+        for r in por.values():
+            hs = sorted(r.pop("horas"))
+            ritmo = None
+            try:
+                a = datetime.fromisoformat(hs[0].replace("Z", "+00:00"))
+                b = datetime.fromisoformat(hs[-1].replace("Z", "+00:00"))
+                if len(hs) > 1 and b > a:
+                    ritmo = round(r["contadas"] / max((b - a).total_seconds() / 3600, 0.25), 1)
+            except Exception:
+                pass
+            r.update(ritmo=ritmo, primero=hs[0] if hs else None, ultimo=hs[-1] if hs else None,
+                     exactitud=(r["coinciden"] / r["evaluadas"]) if r["evaluadas"] else None)
+            salida.append(r)
+        return sorted(salida, key=lambda x: (-(x["contadas"]), x["contador"]))
+
+    def _pintar_desempeno(self):
+        try:
+            filas = self._desempeno()
+        except Exception as ex:
+            self._notificar(f"No se pudo calcular el desempeño: {_error(ex)}", "#B91C1C")
+            return
+        self.t_desemp.rows = []
+        for r in filas:
+            ex = r.get("exactitud")
+            col = UI["texto_2"] if ex is None else (UI["exito"] if ex >= 0.98 else UI["alerta"] if ex >= 0.95 else UI["peligro"])
+            self.t_desemp.rows.append(ft.DataRow(cells=[ft.DataCell(ft.Text(str(v), size=12, color=c)) for v, c in [
+                (r["contador"], UI["texto"]), (_n(r["contadas"]), UI["texto"]), (_n(r["reconteos"]), UI["texto"]),
+                (_n(r["evaluadas"]), UI["texto"]), (_n(r["coinciden"]), UI["texto"]),
+                (_pct(ex) if ex is not None else "—", col), (_n(r["a_reconteo"]), UI["texto"]), (_n(r["hallazgos"]), UI["texto"]),
+                (str(r["ritmo"]).replace(".", ",") if r["ritmo"] is not None else "—", UI["texto"]),
+                (formatear_fecha_hora_chile(r["primero"]) if r["primero"] else "—", UI["texto_2"]),
+                (formatear_fecha_hora_chile(r["ultimo"]) if r["ultimo"] else "—", UI["texto_2"])]]))
+        if not self.t_desemp.rows:
+            self.t_desemp.rows = [ft.DataRow(cells=[ft.DataCell(ft.Text("Todavía no hay conteos.", size=12, color=UI["texto_2"]))]
+                                             + [ft.DataCell(ft.Text("")) for _ in range(10)])]
+        self.lbl_desemp.value = (f"Calculado {datetime.now():%H:%M} · verde ≥ 98 % · amarillo 95–98 % · rojo < 95 %. "
+                                 "Una exactitud baja indica a quién reforzar o reasignar.")
+        self._update()
+
+    # ------------------------------------------------------------------
+    # Acta de cierre en PDF (informativa, sin firmas)
+    # ------------------------------------------------------------------
+    def _acta_pdf(self, e=None):
+        ev = self.evento or {}
+        if not self._ev_id:
+            return
+        self._notificar("Preparando el acta en PDF...", "#0284C7")
+        try:
+            from reportlab.lib import colors
+            from reportlab.lib.pagesizes import A4
+            from reportlab.lib.styles import ParagraphStyle
+            from reportlab.lib.units import mm
+            from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+            if not self.conciliacion:
+                self._cargar_conciliacion()
+            c = self.conciliacion or {}
+            k, ks = c.get("kpi") or {}, c.get("kpi_sku") or {}
+            tb = dict(self._rpc("wms_invgen_tablero", {"p_evento": self._ev_id}) or {})
+            res = tb.get("resumen") or {}
+            equipo = self._desempeno()
+            hay_ns = bool(ev.get("foto_ns_en"))
+            fh = lambda v: formatear_fecha_hora_chile(v) if v else "—"
+            pct = lambda v: _pct(v) if v is not None else "—"
+            pesos = lambda v: "—" if v is None else ("-" if float(v) < 0 else "") + "$" + _n(abs(float(v)))
+
+            AZ = colors.HexColor("#1F3864")
+            st_t = ParagraphStyle("t", fontName="Helvetica-Bold", fontSize=16, leading=20, textColor=AZ)
+            st_s = ParagraphStyle("s", fontName="Helvetica", fontSize=9, leading=12, textColor=colors.HexColor("#475569"))
+            st_h = ParagraphStyle("h", fontName="Helvetica-Bold", fontSize=11, leading=14, textColor=AZ, spaceBefore=10, spaceAfter=4,
+                                  keepWithNext=1)
+            st_p = ParagraphStyle("p", fontName="Helvetica", fontSize=8.5, leading=11)
+            st_c = ParagraphStyle("c", fontName="Helvetica", fontSize=7.5, leading=9)
+
+            def tabla(datos, anchos, num_desde=None, cabecera=True, num_hasta=-1):
+                filas = [[Paragraph(str(x), st_c) if isinstance(x, str) and len(x) > 45 else x for x in f] for f in datos]
+                t = Table(filas, colWidths=anchos, repeatRows=1 if cabecera else 0)
+                estilo = [("FONT", (0, 0), (-1, -1), "Helvetica", 7.5), ("GRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#CBD5E1")),
+                          ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 2)]
+                if cabecera:
+                    estilo += [("BACKGROUND", (0, 0), (-1, 0), AZ), ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                               ("FONT", (0, 0), (-1, 0), "Helvetica-Bold", 7.5)]
+                else:
+                    estilo += [("FONT", (0, 0), (0, -1), "Helvetica-Bold", 8), ("FONT", (1, 0), (-1, -1), "Helvetica", 8),
+                               ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#F1F5F9"))]
+                if num_desde is not None:
+                    estilo.append(("ALIGN", (num_desde, 1 if cabecera else 0), (num_hasta, -1), "RIGHT"))
+                t.setStyle(TableStyle(estilo))
+                return t
+
+            mov = int(tb.get("movimientos_post_foto") or 0)
+            hist = [
+                ["Inventario", f"{ev.get('codigo')} · {ev.get('nombre') or ''}"], ["Bodega", ev.get("bodega")],
+                ["Estado", ev.get("estado")], ["Creado", f"{fh(ev.get('creado_en'))} por {ev.get('creado_por') or '—'}"],
+                ["Foto WMS (corte)", f"{fh(ev.get('foto_wms_en'))} por {ev.get('foto_wms_por') or '—'}"],
+                ["Foto NetSuite", f"{fh(ev.get('foto_ns_en'))} por {ev.get('foto_ns_por') or '—'}" if hay_ns else "No se tomó"],
+                ["Ubicaciones NetSuite", ", ".join(ev.get("ns_ubicaciones") or []) or "—"],
+                ["Ajustes aplicados", f"{fh(ev.get('ajustado_en'))} por {ev.get('ajustado_por') or '—'}" if ev.get("ajustado_en") else "No"],
+                ["Cierre", f"{fh(ev.get('cerrado_en'))} por {ev.get('cerrado_por') or '—'}" if ev.get("cerrado_en") else "No cerrado"],
+                ["Movimientos después de la foto", "Ninguno: la bodega estuvo detenida" if not mov else
+                 f"{_n(mov)} movimiento(s) en el kardex después de la foto (revisar)"],
+            ]
+            avance = [
+                ["Ubicaciones del inventario", _n(res.get("ubicaciones"))], ["Cerradas sin diferencia (OK)", _n(res.get("ok"))],
+                ["Con diferencia confirmada", _n(res.get("diferencia"))], ["Vacías confirmadas", _n(res.get("vacias"))],
+                ["Pendientes", _n(res.get("pendientes"))], ["En reconteo", _n(res.get("en_reconteo"))],
+            ]
+            ind = [
+                ["Indicador", "Resultado", "Detalle"],
+                ["Exactitud de ubicaciones (IRA)", pct(k.get("exactitud_ubicaciones")),
+                 f"{_n(k.get('cerradas'))} de {_n(k.get('ubicaciones'))} ubicaciones cerradas"],
+                ["Exactitud SKU-lote WMS", pct(ks.get("exactitud_wms")),
+                 f"{_n(ks.get('ok_wms'))} de {_n(ks.get('skus_lote'))} SKU-lote sin diferencia"],
+                ["Exactitud SKU-lote NetSuite", pct(ks.get("exactitud_ns")) if hay_ns else "—",
+                 f"{_n(ks.get('ok_ns'))} de {_n(ks.get('skus_lote'))} SKU-lote sin diferencia" if hay_ns else "Sin foto de NetSuite"],
+                ["Unidades físico / WMS / NetSuite", _n(ks.get("unidades_fisico")),
+                 f"WMS {_n(ks.get('unidades_wms'))} · NetSuite {_n(ks.get('unidades_ns')) if hay_ns else '—'}"],
+                ["Diferencia vs WMS (UN)", _s(ks.get("dif_wms_neta")), f"absoluta {_n(ks.get('dif_wms_abs'))} UN"],
+                ["Diferencia vs NetSuite (UN)", _s(ks.get("dif_ns_neta")) if hay_ns else "—",
+                 f"absoluta {_n(ks.get('dif_ns_abs'))} UN" if hay_ns else ""],
+                ["Diferencia NetSuite valorizada", pesos(ks.get("valor_ns_neto")) if hay_ns else "—",
+                 f"absoluta {pesos(ks.get('valor_ns_abs'))} · costo promedio NetSuite" if hay_ns else ""],
+            ]
+            eq = [["Contador", "Contadas", "Reconteos", "Evaluadas", "Coinciden", "Exactitud", "A reconteo", "Hallazgos", "Ritmo/h"]]
+            for r in equipo:
+                eq.append([r["contador"], _n(r["contadas"]), _n(r["reconteos"]), _n(r["evaluadas"]), _n(r["coinciden"]),
+                           pct(r["exactitud"]), _n(r["a_reconteo"]), _n(r["hallazgos"]),
+                           str(r["ritmo"]).replace(".", ",") if r["ritmo"] is not None else "—"])
+            difs = [f for f in c.get("filas") or [] if f.get("clasificacion") != "OK"]
+            difs.sort(key=lambda f: -abs(float(f.get("valor_dif_ns") or 0)) if hay_ns else -abs(float(f.get("dif_wms") or 0)))
+            MAX = 60
+            df = [["SKU", "Descripción", "Lote", "Físico", "WMS", "NetSuite", "Dif. NS", "Valor dif. NS", "Clasificación"]]
+            for f in difs[:MAX]:
+                df.append([f.get("sku"), (f.get("descripcion") or "")[:30], f.get("lote"), _n(f.get("fisico")), _n(f.get("wms")),
+                           _n(f.get("ns")) if f.get("ns") is not None else "—",
+                           _s(f.get("dif_ns")) if f.get("dif_ns") is not None else "—",
+                           pesos(f.get("valor_dif_ns")) if f.get("valor_dif_ns") is not None else "—",
+                           str(f.get("clasificacion") or "").replace("AJUSTAR ", "").capitalize()])
+            ub = [["Ubicación", "Tipo", "ID conteo final", "Rondas", "Sistema UN", "Físico UN", "Dif."]]
+            for u in (c.get("ubicaciones_dif") or [])[:MAX]:
+                dif = int(u.get("fisico_un") or 0) - int(u.get("sistema_un") or 0)
+                ub.append([u.get("ubicacion"), str(u.get("tipo") or "").title(), u.get("conteo"), u.get("rondas"),
+                           _n(u.get("sistema_un")), _n(u.get("fisico_un")), _s(dif)])
+
+            os.makedirs("reportes_recepcion", exist_ok=True)
+            ruta = os.path.join("reportes_recepcion", f"Acta_Inventario_{ev.get('codigo')}_{datetime.now():%Y%m%d_%H%M}.pdf")
+            generado = f"Generado el {datetime.now():%d/%m/%Y %H:%M} por {self._usuario()} · Ludipek WMS"
+
+            def pie(cv, doc):
+                cv.saveState()
+                cv.setFont("Helvetica", 7)
+                cv.setFillColor(colors.HexColor("#64748B"))
+                cv.drawString(15 * mm, 10 * mm, f"Acta de inventario general {ev.get('codigo')} · documento informativo · {generado}")
+                cv.drawRightString(A4[0] - 15 * mm, 10 * mm, f"Página {doc.page}")
+                cv.restoreState()
+
+            ancho = A4[0] - 30 * mm
+            h = [Paragraph("Acta de inventario general", st_t),
+                 Paragraph(f"{ev.get('codigo')} · {ev.get('bodega')} · documento informativo", st_s), Spacer(1, 6),
+                 Paragraph("1. Datos del inventario", st_h), tabla(hist, [55 * mm, ancho - 55 * mm], cabecera=False),
+                 Paragraph("2. Avance", st_h), tabla(avance, [70 * mm, 30 * mm], num_desde=1, cabecera=False),
+                 Paragraph("3. Indicadores", st_h), tabla(ind, [58 * mm, 30 * mm, ancho - 88 * mm], num_desde=1, num_hasta=1),
+                 Paragraph("Exactitud de ubicaciones: ubicaciones sin diferencia sobre las contadas. Exactitud SKU-lote: SKU-lote donde "
+                           "el físico coincide con el sistema. Diferencia valorizada: (físico − NetSuite) × costo promedio de NetSuite.", st_p),
+                 Paragraph("4. Equipo de conteo", st_h)]
+            h.append(tabla(eq, [34 * mm] + [(ancho - 34 * mm) / 8] * 8, num_desde=1) if len(eq) > 1
+                     else Paragraph("Sin conteos registrados.", st_p))
+            h.append(Paragraph("Exactitud del contador: de sus ubicaciones ya cerradas, en cuántas su conteo coincidió con el resultado final.", st_p))
+            h.append(Paragraph(f"5. Diferencias por SKU y lote ({_n(len(difs))})", st_h))
+            if len(df) > 1:
+                h.append(tabla(df, [22 * mm, 38 * mm, 18 * mm, 14 * mm, 14 * mm, 15 * mm, 12 * mm, 19 * mm, ancho - 152 * mm], num_desde=3, num_hasta=7))
+                h.append(Paragraph(("Ordenadas por valor absoluto de la diferencia con NetSuite. " if hay_ns else "Ordenadas por diferencia con el WMS. ")
+                                   + (f"Se muestran las {MAX} mayores; el detalle completo está en el Excel completo." if len(difs) > MAX else ""), st_p))
+            else:
+                h.append(Paragraph("Sin diferencias por SKU y lote.", st_p))
+            n_ub = len(c.get("ubicaciones_dif") or [])
+            h.append(Paragraph(f"6. Ubicaciones con diferencia confirmada ({_n(n_ub)})", st_h))
+            if len(ub) > 1:
+                h.append(tabla(ub, [28 * mm, 22 * mm, 30 * mm, 16 * mm, 24 * mm, 24 * mm, ancho - 144 * mm], num_desde=3))
+                if n_ub > MAX:
+                    h.append(Paragraph(f"Se muestran {MAX} de {_n(n_ub)}; el detalle completo está en el Excel completo.", st_p))
+            else:
+                h.append(Paragraph("Ninguna.", st_p))
+            SimpleDocTemplate(ruta, pagesize=A4, leftMargin=15 * mm, rightMargin=15 * mm, topMargin=14 * mm, bottomMargin=16 * mm,
+                              title=f"Acta inventario {ev.get('codigo')}").build(h, onFirstPage=pie, onLaterPages=pie)
+            self._notificar(f"Acta generada: {os.path.basename(ruta)}", "#047857")
+            descargar_o_abrir_archivo(self.page, ruta)
+        except Exception as ex:
+            self._notificar(f"Error generando el acta: {_error(ex)}", "#B91C1C")
 
     def _excel_foto(self, cual: str):
         """Descarga la foto del WMS o de NetSuite tal como quedó al corte, en un Excel propio:
