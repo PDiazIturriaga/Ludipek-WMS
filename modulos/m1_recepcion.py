@@ -16,6 +16,7 @@ from dependencias import *
 from modulos.m1_conciliacion import PanelConciliacionSinOc
 from modulos.m1_calendario_oc import PanelCalendarioOc
 from modulos.m1_panel_recepciones import PanelRecepciones
+from modulos.m1_oc_por_sku import PanelOcPorSku
 
 
 def _entero_o_none(v):
@@ -5050,6 +5051,30 @@ class RecepcionModulo:
         panel_calendario.modo = "MARCA"
         panel_calendario.selector_modo.visible = False
         panel_calendario._pintar_modo()
+        # OC por SKU: uno o varios SKU → sus órdenes de compra en NetSuite (solo lectura).
+        # Seguimiento de OC muestra arriba dos botones: "OC por proveedor" (lo de siempre) y "OC por SKU".
+        panel_oc_sku = PanelOcPorSku(page)
+        panel_oc_sku.vista.visible = False
+        fila_modo_seguimiento = ft.Row(spacing=8, wrap=True, run_spacing=8)
+
+        def _modo_seguimiento(clave, actualizar=True):
+            panel_calendario.vista.visible = clave == "PROVEEDOR"
+            panel_oc_sku.vista.visible = clave == "SKU"
+            fila_modo_seguimiento.controls = [
+                ui_boton("OC por proveedor", ft.Icons.LIST_ALT_ROUNDED, lambda e: _modo_seguimiento("PROVEEDOR"),
+                         "primario" if clave == "PROVEEDOR" else "secundario"),
+                ui_boton("OC por SKU", ft.Icons.QR_CODE_2_ROUNDED, lambda e: _modo_seguimiento("SKU"),
+                         "primario" if clave == "SKU" else "secundario"),
+            ]
+            if actualizar:
+                try:
+                    page.update()
+                except Exception:
+                    pass
+
+        _modo_seguimiento("PROVEEDOR", actualizar=False)
+        vista_seguimiento = ft.Column([fila_modo_seguimiento, panel_calendario.vista, panel_oc_sku.vista],
+                                      spacing=14, tight=True)
 
         # ---------- Armado del módulo ----------
         contenedor_subvista_inbound = ft.Container(content=subvista_inb_recepcion)
@@ -5065,7 +5090,7 @@ class RecepcionModulo:
             subvista_inb_qa,
             subvista_inb_modificacion,
             panel_conciliacion.vista,
-            panel_calendario.vista,
+            vista_seguimiento,
         ]
         self.panel_conciliacion = panel_conciliacion
         self.panel_calendario = panel_calendario
