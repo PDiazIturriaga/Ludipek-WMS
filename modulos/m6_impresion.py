@@ -567,7 +567,7 @@ class ImpresionModulo(PanelesLpnCencosud):
                 ft.Icons.LOCATION_ON_ROUNDED,
                 "ETIQUETAS DE UBICACIONES - BODEGA SANTIAGO",
                 "Racks A a H (rack-columna-nivel, el nivel 01 es picking) y zonas de arena (MK, ME, BE). "
-                "Una etiqueta 20 × 10 cm por ubicación con código QR.",
+                "Picking y zonas: etiqueta 20 × 10 cm · altura (nivel 02 en adelante): etiqueta 10 × 10 cm. Todas con código QR.",
             ),
             ft.Divider(color=self.BORDER, height=2),
             ft.Container(

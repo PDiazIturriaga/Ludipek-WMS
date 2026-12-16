@@ -150,18 +150,67 @@ def describir_ubicacion_stgo(codigo: str) -> dict:
             "pie": "BODEGA SANTIAGO"}
 
 
+def _pdf_altura_stgo(items: list, qr_dir: Path, ruta: Path) -> None:
+    """Ubicaciones en altura (racks, nivel 02 en adelante): etiqueta cuadrada 100 x 100 mm, el formato que se
+    usaba antes en los racks. Franja negra con la columna y una flecha, NIVEL, código grande y QR abajo.
+    El QR lleva el código del WMS (A-01-02)."""
+    pdf = FPDF(orientation="P", unit="mm", format=(100, 100))
+    pdf.set_auto_page_break(False)
+    for d in items:
+        pdf.add_page()
+        qr_dir.mkdir(parents=True, exist_ok=True)
+        qr = qr_dir / f"{d['codigo']}_altura.png"
+        q = qrcode.QRCode(border=1, box_size=12)          # borde mínimo: el QR ocupa todo su cuadro
+        q.add_data(d["codigo"]); q.make(fit=True); q.make_image().save(qr)
+        letra, col, niv = d["letra"], d["columna"], d["nivel"]
+        # Franja superior: columna + flecha hacia la izquierda
+        pdf.set_fill_color(30, 30, 30); pdf.rect(0, 0, 100, 12, style="F")
+        pdf.set_text_color(255, 255, 255); pdf.set_font("Helvetica", "B", 11)
+        texto = f"LUDIPEK - COLUMNA: RACK {letra} {col:02d}"
+        ancho = pdf.get_string_width(texto)
+        x_txt = (100 - ancho - 12) / 2
+        pdf.set_xy(x_txt, 3); pdf.cell(ancho, 6, texto)
+        xa, ya = x_txt + ancho + 3, 6
+        pdf.set_draw_color(255, 255, 255); pdf.set_line_width(0.7)
+        pdf.line(xa, ya, xa + 8, ya)
+        pdf.line(xa, ya, xa + 2.6, ya - 2.4)
+        pdf.line(xa, ya, xa + 2.6, ya + 2.4)
+        # Marco interior
+        pdf.set_draw_color(180, 180, 180); pdf.set_line_width(0.3)
+        pdf.rect(4, 15, 92, 81)
+        pdf.set_text_color(0, 0, 0)
+        pdf.set_font("Helvetica", "B", 18)
+        pdf.set_xy(4, 18); pdf.cell(92, 8, f"NIVEL {niv}", align="C")
+        pdf.set_font("Helvetica", "B", 28)
+        pdf.set_xy(4, 27); pdf.cell(92, 12, f"Rack {letra} {col:02d}-{niv:02d}", align="C")
+        pdf.line(12, 43, 88, 43)
+        pdf.image(str(qr), x=27, y=47, w=46)
+        # Borde exterior
+        pdf.set_draw_color(0, 0, 0); pdf.set_line_width(0.3)
+        pdf.rect(.3, .3, 99.4, 99.4)
+    pdf.output(str(ruta))
+
+
 def generar_pdfs_ubicaciones_stgo(codigos, carpeta_salida: str) -> list[str]:
-    """Una etiqueta 200 x 100 mm por ubicación (código grande + QR), un PDF por rack / zona de arena."""
+    """Picking, arena y zonas: una etiqueta 200 x 100 mm por ubicación (código grande + QR).
+    Altura (racks nivel 02+): etiqueta 100 x 100 mm (_pdf_altura_stgo). Un PDF por rack / zona y tipo."""
     salida = Path(carpeta_salida)
     salida.mkdir(parents=True, exist_ok=True)
     qr_dir = salida / "_qrs"
     grupos = {}
     for c in codigos:
         d = describir_ubicacion_stgo(c)
-        grupos.setdefault(d["grupo"], []).append(d)
+        clave = f"{d['grupo']}_ALTURA" if d["tipo"] == "RESERVA" else d["grupo"]
+        grupos.setdefault(clave, []).append(d)
     archivos = []
     for grupo, items in sorted(grupos.items()):
         items.sort(key=lambda d: (d["columna"], d["nivel"], d["codigo"]))
+        if grupo.endswith("_ALTURA"):
+            items.sort(key=lambda d: (d["nivel"], d["columna"], d["codigo"]))
+            ruta = salida / f"Etiquetas_STGO_{grupo}.pdf"
+            _pdf_altura_stgo(items, qr_dir, ruta)
+            archivos.append(str(ruta))
+            continue
         pdf = FPDF(orientation="L", unit="mm", format=(100, 200))
         pdf.set_auto_page_break(False)
         for d in items:

@@ -77,20 +77,20 @@ def generar_pdf_lpn(desde: int, hasta: int, bodega: str, ruta_salida: str, prefi
         c.drawCentredString(50 * mm, y(12), "LUDIPEK - CONTROL DE PALLETS")
         c.setFont("Helvetica-Bold", 8)
         c.drawCentredString(50 * mm, y(17.5), nombre_bodega)
-        # QR 70 x 70 mm en (15, 35)
-        widget = qr.QrCodeWidget(codigo)
+        # QR grande para leerlo de lejos: 92 x 92 mm a todo el ancho, con borde mínimo (1 módulo)
+        widget = qr.QrCodeWidget(codigo, barBorder=1)
         x0, y0, x1, y1 = widget.getBounds()
-        ancho = 70 * mm
+        ancho = 92 * mm
         d = Drawing(ancho, ancho, transform=[ancho / (x1 - x0), 0, 0, ancho / (y1 - y0), 0, 0])
         d.add(widget)
-        renderPDF.draw(d, c, 15 * mm, y(105))
+        renderPDF.draw(d, c, 4 * mm, y(116))
         # Código visible
         c.setFillColorRGB(0, 0, 0)
         c.setFont("Helvetica-Bold", 40 if len(codigo) <= 10 else (34 if len(codigo) <= 11 else 28))
-        c.drawCentredString(50 * mm, y(132), codigo)
+        c.drawCentredString(50 * mm, y(140), codigo)
         # Línea separadora y fecha
         c.setStrokeColorRGB(180 / 255, 180 / 255, 180 / 255)
-        c.line(20 * mm, y(160), 80 * mm, y(160))
+        c.line(20 * mm, y(162), 80 * mm, y(162))
         c.setFont("Helvetica-Oblique", 11)
         c.drawCentredString(50 * mm, y(177), f"Impreso: {fecha}")
         c.showPage()
