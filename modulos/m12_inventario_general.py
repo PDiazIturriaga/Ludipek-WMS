@@ -122,15 +122,12 @@ class InventarioGeneralModulo:
         self.dd_asig_tipo.value = "TODOS"
         self.txt_asig_pasillos = ft.TextField(label="Pasillos (ej. A, B, C)", dense=True, width=220, bgcolor=UI["input"],
                                               border_color=UI["borde"], text_style=ft.TextStyle(size=12, color=UI["texto"]))
-        # Un sub-módulo por cosa (8 pantallas): pasos · asignación · avance · pasillos y reconteos · conteos en vivo ·
-        # cierre · conciliación por SKU · ubicaciones con diferencia
         self.col_previo = ft.Column(spacing=6)
         self.lbl_previo = ft.Text("", size=11, color=UI["texto_2"])
         self._previo = {}
         self.card_previo = ui_tarjeta(ft.Column([
-            ft.Text("Primera toma con el sistema: es esperable encontrar pallets que nunca se registraron en el WMS. "
-                    "No es un error de la toma: se cuentan, quedan como hallazgo y el WMS queda con lo que realmente hay "
-                    "en cada ubicación. Lo de esta lista conviene resolverlo antes de la foto; nada aquí bloquea la foto.",
+            ft.Text("Conviene resolver esta lista antes de la foto (no la bloquea). Si aparecen pallets que nunca se registraron "
+                    "en el WMS, se cuentan y quedan como hallazgo. Esta revisión se oculta después de la foto.",
                     size=11.5, color=UI["texto_2"]),
             self.col_previo,
             ft.Row([ui_boton("Revisar de nuevo", ft.Icons.SYNC_ROUNDED, lambda e: self._revisar_previo(), "secundario"),
@@ -139,30 +136,13 @@ class InventarioGeneralModulo:
         ], spacing=10), titulo="¿Listo para fotografiar el WMS?",
             subtitulo="Lo que no está en una ubicación registrada o sigue en proceso no entra en la foto y después aparece como diferencia",
             icono=_ic("FACT_CHECK_ROUNDED", "CHECKLIST_ROUNDED"))
-        self.vista_prep = ft.Column([
-            self.card_previo,
-            ui_tarjeta(ft.Column([
-                self.lbl_pasos,
-                ft.Row([self.btn_foto_wms, self.btn_foto_ns, self.btn_anular], spacing=10, wrap=True),
-                ft.Row([self.btn_xls_wms, self.btn_xls_ns], spacing=10, wrap=True),
-            ], spacing=12), titulo="Pasos", icono=_ic("CHECKLIST_ROUNDED", "LIST_ALT_ROUNDED"),
-                subtitulo="1) Procesar pendientes y detener la bodega · 2) Fotografiar WMS y NetSuite · 3) Asignar pasillos · 4) Contar"),
-        ], spacing=12)
-        self.vista_asig = ft.Column([
-            ui_tarjeta(ft.Column([
-                ft.Row([self.txt_asig_pasillos, self.dd_asig_tipo, self.dd_asig_usuario,
-                        ui_boton("Asignar", ft.Icons.PERSON_ADD_ALT_1_ROUNDED, self._asignar_masivo)], spacing=10, wrap=True),
-                ui_tabla(self.t_asig, 420, encabezado_fijo=True),
-            ], spacing=12), titulo="Asignación por pasillo", icono=_ic("ASSIGNMENT_IND_ROUNDED", "PERSON_ROUNDED"),
-                subtitulo="Cada pasillo y tipo lo cuenta un solo usuario: nadie se cruza. Se puede reasignar durante el conteo."),
-        ], spacing=12)
 
         # ---------- 2. Avance en vivo ----------
         self.k_avance, self.k_pend, self.k_recont, self.k_dif = (ft.Text("—") for _ in range(4))
         self.d_avance, self.d_pend, self.d_recont, self.d_dif = (ft.Text("", size=11, color=UI["texto_2"]) for _ in range(4))
         self.barra = ft.ProgressBar(value=0, color=UI["acento"], bgcolor=UI["card_alt"], height=10, border_radius=5)
         self.lbl_alerta = ft.Text("", size=12, color=UI["alerta"], weight=ft.FontWeight.W_600, visible=False)
-        self.sw_vivo = ft.Switch(label="En vivo (cada 10 s)", value=True, active_color=UI["acento"])
+        self.sw_vivo = ft.Switch(value=True, active_color=UI["acento"])
         self.sw_vivo.on_change = lambda e: self._set_vivo(bool(self.sw_vivo.value))
         self.lbl_hora = ft.Text("", size=11, color=UI["texto_2"])
         self.t_usr = tabla(["Usuario", "Pasillos", "Asignadas", "Contadas", "Faltan", "Avance", "Reconteos", "Con diferencia",
@@ -176,27 +156,6 @@ class InventarioGeneralModulo:
                                "Fueron a reconteo", "Hallazgos", "Ritmo (ubic/h)", "Primer conteo", "Último conteo"],
                               numericas=(1, 2, 3, 4, 5, 6, 7, 8))
         self.lbl_desemp = ft.Text("", size=11, color=UI["texto_2"])
-        self.vista_vivo = ft.Column([
-            ft.Row([self.sw_vivo, self.lbl_hora], spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER),
-            self.lbl_alerta,
-            ft.ResponsiveRow([
-                ui_kpi(self.k_avance, "Avance del inventario", _ic("DONUT_LARGE_ROUNDED", "PIE_CHART_OUTLINE"), UI["acento"], self.d_avance),
-                ui_kpi(self.k_pend, "Ubicaciones por contar", _ic("PENDING_ACTIONS_ROUNDED", "HOURGLASS_EMPTY_ROUNDED"), UI["texto_2"], self.d_pend),
-                ui_kpi(self.k_recont, "En reconteo", _ic("REPLAY_ROUNDED", "REFRESH_ROUNDED"), UI["alerta"], self.d_recont),
-                ui_kpi(self.k_dif, "Diferencias confirmadas", _ic("REPORT_GMAILERRORRED_ROUNDED", "ERROR_OUTLINE_ROUNDED"), UI["peligro"], self.d_dif),
-            ], spacing=12, run_spacing=12),
-            self.barra,
-            ui_tarjeta(ui_tabla(self.t_usr, 300), titulo="Avance por usuario", icono=_ic("GROUPS_ROUNDED", "PEOPLE_ROUNDED")),
-            ui_tarjeta(ft.Column([
-                ft.Row([ui_boton("Calcular desempeño", _ic("INSIGHTS_ROUNDED", "QUERY_STATS_ROUNDED"),
-                                 lambda e: self._pintar_desempeno(), "secundario"), self.lbl_desemp],
-                       spacing=10, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
-                ui_tabla(self.t_desemp, 320, encabezado_fijo=True),
-            ], spacing=10), titulo="Desempeño por contador",
-                subtitulo="Exactitud = de sus ubicaciones ya cerradas, en cuántas su conteo coincidió con el resultado final. "
-                          "Se calcula a pedido (no en vivo) porque lee todos los conteos.",
-                icono=_ic("MILITARY_TECH_ROUNDED", "LEADERBOARD_ROUNDED", "INSIGHTS_ROUNDED")),
-        ], spacing=12)
         self.txt_rec_ubic = ft.TextField(label="Ubicación (ej. A-01-02)", dense=True, width=220, bgcolor=UI["input"],
                                          border_color=UI["borde"], text_style=ft.TextStyle(size=12, color=UI["texto"]),
                                          on_submit=lambda e: self._dialogo_reconteo(self.txt_rec_ubic.value))
@@ -211,39 +170,6 @@ class InventarioGeneralModulo:
         self.dd_nueva_usr = dd("Asignar a", 220)
         self.t_agregadas = tabla(["Ubicación", "Tipo", "Agregada por", "Hora", "Asignado a", "Estado", "Físico UN", "Nueva en el WMS"],
                                  numericas=(6,))
-        self.card_agregadas = ui_tarjeta(ft.Column([
-            ft.Row([self.txt_nueva_ubic, self.dd_nueva_tipo, self.dd_nueva_usr,
-                    ui_boton("Agregar al inventario", ft.Icons.ADD_LOCATION_ALT_OUTLINED, lambda e: self._agregar_ubicacion(), "secundario")],
-                   spacing=10, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
-            ui_tabla(self.t_agregadas, 260, encabezado_fijo=True),
-        ], spacing=10), titulo="Ubicaciones que no estaban registradas",
-            subtitulo="Las agregan los contadores desde el celular o usted desde aquí. Si no existían en el WMS se crean "
-                      "(zona especial). Lo que se cuente en ellas va a reconteo por otro usuario.",
-            icono=_ic("ADD_LOCATION_ALT_OUTLINED", "ADD_LOCATION_ROUNDED", "PLACE_ROUNDED"))
-        self.vista_pasillos = ft.Column([
-            ui_tarjeta(ft.Row([
-                self.txt_rec_ubic,
-                ui_boton("Mandar a reconteo", _ic("REPLAY_ROUNDED", "REFRESH_ROUNDED"),
-                         lambda e: self._dialogo_reconteo(self.txt_rec_ubic.value), "secundario"),
-            ], spacing=10, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
-                titulo="Mandar una ubicación a reconteo",
-                subtitulo="Para cualquier ubicación ya contada, aunque haya salido OK. La cuenta otro usuario.",
-                icono=_ic("REPLAY_ROUNDED", "REFRESH_ROUNDED")),
-            ft.ResponsiveRow([
-                ui_tarjeta(ui_tabla(self.t_pas, 360, encabezado_fijo=True), titulo="Avance por pasillo",
-                           icono=_ic("VIEW_COLUMN_OUTLINED", "GRID_VIEW_ROUNDED"), col={"xs": 12, "xl": 7}),
-                ui_tarjeta(ui_tabla(self.t_recont, 360, encabezado_fijo=True), titulo="Reconteos pendientes",
-                           subtitulo="Los hace otro usuario. Sin asignar: elija a quién.",
-                           icono=_ic("REPLAY_ROUNDED", "REFRESH_ROUNDED"), col={"xs": 12, "xl": 5}),
-            ], spacing=12, run_spacing=12),
-            self.card_agregadas,
-        ], spacing=12)
-        self.vista_conteos = ft.Column([
-            ui_tarjeta(ui_tabla(self.t_ult, 520, encabezado_fijo=True), titulo="Conteos en vivo",
-                       subtitulo="Últimos 300 conteos. Clic en una fila para ver el sistema vs cada conteo.",
-                       icono=_ic("TABLE_ROWS_ROUNDED", "LIST_ROUNDED")),
-        ], spacing=12)
-
         # ---------- 3. Conciliación y cierre ----------
         self.k_exact_ubic, self.k_exact_wms, self.k_exact_ns, self.k_valor = (ft.Text("—") for _ in range(4))
         self.d_exact_ubic, self.d_exact_wms, self.d_exact_ns, self.d_valor = (ft.Text("", size=11, color=UI["texto_2"]) for _ in range(4))
@@ -259,6 +185,92 @@ class InventarioGeneralModulo:
         self.btn_ajustar = ui_boton("Aplicar ajustes al WMS", _ic("PUBLISHED_WITH_CHANGES_ROUNDED", "SYNC_ALT_ROUNDED"), self._aplicar_ajustes, "peligro")
         self.btn_cerrar = ui_boton("Cerrar inventario", ft.Icons.LOCK_OUTLINE_ROUNDED, self._cerrar, "secundario")
         self.conciliacion = {}
+
+        # ==================================================================
+        # 3 pantallas (antes 8): 1) Preparación · 2) Conteo en vivo · 3) Cierre y diferencias.
+        # Dentro de cada pantalla, lo secundario va en pestañas: se ve una tabla a la vez.
+        # ==================================================================
+        # ---------- 1. Preparación: revisión previa + pasos + asignación ----------
+        self.vista_prep = ft.Column([
+            self.card_previo,
+            ui_tarjeta(ft.Column([
+                self.lbl_pasos,
+                ft.Row([self.btn_foto_wms, self.btn_foto_ns, self.btn_xls_wms, self.btn_xls_ns, self.btn_anular],
+                       spacing=10, wrap=True, run_spacing=8),
+            ], spacing=12), titulo="Pasos", icono=_ic("CHECKLIST_ROUNDED", "LIST_ALT_ROUNDED"),
+                subtitulo="1) Procesar pendientes y detener la bodega · 2) Fotografiar WMS y NetSuite · 3) Asignar pasillos · 4) Contar"),
+            ui_tarjeta(ft.Column([
+                ft.Row([self.txt_asig_pasillos, self.dd_asig_tipo, self.dd_asig_usuario,
+                        ui_boton("Asignar", ft.Icons.PERSON_ADD_ALT_1_ROUNDED, self._asignar_masivo)], spacing=10, wrap=True),
+                ui_tabla(self.t_asig, 380, encabezado_fijo=True),
+            ], spacing=12), titulo="Asignación por pasillo", icono=_ic("ASSIGNMENT_IND_ROUNDED", "PERSON_ROUNDED"),
+                subtitulo="Cada pasillo y tipo lo cuenta un solo usuario. Se puede reasignar durante el conteo."),
+        ], spacing=12)
+
+        # ---------- 2. Conteo en vivo: indicadores + reconteos (lo que pide acción) + una tabla a la vez ----------
+        self.card_reconteos = ui_tarjeta(ft.Column([
+            ft.Row([self.txt_rec_ubic,
+                    ui_boton("Mandar a reconteo", _ic("REPLAY_ROUNDED", "REFRESH_ROUNDED"),
+                             lambda e: self._dialogo_reconteo(self.txt_rec_ubic.value), "secundario")],
+                   spacing=10, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            # Sin alto fijo: crece con los reconteos pendientes (normalmente pocos) y no deja espacio vacío
+            ft.Container(content=ft.Row([self.t_recont], scroll=ft.ScrollMode.AUTO), border=ft.Border.all(1, UI["borde"]),
+                         border_radius=8, clip_behavior=ft.ClipBehavior.HARD_EDGE),
+        ], spacing=10), titulo="Reconteos",
+            subtitulo="Elija quién recuenta (otro usuario, ojalá uno que esté terminando). También puede mandar cualquier ubicación.",
+            icono=_ic("REPLAY_ROUNDED", "REFRESH_ROUNDED"))
+        self._det_vivo = {
+            "USR": ("Por contador", _ic("GROUPS_ROUNDED", "PEOPLE_ROUNDED"), ui_tabla(self.t_usr, 380, encabezado_fijo=True)),
+            "PAS": ("Por pasillo", _ic("VIEW_COLUMN_OUTLINED", "GRID_VIEW_ROUNDED"), ui_tabla(self.t_pas, 380, encabezado_fijo=True)),
+            "ULT": ("Últimos conteos", _ic("TABLE_ROWS_ROUNDED", "LIST_ROUNDED"), ft.Column([
+                ft.Text("Últimos 300 conteos. Clic en una fila para ver el sistema vs cada conteo.", size=11, color=UI["texto_2"]),
+                ui_tabla(self.t_ult, 420, encabezado_fijo=True)], spacing=8)),
+            "AGR": ("Ubicaciones nuevas", _ic("ADD_LOCATION_ALT_OUTLINED", "ADD_LOCATION_ROUNDED", "PLACE_ROUNDED"), ft.Column([
+                ft.Text("Ubicaciones que no estaban registradas: las agregan los contadores desde el celular o usted aquí. "
+                        "Lo que se cuente en ellas va a reconteo.", size=11, color=UI["texto_2"]),
+                ft.Row([self.txt_nueva_ubic, self.dd_nueva_tipo, self.dd_nueva_usr,
+                        ui_boton("Agregar al inventario", ft.Icons.ADD_LOCATION_ALT_OUTLINED, lambda e: self._agregar_ubicacion(), "secundario")],
+                       spacing=10, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                ui_tabla(self.t_agregadas, 320, encabezado_fijo=True)], spacing=10)),
+            "DES": ("Desempeño", _ic("MILITARY_TECH_ROUNDED", "LEADERBOARD_ROUNDED", "INSIGHTS_ROUNDED"), ft.Column([
+                ft.Row([ui_boton("Calcular desempeño", _ic("INSIGHTS_ROUNDED", "QUERY_STATS_ROUNDED"),
+                                 lambda e: self._pintar_desempeno(), "secundario"), self.lbl_desemp],
+                       spacing=10, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                ft.Text("Exactitud: de sus ubicaciones ya cerradas, en cuántas su conteo coincidió con el resultado final.",
+                        size=11, color=UI["texto_2"]),
+                ui_tabla(self.t_desemp, 380, encabezado_fijo=True)], spacing=8)),
+        }
+        self.fila_det_vivo = ft.Row(spacing=8, wrap=True, run_spacing=8)
+        self.panel_det_vivo = ft.Container()
+        self.vista_vivo = ft.Column([
+            ft.Row([self.sw_vivo, ft.Text("En vivo (cada 10 s)", size=12, color=UI["texto"]), self.lbl_hora],
+                   spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            self.lbl_alerta,
+            ft.ResponsiveRow([
+                ui_kpi(self.k_avance, "Avance del inventario", _ic("DONUT_LARGE_ROUNDED", "PIE_CHART_OUTLINE"), UI["acento"], self.d_avance),
+                ui_kpi(self.k_pend, "Ubicaciones por contar", _ic("PENDING_ACTIONS_ROUNDED", "HOURGLASS_EMPTY_ROUNDED"), UI["texto_2"], self.d_pend),
+                ui_kpi(self.k_recont, "En reconteo", _ic("REPLAY_ROUNDED", "REFRESH_ROUNDED"), UI["alerta"], self.d_recont),
+                ui_kpi(self.k_dif, "Diferencias confirmadas", _ic("REPORT_GMAILERRORRED_ROUNDED", "ERROR_OUTLINE_ROUNDED"), UI["peligro"], self.d_dif),
+            ], spacing=12, run_spacing=12),
+            self.barra,
+            self.card_reconteos,
+            ui_tarjeta(ft.Column([self.fila_det_vivo, self.panel_det_vivo], spacing=12), titulo="Detalle",
+                       icono=_ic("TABLE_ROWS_ROUNDED", "LIST_ROUNDED")),
+        ], spacing=12)
+        self._ver_det_vivo("USR", actualizar=False)
+
+        # ---------- 3. Cierre y diferencias ----------
+        self._det_conc = {
+            "SKU": ("Diferencias por SKU y lote", _ic("COMPARE_ARROWS_ROUNDED", "COMPARE_ROUNDED"), ft.Column([
+                ft.Row([self.dd_filtro_conc, ft.Text("Físico vs WMS vs NetSuite", size=11, color=UI["texto_2"])],
+                       spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                ui_tabla(self.t_conc, 460, encabezado_fijo=True)], spacing=10)),
+            "UBI": ("Ubicaciones con diferencia", _ic("PLACE_ROUNDED", "LOCATION_ON_OUTLINED"), ft.Column([
+                ft.Text("Diferencias confirmadas. Clic en una fila para ver cada conteo.", size=11, color=UI["texto_2"]),
+                ui_tabla(self.t_ubic_dif, 460, encabezado_fijo=True)], spacing=8)),
+        }
+        self.fila_det_conc = ft.Row(spacing=8, wrap=True, run_spacing=8)
+        self.panel_det_conc = ft.Container()
         self.vista_conc = ft.Column([
             ft.ResponsiveRow([
                 ui_kpi(self.k_exact_ubic, "Exactitud de ubicaciones (IRA)", _ic("GPS_FIXED_ROUNDED", "MY_LOCATION_ROUNDED"), UI["acento"], self.d_exact_ubic),
@@ -266,27 +278,25 @@ class InventarioGeneralModulo:
                 ui_kpi(self.k_exact_ns, "Exactitud SKU-lote NetSuite", _ic("CLOUD_ROUNDED", "CLOUD_OUTLINED"), "#8B5CF6", self.d_exact_ns),
                 ui_kpi(self.k_valor, "Diferencia NetSuite valorizada", _ic("ATTACH_MONEY_ROUNDED", "PAID_OUTLINED"), UI["alerta"], self.d_valor),
             ], spacing=12, run_spacing=12),
-            ui_tarjeta(ft.Row([
-                ui_boton("Reporte de diferencias (Excel)", _ic("SUMMARIZE_ROUNDED", "ASSESSMENT_ROUNDED", "DOWNLOAD_ROUNDED"),
-                         self._excel_diferencias, "secundario",
-                         tooltip="Solo lo que no cuadró: resumen, SKU-lote con diferencia y ubicaciones con diferencia"),
-                ui_boton("Excel completo", ft.Icons.DOWNLOAD_ROUNDED, self._excel, "secundario"),
-                ui_boton("Acta de cierre (PDF)", _ic("PICTURE_AS_PDF_ROUNDED", "PICTURE_AS_PDF_OUTLINED"), self._acta_pdf, "secundario",
-                         tooltip="Documento informativo: datos del inventario, indicadores, equipo y diferencias"),
-                ui_boton("Archivo de ajuste NetSuite (CSV)", _ic("UPLOAD_FILE_ROUNDED", "FILE_UPLOAD_ROUNDED"), self._csv_netsuite, "secundario"),
-                self.btn_ajustar, self.btn_cerrar,
-            ], spacing=10, wrap=True), titulo="Cierre", icono=_ic("TASK_ALT_ROUNDED", "DONE_ALL_ROUNDED"),
+            ui_tarjeta(ft.Column([
+                ft.Row([self.btn_ajustar, self.btn_cerrar], spacing=10, wrap=True),
+                ft.Divider(height=1, color=UI["borde"]),
+                ft.Text("Informes", size=12, weight=ft.FontWeight.W_600, color=UI["texto_2"]),
+                ft.Row([
+                    ui_boton("Reporte de diferencias (Excel)", _ic("SUMMARIZE_ROUNDED", "ASSESSMENT_ROUNDED", "DOWNLOAD_ROUNDED"),
+                             self._excel_diferencias, "texto",
+                             tooltip="Solo lo que no cuadró: resumen, SKU-lote con diferencia y ubicaciones con diferencia"),
+                    ui_boton("Excel completo", ft.Icons.DOWNLOAD_ROUNDED, self._excel, "texto"),
+                    ui_boton("Acta de cierre (PDF)", _ic("PICTURE_AS_PDF_ROUNDED", "PICTURE_AS_PDF_OUTLINED"), self._acta_pdf, "texto",
+                             tooltip="Documento informativo: datos del inventario, indicadores, equipo y diferencias"),
+                    ui_boton("Ajuste NetSuite (CSV)", _ic("UPLOAD_FILE_ROUNDED", "FILE_UPLOAD_ROUNDED"), self._csv_netsuite, "texto"),
+                ], spacing=6, wrap=True, run_spacing=6),
+            ], spacing=10), titulo="Cierre", icono=_ic("TASK_ALT_ROUNDED", "DONE_ALL_ROUNDED"),
                 subtitulo="1) Todas las ubicaciones cerradas · 2) Aplicar ajustes al WMS · 3) Cargar el CSV en NetSuite · 4) Cerrar"),
-        ], spacing=12)
-        self.vista_conc_sku = ft.Column([
-            ui_tarjeta(ft.Column([self.dd_filtro_conc, ui_tabla(self.t_conc, 520, encabezado_fijo=True)], spacing=10),
-                       titulo="Conciliación por SKU y lote: físico vs WMS vs NetSuite",
+            ui_tarjeta(ft.Column([self.fila_det_conc, self.panel_det_conc], spacing=12), titulo="Diferencias",
                        icono=_ic("COMPARE_ARROWS_ROUNDED", "COMPARE_ROUNDED")),
         ], spacing=12)
-        self.vista_conc_ubic = ft.Column([
-            ui_tarjeta(ui_tabla(self.t_ubic_dif, 520, encabezado_fijo=True), titulo="Ubicaciones con diferencia confirmada",
-                       subtitulo="Clic para ver el detalle de cada conteo.", icono=_ic("PLACE_ROUNDED", "LOCATION_ON_OUTLINED")),
-        ], spacing=12)
+        self._ver_det_conc("SKU", actualizar=False)
 
         self.contenedor = ft.Container(content=self.vista_prep)
         self.vista = ft.Container(
@@ -350,8 +360,8 @@ class InventarioGeneralModulo:
     # ==================================================================
     # navegación
     # ==================================================================
-    # sub-módulo → grupo de datos: 0 preparación · 1 tablero en vivo · 2 conciliación
-    GRUPO_SUB = (0, 0, 1, 1, 1, 2, 2, 2)
+    # sub-módulo → grupo de datos: 0 preparación · 1 conteo en vivo · 2 cierre y diferencias
+    GRUPO_SUB = (0, 1, 2)
 
     @property
     def _grupo(self) -> int:
@@ -359,10 +369,25 @@ class InventarioGeneralModulo:
 
     def sel_sub(self, idx: int):
         self._sub = idx if 0 <= idx < len(self.GRUPO_SUB) else 0
-        self.contenedor.content = [self.vista_prep, self.vista_asig, self.vista_vivo, self.vista_pasillos, self.vista_conteos,
-                                   self.vista_conc, self.vista_conc_sku, self.vista_conc_ubic][self._sub]
+        self.contenedor.content = [self.vista_prep, self.vista_vivo, self.vista_conc][self._sub]
         self.refrescar()
         self._set_vivo(self._grupo == 1 and bool(self.sw_vivo.value))
+
+    def _pestanas(self, fila, opciones, actual, al_elegir):
+        fila.controls = [ui_boton(texto, icono, lambda e, k=k: al_elegir(k), "primario" if k == actual else "secundario")
+                         for k, (texto, icono, _) in opciones.items()]
+
+    def _ver_det_vivo(self, clave, actualizar=True):
+        self._pestanas(self.fila_det_vivo, self._det_vivo, clave, self._ver_det_vivo)
+        self.panel_det_vivo.content = self._det_vivo[clave][2]
+        if actualizar:
+            self._update()
+
+    def _ver_det_conc(self, clave, actualizar=True):
+        self._pestanas(self.fila_det_conc, self._det_conc, clave, self._ver_det_conc)
+        self.panel_det_conc.content = self._det_conc[clave][2]
+        if actualizar:
+            self._update()
 
     def refrescar(self, e=None):
         self._cargar_eventos()
@@ -382,7 +407,7 @@ class InventarioGeneralModulo:
                     time.sleep(10)
                     if not self._vivo:
                         break
-                    if self._grupo != 1 or not any(self.contenedor.content is v for v in (self.vista_vivo, self.vista_pasillos, self.vista_conteos)):
+                    if self._grupo != 1 or self.contenedor.content is not self.vista_vivo:
                         continue
                     try:
                         self._cargar_tablero()
@@ -473,9 +498,11 @@ class InventarioGeneralModulo:
     # 1. preparación
     # ==================================================================
     def _cargar_preparacion(self):
-        if self._sub == 0:
-            self._revisar_previo(actualizar=False)
         ev = self.evento or {}
+        # La revisión previa solo sirve antes de la foto del WMS: después se oculta (menos información en pantalla)
+        self.card_previo.visible = not ev.get("foto_wms_en")
+        if self._sub == 0 and self.card_previo.visible:
+            self._revisar_previo(actualizar=False)
         abierto = ev.get("estado") in ("PREPARACION", "CONTEO")
         hay_conteos = False
         self.tablero = {}
@@ -796,6 +823,10 @@ class InventarioGeneralModulo:
                 ft.DataCell(ft.IconButton(ft.Icons.VISIBILITY_OUTLINED, icon_size=18, tooltip="Ver detalle",
                                           on_click=lambda e, u=r.get("ubicacion"): self._detalle_ubicacion(u))),
             ]))
+
+        if not self.t_recont.rows:
+            self.t_recont.rows = [ft.DataRow(cells=[ft.DataCell(ft.Text("Sin reconteos pendientes." if i == 0 else "", size=12,
+                                                                        color=UI["texto_2"])) for i in range(6)])]
 
         self._pintar_agregadas()
 

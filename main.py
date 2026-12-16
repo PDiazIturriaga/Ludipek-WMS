@@ -1509,13 +1509,8 @@ def main(page: ft.Page):
                 invgen.sel_sub,
                 [
                     ("1. Preparación", _ico("CHECKLIST_ROUNDED", "LIST_ALT_ROUNDED")),
-                    ("2. Asignación por pasillo", _ico("ASSIGNMENT_IND_ROUNDED", "PERSON_ROUNDED")),
-                    ("3. Avance en vivo", _ico("MONITOR_HEART_OUTLINED", "TIMELINE_ROUNDED", "SHOW_CHART_ROUNDED")),
-                    ("4. Pasillos y reconteos", _ico("VIEW_COLUMN_OUTLINED", "REPLAY_ROUNDED")),
-                    ("5. Conteos en vivo", _ico("TABLE_ROWS_ROUNDED", "LIST_ROUNDED")),
-                    ("6. Cierre", _ico("TASK_ALT_ROUNDED", "DONE_ALL_ROUNDED")),
-                    ("7. Conciliación SKU y lote", _ico("COMPARE_ARROWS_ROUNDED", "COMPARE_ROUNDED")),
-                    ("8. Ubicaciones con diferencia", _ico("PLACE_ROUNDED", "LOCATION_ON_OUTLINED")),
+                    ("2. Conteo en vivo", _ico("MONITOR_HEART_OUTLINED", "TIMELINE_ROUNDED", "SHOW_CHART_ROUNDED")),
+                    ("3. Cierre y diferencias", _ico("TASK_ALT_ROUNDED", "DONE_ALL_ROUNDED")),
                 ],
             )
         )
