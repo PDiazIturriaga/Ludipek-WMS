@@ -11,6 +11,7 @@ import flet as ft
 from datetime import datetime
 from dependencias import *
 from servicios.menu_superior import MenuSuperior, armar_grupos_torre
+from modulos.m0_descargas_portal import TarjetaDescargasPortal
 from modulos import m0_dashboard, m1_recepcion, m2_putaway, m3_picking, m4_inventario, m5_maestra, m6_impresion, m7_ruteo_facturacion, m8_recepcion_ccp, m9_desarrollador, m10_cargas, m11_despachos, m12_inventario_general, m13_calidad_aql, m14_peru, m14_inventario_sede, m15_llegadas
 os.environ["TZ"] = "America/Santiago"
 if hasattr(time, "tzset"):
@@ -2286,6 +2287,10 @@ def main(page: ft.Page):
             except Exception as ex:
                 print(f"[WARN] Indicadores del portal: {ex}")
             cargar_alertas_portal()
+            tarjeta_descargas_portal.cargar()
+
+        # Descarga de camiones (script 119): en descarga y descargados esperando recepción
+        tarjeta_descargas_portal = TarjetaDescargasPortal(page)
 
         fila_indicadores_portal = ft.ResponsiveRow([
             tarjeta_indicador_portal(lbl_portal_recep, "Recepciones abiertas", "#38BDF8", (1, 0)),
@@ -2529,6 +2534,7 @@ def main(page: ft.Page):
                         ft.Text(f"{fecha_larga}  ·  {NOMBRE_BODEGA.get(getattr(page, 'bodega_actual', 'Bodega Santiago'), getattr(page, 'bodega_actual', 'Bodega Santiago'))}", size=13, color="#94A3B8"),
                     ], spacing=2),
                     fila_indicadores_portal,
+                    tarjeta_descargas_portal.vista,
                     grilla_mis_modulos,
                     ft.ResponsiveRow([
                         ft.Container(col={"xs": 12, "lg": 8}, content=bloque_alertas_portal),
