@@ -14,7 +14,7 @@ visualización profesional:
   · colores de estado (bueno/advertencia/serio/crítico) reservados y siempre con ícono + texto
   · tooltip al pasar el mouse con los valores exactos
 """
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import flet as ft
 
@@ -217,6 +217,7 @@ class DashboardModulo:
         self.sub_actual = 0
         self.ultimo_id_recepcion = None
         self.llegadas = []
+        self.invgen = None               # inventario general de la bodega activa (script 75)
         self.indice_llegadas = None      # módulo Llegadas de contenedores (lo fija main.py)
 
         self.lbl_actualizado = ft.Text("", size=11, color=INK_3)
@@ -257,6 +258,7 @@ class DashboardModulo:
                 "p_hasta": (hoy + timedelta(days=14)).isoformat()}).execute().data or [])
         except Exception:
             self.llegadas = None
+        self.invgen = self._cargar_invgen(bodega)
         self._aviso_recepcion_nueva(bodega)
         self.contenedor.content = self._construir(self.sub_actual)
         self.page.update()
@@ -268,6 +270,25 @@ class DashboardModulo:
             return
         self.contenedor.content = self._construir(self.sub_actual)
         self.page.update()
+
+    def _cargar_invgen(self, bodega: str):
+        """Inventario general en curso (o el último) de la bodega, con su tablero real (wms_invgen_tablero).
+        None si el módulo no está instalado o no hay inventarios."""
+        try:
+            eventos = list(supabase.rpc("wms_invgen_eventos_lista", {"p_bodega": bodega}).execute().data or [])
+        except Exception:
+            return None
+        eventos = [e for e in eventos if e.get("estado") != "ANULADO"]
+        if not eventos:
+            return None
+        ev = next((e for e in eventos if e.get("estado") in ("PREPARACION", "CONTEO", "AJUSTADO")), eventos[0])
+        tablero = {}
+        if ev.get("estado") != "CERRADO" and ev.get("foto_wms_en"):
+            try:
+                tablero = dict(supabase.rpc("wms_invgen_tablero", {"p_evento": ev["id"]}).execute().data or {})
+            except Exception:
+                tablero = {}
+        return {"evento": ev, "tablero": tablero, "leido": datetime.now().strftime("%H:%M")}
 
     def _aviso_recepcion_nueva(self, bodega: str):
         """Aviso emergente cuando entra un pallet nuevo en recepción (se mantiene del tablero anterior)."""
@@ -489,6 +510,105 @@ class DashboardModulo:
             sub += f" · mostrando 10 de {len(lista)}"
         return _tarjeta("Próximas llegadas de contenedores", sub, ft.Row([tabla], scroll=ft.ScrollMode.AUTO), col=col, accion=ver)
 
+    def _card_invgen(self, col):
+        """Avance del inventario general: todo sale del tablero del evento (ubicaciones, reconteos, ritmo)."""
+        titulo = "Avance de inventario general"
+        if not self.invgen:
+            return _tarjeta(titulo, "Sin inventarios generales en esta bodega",
+                            _vacio("Cuando se cree un inventario general, aquí se verá su avance."), col=col)
+        ev, tb = self.invgen.get("evento") or {}, self.invgen.get("tablero") or {}
+        estado = str(ev.get("estado") or "")
+        codigo = f"{ev.get('codigo', '')}" + (f" · {ev.get('nombre')}" if ev.get("nombre") else "")
+        if estado == "CERRADO":
+            return _tarjeta(titulo, f"Último inventario: {codigo}",
+                            _vacio(f"Cerrado el {formatear_fecha_hora_chile(ev.get('cerrado_en'))} por {ev.get('cerrado_por') or '—'}.\n"
+                                   "No hay un inventario general en curso."), col=col)
+        if not ev.get("foto_wms_en"):
+            return _tarjeta(titulo, f"{codigo} · en preparación",
+                            _vacio("Falta fotografiar el WMS: el avance se mide desde la foto."), col=col)
+
+        r = tb.get("resumen") or {}
+        total = int(r.get("ubicaciones") or 0)
+        pend, recon = int(r.get("pendientes") or 0), int(r.get("en_reconteo") or 0)
+        cerradas = max(total - pend - recon, 0)
+        pct = cerradas / total * 100 if total else 0
+        # Ritmo real: ubicaciones contadas en la última hora (no un promedio desde el primer conteo,
+        # que se distorsiona con pausas o con pocos conteos)
+        ahora = datetime.now(timezone.utc)
+        recientes = []
+        for t in tb.get("ultimos") or []:
+            try:
+                cuando = datetime.fromisoformat(str(t.get("contado_en")).replace("Z", "+00:00"))
+            except Exception:
+                continue
+            if cuando.tzinfo is None:
+                cuando = cuando.replace(tzinfo=timezone.utc)
+            if (ahora - cuando).total_seconds() <= 3600:
+                recientes.append((cuando, t.get("usuario")))
+        ritmo = 0.0
+        if recientes:
+            ventana = 1.0
+            if len(recientes) >= 300:      # el tablero trae los últimos 300: se mide sobre el tramo que cubren
+                ventana = max((ahora - min(c for c, _ in recientes)).total_seconds() / 3600, 0.05)
+            ritmo = len(recientes) / ventana
+        activos = {u for _, u in recientes if u}
+        faltan = pend + recon
+        eta = ""
+        if ritmo > 0 and faltan > 0:
+            horas = faltan / ritmo
+            fin = datetime.now() + timedelta(hours=horas)
+            cuando = f"{fin:%H:%M}" if fin.date() == datetime.now().date() else f"{fin:%d-%m %H:%M}"
+            eta = f"faltan {int(horas)} h {int((horas % 1) * 60):02d} min al ritmo actual · término estimado {cuando}"
+        elif faltan == 0 and total:
+            eta = "conteo terminado"
+
+        def cifra(valor, etiqueta, nivel=None):
+            return ft.Column([
+                ft.Text(valor, size=20, weight=ft.FontWeight.W_700, color=ESTADO[nivel] if nivel else INK),
+                ft.Text(etiqueta, size=11, color=INK_2),
+            ], spacing=0, tight=True, col={"xs": 6, "md": 3})
+
+        nombres = {"ALTURA": "Altura", "PICKING": "Picking", "OTRAS": "Otras (acopio)"}
+        por_tipo = r.get("por_tipo") or {}
+        barras = []
+        for k in ("PICKING", "ALTURA", "OTRAS"):
+            d = por_tipo.get(k) or {}
+            n, c = int(d.get("total") or 0), int(d.get("cerradas") or 0)
+            if n:
+                barras.append(barra_h(nombres[k], c, n, f"{c / n * 100:.0f}%", MAGNITUD,
+                                      tooltip=f"{nombres[k]}: {_miles(c)} de {_miles(n)} ubicaciones cerradas",
+                                      ancho_etiqueta=110))
+        mov = int(tb.get("movimientos_post_foto") or 0)
+        avisos = []
+        if mov:
+            avisos.append(ft.Row([chip_estado("critico", "Alerta"), ft.Text(
+                f"{_miles(mov)} movimiento(s) en el kardex después de la foto del WMS: la bodega no está detenida.",
+                size=12, color=INK, expand=True)], spacing=8))
+        if int(r.get("sin_asignar") or 0):
+            avisos.append(ft.Row([chip_estado("advertencia", "Atención"), ft.Text(
+                f"{_miles(r.get('sin_asignar'))} ubicaciones sin contador asignado.", size=12, color=INK, expand=True)], spacing=8))
+
+        cont = ft.Column([
+            ft.Row([ft.Text(f"{pct:.0f}%", size=30, weight=ft.FontWeight.W_700, color=INK),
+                    ft.Column([ft.Text(f"{_miles(cerradas)} de {_miles(total)} ubicaciones cerradas", size=12, color=INK),
+                               ft.Text(eta or "sin conteos en la última hora: no hay ritmo para estimar el término",
+                                       size=11, color=INK_2)], spacing=2, tight=True)],
+                   spacing=14, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            ft.ProgressBar(value=pct / 100, bar_height=8, color=ESTADO["bueno"] if pct >= 100 else MAGNITUD,
+                           bgcolor=GRILLA),
+            ft.ResponsiveRow([
+                cifra(_miles(pend), "por contar"),
+                cifra(_miles(recon), "en reconteo", "advertencia" if recon else None),
+                cifra(_miles(r.get("diferencia")), "diferencias confirmadas", "serio" if int(r.get("diferencia") or 0) else None),
+                cifra(f"{len(activos)} · {_miles(ritmo)}/h", "contadores activos · ubicaciones/hora (última hora)"),
+            ], spacing=10, run_spacing=10),
+            ft.Column(barras, spacing=8) if barras else ft.Container(),
+            *avisos,
+        ], spacing=14, tight=True)
+        sub = (f"{codigo} · {estado.capitalize()} · foto WMS {formatear_fecha_hora_chile(ev.get('foto_wms_en'))}"
+               f" · leído {self.invgen.get('leido')}")
+        return _tarjeta(titulo, sub, cont, col=col)
+
     # ------------------------------------------------------------------
     def _construir(self, idx: int):
         if not self.datos:
@@ -501,12 +621,15 @@ class DashboardModulo:
             ]
         elif idx == 2:    # Inventario
             cuerpo = [
+                ft.ResponsiveRow([self._card_invgen({"xs": 12})], spacing=12, run_spacing=12),
                 ft.ResponsiveRow([self._card_ocupacion({"xs": 12, "lg": 6}), self._card_vencimientos({"xs": 12, "lg": 6})],
                                  spacing=12, run_spacing=12, vertical_alignment=ft.CrossAxisAlignment.START),
                 ft.ResponsiveRow([self._card_oc({"xs": 12})], spacing=12, run_spacing=12),
             ]
         else:             # Resumen
+            en_curso = bool(self.invgen and (self.invgen.get("evento") or {}).get("estado") in ("CONTEO", "AJUSTADO"))
             cuerpo = [
+                *([ft.ResponsiveRow([self._card_invgen({"xs": 12})], spacing=12, run_spacing=12)] if en_curso else []),
                 ft.ResponsiveRow([self._card_llegadas({"xs": 12, "lg": 8}), self._card_alertas({"xs": 12, "lg": 4})],
                                  spacing=12, run_spacing=12, vertical_alignment=ft.CrossAxisAlignment.START),
                 ft.ResponsiveRow([self._card_movimientos({"xs": 12})], spacing=12, run_spacing=12),

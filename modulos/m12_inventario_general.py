@@ -109,6 +109,11 @@ class InventarioGeneralModulo:
         self.btn_foto_wms = ui_boton("Fotografiar WMS", _ic("PHOTO_CAMERA_ROUNDED", "CAMERA_ALT_ROUNDED"), self._foto_wms)
         self.btn_foto_ns = ui_boton("Fotografiar NetSuite", _ic("CLOUD_DOWNLOAD_ROUNDED", "CLOUD_ROUNDED"), self._foto_ns, "secundario")
         self.btn_anular = ui_boton("Anular inventario", ft.Icons.BLOCK_ROUNDED, self._anular, "texto")
+        # Evidencia del corte: cada foto se descarga en su propio Excel (no cambia aunque el stock se mueva después)
+        self.btn_xls_wms = ui_boton("Descargar foto WMS (Excel)", ft.Icons.DOWNLOAD_ROUNDED,
+                                    lambda e: self._excel_foto("WMS"), "texto")
+        self.btn_xls_ns = ui_boton("Descargar foto NetSuite (Excel)", ft.Icons.DOWNLOAD_ROUNDED,
+                                   lambda e: self._excel_foto("NS"), "texto")
         self.t_asig = tabla(["Pasillo", "Tipo", "Ubicaciones", "Pendientes", "Asignado a", ""], numericas=(2, 3))
         self.dd_asig_usuario = dd("Asignar a", 240)
         self.dd_asig_tipo = dd("Tipo", 200)
@@ -123,6 +128,7 @@ class InventarioGeneralModulo:
             ui_tarjeta(ft.Column([
                 self.lbl_pasos,
                 ft.Row([self.btn_foto_wms, self.btn_foto_ns, self.btn_anular], spacing=10, wrap=True),
+                ft.Row([self.btn_xls_wms, self.btn_xls_ns], spacing=10, wrap=True),
             ], spacing=12), titulo="Pasos", icono=_ic("CHECKLIST_ROUNDED", "LIST_ALT_ROUNDED"),
                 subtitulo="1) Procesar pendientes y detener la bodega · 2) Fotografiar WMS y NetSuite · 3) Asignar pasillos · 4) Contar"),
         ], spacing=12)
@@ -472,6 +478,10 @@ class InventarioGeneralModulo:
         self.btn_foto_wms.tooltip = "Ya hay conteos: la foto no se puede repetir" if hay_conteos else None
         self.btn_foto_ns.disabled = not abierto
         self.btn_anular.disabled = not abierto
+        self.btn_xls_wms.disabled = not ev.get("foto_wms_en")
+        self.btn_xls_wms.tooltip = None if ev.get("foto_wms_en") else "Primero fotografíe el WMS"
+        self.btn_xls_ns.disabled = not ev.get("foto_ns_en")
+        self.btn_xls_ns.tooltip = None if ev.get("foto_ns_en") else "Primero fotografíe NetSuite"
 
         self.t_asig.rows = []
         for p in self.tablero.get("pasillos") or []:
@@ -1202,6 +1212,123 @@ class InventarioGeneralModulo:
             descargar_o_abrir_archivo(self.page, ruta)
         except Exception as ex:
             self._notificar(f"Error generando el reporte de diferencias: {_error(ex)}", "#B91C1C")
+
+    def _excel_foto(self, cual: str):
+        """Descarga la foto del WMS o de NetSuite tal como quedó al corte, en un Excel propio:
+        hoja Portada (evento, bodega, hora de la foto, quién la sacó, totales), hoja Detalle y hoja Por SKU y lote."""
+        ev = self.evento or {}
+        if not self._ev_id:
+            return
+        es_wms = cual == "WMS"
+        tomada_en = ev.get("foto_wms_en") if es_wms else ev.get("foto_ns_en")
+        if not tomada_en:
+            self._notificar("Esa foto todavía no se ha sacado.", "#D97706")
+            return
+        self._notificar("Preparando el Excel de la foto...", "#0284C7")
+        try:
+            maestra = {}
+            for m in self._todo("maestra_sku", "sku,descripcion,marca,multiplo"):
+                k = str(m.get("sku") or "").strip().upper()
+                if k and (k not in maestra or int(m.get("multiplo") or 0) == 1):
+                    maestra[k] = m
+            desc = lambda s: (maestra.get(str(s or "").strip().upper()) or {}).get("descripcion") or ""
+            marca = lambda s: str((maestra.get(str(s or "").strip().upper()) or {}).get("marca") or "").upper()
+            venc = lambda v: str(v or "")[:10]
+
+            if es_wms:
+                filas = self._todo("wms_invgen_foto_wms", "ubicacion,lpn,sku,lote,vencimiento,cajas,unidades", evento_id=self._ev_id)
+                ubic = {u.get("ubicacion"): u for u in self._todo("wms_invgen_ubicaciones", "ubicacion,tipo,pasillo",
+                                                                   evento_id=self._ev_id)}
+                det = pd.DataFrame([{
+                    "Ubicación": f.get("ubicacion"), "Tipo": (ubic.get(f.get("ubicacion")) or {}).get("tipo"),
+                    "Pasillo": (ubic.get(f.get("ubicacion")) or {}).get("pasillo"), "LPN": f.get("lpn") or "",
+                    "SKU": f.get("sku"), "Descripción": desc(f.get("sku")), "Marca": marca(f.get("sku")),
+                    "Lote": f.get("lote"), "Vencimiento": venc(f.get("vencimiento")),
+                    "Cajas": int(f.get("cajas") or 0), "Unidades": int(f.get("unidades") or 0)}
+                    for f in sorted(filas, key=lambda x: (x.get("ubicacion") or "", x.get("sku") or "", x.get("lote") or ""))])
+                col_cant = "Unidades"
+                base = det
+            else:
+                filas = self._todo("wms_invgen_foto_ns", "ubicacion_ns,sku,lote,vencimiento,cantidad,costo_unit", evento_id=self._ev_id)
+                de_bodega = {str(x).strip().upper() for x in (ev.get("ns_ubicaciones") or [])}
+                det = pd.DataFrame([{
+                    "Ubicación NetSuite": f.get("ubicacion_ns"),
+                    "De esta bodega": "Sí" if not de_bodega or str(f.get("ubicacion_ns") or "").strip().upper() in de_bodega else "No",
+                    "SKU": f.get("sku"), "Descripción": desc(f.get("sku")), "Marca": marca(f.get("sku")),
+                    "Lote": f.get("lote"), "Vencimiento": venc(f.get("vencimiento")),
+                    "Cantidad": float(f.get("cantidad") or 0),
+                    "Costo unit.": float(f.get("costo_unit")) if f.get("costo_unit") is not None else None,
+                    "Valor": (float(f.get("cantidad") or 0) * float(f.get("costo_unit"))) if f.get("costo_unit") is not None else None}
+                    for f in sorted(filas, key=lambda x: (x.get("ubicacion_ns") or "", x.get("sku") or "", x.get("lote") or ""))])
+                col_cant = "Cantidad"
+                base = det[det["De esta bodega"] == "Sí"] if not det.empty else det
+
+            if base.empty:
+                por_sku = pd.DataFrame()
+            else:
+                aggs = {col_cant: "sum"}
+                if not es_wms:
+                    aggs["Valor"] = "sum"
+                por_sku = (base.groupby(["SKU", "Descripción", "Marca", "Lote", "Vencimiento"], dropna=False, as_index=False)
+                           .agg(aggs).sort_values(["SKU", "Lote"]))
+
+            total_un = float(base[col_cant].sum()) if not base.empty else 0
+            portada = [
+                ("Documento", "Foto del WMS al corte" if es_wms else "Foto de NetSuite al corte"),
+                ("Inventario", ev.get("codigo")), ("Nombre", ev.get("nombre") or ""), ("Bodega", ev.get("bodega")),
+                ("Estado del inventario", ev.get("estado")),
+                ("Foto tomada el", formatear_fecha_hora_chile(tomada_en)),
+                ("Foto tomada por", (ev.get("foto_wms_por") if es_wms else ev.get("foto_ns_por")) or ""),
+            ]
+            if es_wms:
+                portada += [("Ubicaciones con stock", int(det["Ubicación"].nunique()) if not det.empty else 0),
+                            ("Pallets (LPN)", int(det.loc[det["LPN"] != "", "LPN"].nunique()) if not det.empty else 0)]
+            else:
+                portada += [("Ubicaciones NetSuite de la bodega", ", ".join(ev.get("ns_ubicaciones") or []) or "Todas"),
+                            ("Valor total de la bodega ($)", float(base["Valor"].sum()) if not base.empty else 0)]
+            portada += [("SKU distintos", int(base["SKU"].nunique()) if not base.empty else 0),
+                        ("SKU-lote distintos", len(por_sku)),
+                        ("Unidades totales", total_un),
+                        ("Filas del detalle", len(det)),
+                        ("Excel generado el", datetime.now().strftime("%d/%m/%Y %H:%M")),
+                        ("Generado por", self._usuario()),
+                        ("Nota", "Es la foto congelada al momento del corte: no cambia aunque el stock se mueva después.")]
+
+            os.makedirs("reportes_recepcion", exist_ok=True)
+            nombre = "Foto_WMS" if es_wms else "Foto_NetSuite"
+            ruta = os.path.join("reportes_recepcion", f"{nombre}_{ev.get('codigo')}_{datetime.now():%Y%m%d_%H%M}.xlsx")
+            from openpyxl.styles import Font, PatternFill, Alignment
+            from openpyxl.utils import get_column_letter
+            hojas = [("Portada", pd.DataFrame(portada, columns=["Dato", "Valor"])),
+                     ("Detalle", det), ("Por SKU y lote", por_sku)]
+            fmt_num = {"Cajas": "#,##0", "Unidades": "#,##0", "Cantidad": "#,##0", "Costo unit.": "#,##0.00", "Valor": "$ #,##0"}
+            with pd.ExcelWriter(ruta, engine="openpyxl") as xw:
+                for hoja, df in hojas:
+                    (df if not df.empty else pd.DataFrame({"Sin datos": []})).to_excel(xw, sheet_name=hoja, index=False)
+                    ws = xw.sheets[hoja]
+                    for cel in ws[1]:
+                        cel.font = Font(name="Arial", bold=True, color="FFFFFF")
+                        cel.fill = PatternFill("solid", fgColor="1F3864")
+                        cel.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+                    for i, col in enumerate(ws.columns, start=1):
+                        encab = str(col[0].value or "")
+                        largo = max((len(str(x.value)) for x in list(col)[:300] if x.value is not None), default=8)
+                        ws.column_dimensions[get_column_letter(i)].width = min(max(10, largo + 2), 60 if hoja == "Portada" else 45)
+                        if encab in fmt_num:
+                            for x in list(col)[1:]:
+                                x.number_format = fmt_num[encab]
+                    if hoja == "Portada":
+                        for fila in ws.iter_rows(min_row=2):
+                            fila[0].font = Font(name="Arial", bold=True)
+                            if isinstance(fila[1].value, (int, float)):
+                                fila[1].number_format = "$ #,##0" if "($)" in str(fila[0].value) else "#,##0"
+                    else:
+                        ws.freeze_panes = "A2"
+                        ws.auto_filter.ref = ws.dimensions
+            self._notificar(f"Excel generado: {os.path.basename(ruta)}", "#047857")
+            descargar_o_abrir_archivo(self.page, ruta)
+        except Exception as ex:
+            self._notificar(f"Error generando el Excel de la foto: {_error(ex)}", "#B91C1C")
 
     def _excel(self, e=None):
         if not self._ev_id:
