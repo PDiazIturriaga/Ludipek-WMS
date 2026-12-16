@@ -14,6 +14,8 @@ visualización profesional:
   · colores de estado (bueno/advertencia/serio/crítico) reservados y siempre con ícono + texto
   · tooltip al pasar el mouse con los valores exactos
 """
+import threading
+import time
 from datetime import date, datetime, timedelta, timezone
 
 import flet as ft
@@ -218,6 +220,8 @@ class DashboardModulo:
         self.ultimo_id_recepcion = None
         self.llegadas = []
         self.invgen = None               # inventario general de la bodega activa (script 75)
+        self.cont_invgen = ft.Container(col={"xs": 12})   # tarjeta de avance: se refresca sola cada minuto
+        self._hilo_invgen = None
         self.indice_llegadas = None      # módulo Llegadas de contenedores (lo fija main.py)
 
         self.lbl_actualizado = ft.Text("", size=11, color=INK_3)
@@ -606,8 +610,32 @@ class DashboardModulo:
             *avisos,
         ], spacing=14, tight=True)
         sub = (f"{codigo} · {estado.capitalize()} · foto WMS {formatear_fecha_hora_chile(ev.get('foto_wms_en'))}"
-               f" · leído {self.invgen.get('leido')}")
+               f" · actualizado {self.invgen.get('leido')} (se actualiza solo cada minuto)")
         return _tarjeta(titulo, sub, cont, col=col)
+
+    def _tarjeta_invgen_viva(self):
+        """La tarjeta de avance va dentro de un contenedor fijo que un hilo refresca cada 60 s mientras el
+        dashboard está en pantalla y hay un inventario en curso (no recarga el resto del tablero)."""
+        self.cont_invgen.content = self._card_invgen({"xs": 12})
+        if self._hilo_invgen is None or not self._hilo_invgen.is_alive():
+            self._hilo_invgen = threading.Thread(target=self._bucle_invgen, daemon=True)
+            self._hilo_invgen.start()
+        return self.cont_invgen
+
+    def _bucle_invgen(self):
+        while True:
+            time.sleep(60)
+            try:
+                ev = (self.invgen or {}).get("evento") or {}
+                if ev.get("estado") not in ("PREPARACION", "CONTEO", "AJUSTADO"):
+                    continue
+                if self.cont_invgen.page is None:      # el dashboard no está en pantalla
+                    continue
+                self.invgen = self._cargar_invgen(obtener_bodega_activa(self.page)) or self.invgen
+                self.cont_invgen.content = self._card_invgen({"xs": 12})
+                self.cont_invgen.update()
+            except Exception:
+                pass                                 # fuera de pantalla o sin conexión: se intenta en el próximo minuto
 
     # ------------------------------------------------------------------
     def _construir(self, idx: int):
@@ -621,7 +649,7 @@ class DashboardModulo:
             ]
         elif idx == 2:    # Inventario
             cuerpo = [
-                ft.ResponsiveRow([self._card_invgen({"xs": 12})], spacing=12, run_spacing=12),
+                ft.ResponsiveRow([self._tarjeta_invgen_viva()], spacing=12, run_spacing=12),
                 ft.ResponsiveRow([self._card_ocupacion({"xs": 12, "lg": 6}), self._card_vencimientos({"xs": 12, "lg": 6})],
                                  spacing=12, run_spacing=12, vertical_alignment=ft.CrossAxisAlignment.START),
                 ft.ResponsiveRow([self._card_oc({"xs": 12})], spacing=12, run_spacing=12),
@@ -629,7 +657,7 @@ class DashboardModulo:
         else:             # Resumen
             en_curso = bool(self.invgen and (self.invgen.get("evento") or {}).get("estado") in ("CONTEO", "AJUSTADO"))
             cuerpo = [
-                *([ft.ResponsiveRow([self._card_invgen({"xs": 12})], spacing=12, run_spacing=12)] if en_curso else []),
+                *([ft.ResponsiveRow([self._tarjeta_invgen_viva()], spacing=12, run_spacing=12)] if en_curso else []),
                 ft.ResponsiveRow([self._card_llegadas({"xs": 12, "lg": 8}), self._card_alertas({"xs": 12, "lg": 4})],
                                  spacing=12, run_spacing=12, vertical_alignment=ft.CrossAxisAlignment.START),
                 ft.ResponsiveRow([self._card_movimientos({"xs": 12})], spacing=12, run_spacing=12),

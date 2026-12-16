@@ -1282,7 +1282,7 @@ class InventarioGeneralModulo:
         en_proceso = int(k.get("ov_picking") or 0) + int(k.get("ov_packing") or 0) + int(k.get("ov_por_facturar") or 0)
         items = [
             ("critico" if n_anden else "ok", "Pallets en andén sin ubicar", _n(n_anden),
-             "No entran en la foto. Ubicarlos con ALMACENAMIENTO antes de fotografiar."),
+             "No entran en la foto así como están. El día de la toma, el script 114 los pasa a ZONA-ANDEN y así entran."),
             ("critico" if d["fuera"] else "ok", "Stock en ubicaciones que no existen en el maestro de ubicaciones",
              f"{_n(un_fuera)} UN" if d["fuera"] else "0",
              (f"{_n(len(d['fuera']))} registros en {_n(ub_fuera)} ubicaciones. No entran en la foto: crear la ubicación o mover el stock."
