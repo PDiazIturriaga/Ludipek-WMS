@@ -664,7 +664,7 @@ class MaestraModulo:
         txt_sku_desc = texto_dark("Descripción Completa del Producto", width=310, icon=ft.Icons.DESCRIPTION_OUTLINED)
         txt_sku_ean = texto_dark("EAN / Código Barra / DUN14", width=175, icon=ft.Icons.BARCODE_READER)
         txt_sku_multiplo = texto_dark("Unid. x Caja (Múltiplo)", width=155, value="1", icon=ft.Icons.APPS_ROUNDED)
-        txt_sku_cajas_pallet = texto_dark("Cajas x Pallet", width=135, value="40", icon=ft.Icons.LAYERS_OUTLINED)
+        txt_sku_cajas_pallet = texto_dark("Cajas x Pallet", width=135, value="", icon=ft.Icons.LAYERS_OUTLINED)
         txt_sku_peso = texto_dark("Peso (Kg)", width=120, value="1.0", icon=ft.Icons.SCALE_OUTLINED)
         txt_sku_ubic_pick = texto_dark("Ubic. Picking (Ej: A-01-01)", width=165, icon=ft.Icons.PLACE_OUTLINED)
         dd_sku_um = dropdown_dark(
@@ -728,7 +728,7 @@ class MaestraModulo:
                 or r.get("pallet_cajas")
                 or r.get("unidades_pallet")
                 or ext.get("cajas_por_pallet")
-                or 40
+                or None
             )
             peso_c = (
                 r.get("peso_kg")
@@ -762,7 +762,7 @@ class MaestraModulo:
                 "descripcion": desc_c,
                 "ean": ean_c,
                 "multiplo": int(float(mult_c or 1)),
-                "cajas_por_pallet": int(float(cajas_pal or 40)),
+                "cajas_por_pallet": int(float(cajas_pal)) if cajas_pal else None,
                 "peso": float(peso_c or 0.0),
                 "marca_cat": marca_c,
                 "ubicacion_picking": ubic_p,
@@ -787,7 +787,7 @@ class MaestraModulo:
             txt_sku_desc.value = info_s["descripcion"]
             txt_sku_ean.value = "" if info_s["ean"] == "-" else info_s["ean"]
             txt_sku_multiplo.value = str(info_s["multiplo"])
-            txt_sku_cajas_pallet.value = str(info_s["cajas_por_pallet"])
+            txt_sku_cajas_pallet.value = str(info_s["cajas_por_pallet"]) if info_s.get("cajas_por_pallet") else ""
             txt_sku_peso.value = str(info_s["peso"])
             txt_sku_ubic_pick.value = "" if info_s["ubicacion_picking"] == "-" else info_s["ubicacion_picking"]
             cat_val = info_s["marca_cat"]
@@ -807,7 +807,7 @@ class MaestraModulo:
             txt_sku_desc.value = ""
             txt_sku_ean.value = ""
             txt_sku_multiplo.value = "1"
-            txt_sku_cajas_pallet.value = "40"
+            txt_sku_cajas_pallet.value = ""
             txt_sku_peso.value = "1.0"
             txt_sku_ubic_pick.value = ""
             dd_sku_categoria.value = "ESTANDAR"
@@ -844,26 +844,38 @@ class MaestraModulo:
                         if es_fa
                         else crear_badge_estado(info["marca_cat"][:14], "#1E3A8A", "#DBEAFE")
                     )
+                    raw_f = info.get("raw") or {}
+                    inactiva = raw_f.get("activo") is False
+                    um_f = str(raw_f.get("unidad_medida") or "").strip().upper().replace("_", " ") or "—"
+                    celda_ean = ft.Text(info["ean"], size=11, color=TEXT_MUTED)
+                    if inactiva:
+                        celda_ean = ft.Row([celda_ean, crear_badge_estado("INACTIVA", "#991B1B", "#FEE2E2")], spacing=6, tight=True)
                     nuevas_filas.append(
                         ft.DataRow(
                             cells=[
-                                ft.DataCell(ft.Text(info["sku"], weight=ft.FontWeight.BOLD, size=11, color=ACCENT_CYAN)),
-                                ft.DataCell(ft.Text(info["descripcion"][:38], size=11, color=TEXT_WHITE)),
-                                ft.DataCell(ft.Text(info["ean"], size=11, color=TEXT_MUTED)),
-                                ft.DataCell(ft.Text(f"{info['multiplo']} UN/Caja", weight=ft.FontWeight.BOLD, size=11, color=ACCENT_GREEN)),
-                                ft.DataCell(ft.Text(f"{info['cajas_por_pallet']} Cajas", size=11, color=TEXT_WHITE)),
+                                ft.DataCell(ft.Text(info["sku"], weight=ft.FontWeight.BOLD, size=11,
+                                                    color=TEXT_MUTED if inactiva else ACCENT_CYAN)),
+                                ft.DataCell(ft.Text(info["descripcion"][:38], size=11, color=TEXT_MUTED if inactiva else TEXT_WHITE)),
+                                ft.DataCell(celda_ean),
+                                ft.DataCell(ft.Text(f"{info['multiplo']} UN · {um_f}", weight=ft.FontWeight.BOLD, size=11,
+                                                    color=TEXT_MUTED if inactiva else ACCENT_GREEN)),
+                                ft.DataCell(ft.Text(f"{info['cajas_por_pallet']} Cajas" if info.get("cajas_por_pallet") else "—",
+                                                    size=11, color=TEXT_WHITE)),
                                 ft.DataCell(ft.Text(f"{info['peso']} kg", size=11, color=ACCENT_CYAN)),
                                 ft.DataCell(badge_cat),
                                 ft.DataCell(ft.Text(info["ubicacion_picking"], size=11, color=TEXT_MUTED)),
-                                ft.DataCell(
+                                ft.DataCell(ft.Row([
                                     boton_primario(
                                         "EDITAR SKU",
                                         ft.Icons.EDIT_NOTE_ROUNDED,
                                         lambda ev, inf=info: cargar_sku_en_formulario(inf),
                                         ACCENT_BLUE,
                                         height_val=26,
-                                    )
-                                ),
+                                    ),
+                                    ft.IconButton(icon=ft.Icons.DELETE_OUTLINE_ROUNDED, icon_color="#F87171", icon_size=18,
+                                                  tooltip="Eliminar esta fila (empaque) de la maestra",
+                                                  on_click=lambda ev, inf=info: confirmar_eliminar_fila(inf)),
+                                ], spacing=2, tight=True)),
                             ]
                         )
                     )
@@ -933,9 +945,9 @@ class MaestraModulo:
             except Exception:
                 mult_val = 1
             try:
-                cajas_val = int(float((txt_sku_cajas_pallet.value or "40").replace(",", ".")))
+                cajas_val = int(float((txt_sku_cajas_pallet.value or "").replace(",", "."))) or None
             except Exception:
-                cajas_val = 40
+                cajas_val = None
             try:
                 peso_val = round(float((txt_sku_peso.value or "0").replace(",", ".")), 3)
             except Exception:
@@ -965,6 +977,8 @@ class MaestraModulo:
                 "ubicacion_picking_fija": ubic_p if ubic_p else "-",
                 "peso_kg": peso_val,
             }
+            if cajas_val and "cajas_por_pallet" in columnas_reales_maestra:
+                payload_supa["cajas_por_pallet"] = cajas_val
 
             # Un SKU tiene varias filas en maestra_sku (UNIDAD / DISPLAY / CAJA): la fila se identifica por
             # SKU + código de barras + unidad de medida. Se actualiza la fila editada o se crea una nueva.
@@ -1111,6 +1125,90 @@ class MaestraModulo:
             ))
             page.update()
 
+        def confirmar_eliminar_fila(info: dict):
+            """Borra una fila de maestra_sku (script 120). La fila queda respaldada en maestra_revision_log."""
+            raw_f = info.get("raw") or {}
+            um_f = str(raw_f.get("unidad_medida") or "")
+            txt_motivo = ft.TextField(label="Motivo (opcional)", width=440, dense=True)
+
+            def eliminar(ev):
+                try:
+                    res = supabase.rpc("wms_maestra_eliminar_fila", {
+                        "p_sku": raw_f.get("sku"), "p_codigo_barras": raw_f.get("codigo_barras"),
+                        "p_unidad_medida": um_f, "p_motivo": (txt_motivo.value or "").strip(),
+                        "p_usuario": str(getattr(page, "usuario_login", "") or getattr(page, "usuario_actual", "") or "PC"),
+                    }).execute().data or {}
+                except Exception as ex_d:
+                    msg = str(getattr(ex_d, "message", None) or ex_d).replace("WMS: ", "", 1)
+                    if "wms_maestra_eliminar_fila" in msg or "PGRST202" in msg:
+                        msg = "falta ejecutar 120_maestra_eliminar_y_reporte_logistico.sql en Supabase"
+                    notificar(f"No se pudo eliminar: {msg}", "#B91C1C")
+                    return
+                page.pop_dialog()
+                try:
+                    from dependencias import invalidar_maestra_cacheada
+                    invalidar_maestra_cacheada()
+                except Exception:
+                    pass
+                notificar(str(res.get("mensaje") or "Fila eliminada."), "#047857")
+                cargar_maestra_skus()
+
+            estado = "INACTIVA" if raw_f.get("activo") is False else "ACTIVA"
+            page.show_dialog(ft.AlertDialog(
+                title=ft.Text(f"¿Eliminar esta fila de {info['sku']}?", size=16, weight=ft.FontWeight.W_700),
+                content=ft.Column([
+                    ft.Text(f"{um_f or 'sin unidad'} · {info['multiplo']} UN · código {raw_f.get('codigo_barras')} · {estado}", size=13),
+                    ft.Text("Se borra solo este empaque; el resto del SKU y el stock no cambian. "
+                            "La fila queda respaldada en el registro de cambios.", size=12, color="#94A3B8"),
+                    txt_motivo,
+                ], tight=True, spacing=10, width=460),
+                actions=[ft.TextButton("Cancelar", on_click=lambda ev: page.pop_dialog()),
+                         ft.Button(content=ft.Text("Eliminar fila"), bgcolor="#B91C1C", color=ft.Colors.WHITE,
+                                   icon=ft.Icons.DELETE_OUTLINE_ROUNDED, on_click=eliminar)],
+            ))
+
+        def abrir_reporte_logistico(e=None):
+            """Ficha logística en Excel de uno o varios SKU para planificación (script 120)."""
+            buscado = (txt_buscar_sku.value or "").strip().upper()
+            txt_skus = ft.TextField(label="SKU (uno o varios: coma, espacio o una columna pegada de Excel)",
+                                    value=buscado, multiline=True, min_lines=3, max_lines=8, width=520)
+            lbl = ft.Text("", size=12, color="#94A3B8")
+
+            def generar(ev):
+                from servicios.reporte_logistico import generar_excel, separar_skus
+                skus = separar_skus(txt_skus.value)
+                if not skus:
+                    lbl.value = "Escriba al menos un SKU."
+                    page.update()
+                    return
+                lbl.value = f"Generando la ficha de {len(skus)} SKU…"
+                page.update()
+                try:
+                    ruta, n, faltan = generar_excel(skus[:500], obtener_bodega_activa(page))
+                except Exception as ex_r:
+                    msg = str(getattr(ex_r, "message", None) or ex_r)
+                    if "wms_reporte_logistico" in msg or "PGRST202" in msg:
+                        msg = "falta ejecutar 120_maestra_eliminar_y_reporte_logistico.sql en Supabase"
+                    lbl.value = f"No se pudo generar: {msg}"
+                    page.update()
+                    return
+                page.pop_dialog()
+                descargar_o_abrir_archivo(page, ruta)
+                notificar(f"Ficha logística de {n} SKU lista" + (f" · no están en la maestra: {', '.join(faltan[:8])}" if faltan else ""),
+                          "#047857" if not faltan else "#D97706")
+
+            page.show_dialog(ft.AlertDialog(
+                title=ft.Text("Reporte logístico para planificación", size=16, weight=ft.FontWeight.W_700),
+                content=ft.Column([
+                    ft.Text("Excel con unidad, display, caja master y pallet de cada SKU: códigos, medidas, volumen, "
+                            "peso bruto y neto, unidades y cajas por pallet, stock y datos que faltan.",
+                            size=12, color="#94A3B8"),
+                    txt_skus, lbl,
+                ], tight=True, spacing=10, width=540),
+                actions=[ft.TextButton("Cancelar", on_click=lambda ev: page.pop_dialog()),
+                         ft.Button(content=ft.Text("Generar Excel"), icon=ft.Icons.TABLE_VIEW_ROUNDED, on_click=generar)],
+            ))
+
         def exportar_maestra_excel(e=None):
             if not skus_db:
                 notificar("No hay SKUs cargados para exportar.", "#D97706")
@@ -1187,6 +1285,7 @@ class MaestraModulo:
                                             boton_primario("GUARDAR / ACTUALIZAR SKU", ft.Icons.SAVE_ROUNDED, guardar_sku_maestra, "#047857", height_val=32),
                                             boton_primario("LIMPIAR FORMULARIO", ft.Icons.CLEAR_ALL_ROUNDED, limpiar_formulario_sku, "#475569", height_val=32),
                                             boton_primario("EXPORTAR MAESTRA (.XLSX)", ft.Icons.TABLE_VIEW_ROUNDED, exportar_maestra_excel, ACCENT_TEAL, height_val=32),
+                                            boton_primario("REPORTE LOGÍSTICO", ft.Icons.LOCAL_SHIPPING_OUTLINED, abrir_reporte_logistico, "#7C3AED", height_val=32),
                                             boton_primario("TRAER SKU DE NETSUITE", ft.Icons.CLOUD_DOWNLOAD_OUTLINED, abrir_traer_netsuite, ACCENT_BLUE, height_val=32),
                                         ],
                                         spacing=10,
@@ -1229,6 +1328,7 @@ class MaestraModulo:
                                 [
                                     ft.Text("CATÁLOGO MAESTRO DE PRODUCTOS (CLIC EN EDITAR PARA MODIFICAR CUALQUIER DATO)", size=12, weight=ft.FontWeight.BOLD, color=ACCENT_CYAN),
                                     txt_buscar_sku,
+                                    boton_primario("REPORTE LOGÍSTICO", ft.Icons.LOCAL_SHIPPING_OUTLINED, abrir_reporte_logistico, "#7C3AED", height_val=32),
                                 ],
                                 spacing=12,
                                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
