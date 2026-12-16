@@ -1076,7 +1076,9 @@ def main(page: ft.Page):
         bodega_elegida = str(bodega_pedida or bodega_asignada).strip()
 
         es_usuario_peru = m14_peru.es_bodega_peru(bodega_asignada)
-        tiene_acceso_global = not es_usuario_peru and (
+        # Céntrica y Trujillo (bodegas Perú del WMS): solo su bodega, aunque el rol sea ADMIN
+        es_usuario_peru_wms = es_bodega_peru_wms(bodega_asignada)
+        tiene_acceso_global = not es_usuario_peru and not es_usuario_peru_wms and (
             "ADMIN" in rol_usr
             or "AMBAS" in bodega_asignada.upper()
             or "TODAS" in bodega_asignada.upper()
@@ -1084,6 +1086,8 @@ def main(page: ft.Page):
 
         if es_usuario_peru:
             bodega_elegida = m14_peru.BODEGA_PERU  # Perú solo opera Perú, sin importar el rol
+        elif es_usuario_peru_wms:
+            bodega_elegida = bodega_asignada       # entra siempre a su bodega de Perú
         elif not tiene_acceso_global and bodega_asignada.upper() != bodega_elegida.upper():
             lbl_login_error.value = (
                 f"Acceso denegado: Tu usuario pertenece exclusivamente a {bodega_asignada}."
