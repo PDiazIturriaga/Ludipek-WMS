@@ -8,6 +8,7 @@ import pandas as pd
 import flet as ft
 from dependencias import *
 from modulos.m4_consolidar_picking import PanelConsolidarPicking
+from modulos.m4_picking_fijo import PanelPickingFijo
 
 
 def clave_inventario_wms(fila: dict) -> tuple:
@@ -1799,8 +1800,9 @@ class InventarioModulo:
 
         # ---------- Armado ----------
         panel_consolidar = PanelConsolidarPicking(page)
+        panel_picking_fijo = PanelPickingFijo(page)   # script 123
         vistas_inv = [vista_0_consulta, vista_1_tareas, vista_2_resultados, vista_3_conciliacion, vista_4_trazabilidad, vista_5_desvios,
-                      panel_consolidar.vista]
+                      panel_consolidar.vista, panel_picking_fijo.vista]
         titulos_inv = [
             ("Consulta de stock", "Cuánto hay de un producto y dónde está, con lo comprometido en OV."),
             ("Tareas de conteo", "Asigne pasillos o SKU a un operador; las ve en su celular."),
@@ -1809,6 +1811,7 @@ class InventarioModulo:
             ("Trazabilidad", "Historia completa de un pallet o de una ubicación."),
             ("Alertas y desvíos", "Incidencias reportadas desde los terminales RF."),
             ("Consolidar picking", "Stock en una ubicación de picking que no es la asignada a su SKU: muévalo a la correcta."),
+            ("Picking fijo por SKU", "Qué SKU va en cada ubicación de picking: asignar, cambiar, quitar o cargar desde Excel."),
         ]
         contenedor_subvista_inv = ft.Container(content=vista_0_consulta)
         lbl_titulo_inv = ft.Text(titulos_inv[0][0], size=18, weight=ft.FontWeight.W_700, color=UI["texto"])
@@ -1823,6 +1826,8 @@ class InventarioModulo:
             page.update()
             if idx == 6:
                 panel_consolidar.refrescar()
+            elif idx == 7:
+                panel_picking_fijo.refrescar()
 
         encabezado = ft.Row([
             ft.Row([ft.Icon(ft.Icons.INVENTORY_OUTLINED, size=24, color=UI["acento"]),

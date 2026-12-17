@@ -666,7 +666,8 @@ class MaestraModulo:
         txt_sku_multiplo = texto_dark("Unid. x Caja (Múltiplo)", width=155, value="1", icon=ft.Icons.APPS_ROUNDED)
         txt_sku_cajas_pallet = texto_dark("Cajas x Pallet", width=135, value="", icon=ft.Icons.LAYERS_OUTLINED)
         txt_sku_peso = texto_dark("Peso (Kg)", width=120, value="1.0", icon=ft.Icons.SCALE_OUTLINED)
-        txt_sku_ubic_pick = texto_dark("Ubic. Picking (Ej: A-01-01)", width=165, icon=ft.Icons.PLACE_OUTLINED)
+        txt_sku_ubic_pick = texto_dark("Picking fijo (Ej: A-01-01)", width=165, icon=ft.Icons.PLACE_OUTLINED)
+        txt_sku_ubic_pick.tooltip = "Ubicación de picking de este SKU en la bodega activa. Vacío = sin picking fijo."
         dd_sku_um = dropdown_dark(
             label="Unidad de medida", width=150, value="CAJA",
             options=[opt_w("UNIDAD", "UNIDAD"), opt_w("DISPLAY", "DISPLAY"), opt_w("CAJA", "CAJA")],
@@ -705,6 +706,20 @@ class MaestraModulo:
             rows=[],
         )
         cont_tabla_skus = envolver_tabla_scroll(tabla_maestra_skus, 320)
+
+        # Picking fijo: la fuente es wms_ubicacion_picking_sku (panel Mov. Stock › Picking fijo por SKU, script 123),
+        # por bodega. La columna maestra_sku.ubicacion_picking_fija solo es una copia que mantiene el servidor.
+        picking_fijo = {"ok": False, "mapa": {}}
+
+        def leer_picking_fijo():
+            try:
+                filas = (supabase.table("wms_ubicacion_picking_sku").select("sku, ubicacion")
+                         .eq("bodega", obtener_bodega_activa(page)).limit(10000).execute().data or [])
+                picking_fijo["mapa"] = {str(f.get("sku") or "").strip().upper(): str(f.get("ubicacion") or "").strip().upper()
+                                        for f in filas}
+                picking_fijo["ok"] = True
+            except Exception:
+                picking_fijo["ok"] = False
 
         def extraer_datos_completos_sku(r: dict, extra_map: dict) -> dict:
             sku_c = str(r.get("sku") or r.get("codigo") or "").strip().upper()
@@ -747,14 +762,17 @@ class MaestraModulo:
                 or ("FARMACIA (-FA)" if "-FA" in sku_c else "ESTANDAR")
             ).strip().upper()
             
-            ubic_p = str(
-                r.get("ubicacion_picking_fija")
-                or r.get("ubicacion_picking")
-                or r.get("ubicacion_sugerida")
-                or r.get("ubicacion")
-                or ext.get("ubicacion_picking")
-                or "-"
-            ).strip().upper()
+            if picking_fijo["ok"]:
+                ubic_p = picking_fijo["mapa"].get(sku_c[:-3] if sku_c.endswith("-FA") else sku_c) or "-"
+            else:   # sin acceso a la tabla: lo de antes
+                ubic_p = str(
+                    r.get("ubicacion_picking_fija")
+                    or r.get("ubicacion_picking")
+                    or r.get("ubicacion_sugerida")
+                    or r.get("ubicacion")
+                    or ext.get("ubicacion_picking")
+                    or "-"
+                ).strip().upper()
             
             return {
                 "raw": r,
@@ -909,6 +927,7 @@ class MaestraModulo:
                     skus_db = acumulado
                 if skus_db:
                     columnas_reales_maestra = set(skus_db[0].keys())
+                leer_picking_fijo()
             renderizar_tabla_maestra()
 
         def buscar_sku_en_servidor(filtro: str) -> bool:
@@ -974,7 +993,6 @@ class MaestraModulo:
                 "codigo_barras": ean_c if ean_c else sku_c,
                 "multiplo": mult_val,
                 "marca": cat_c,
-                "ubicacion_picking_fija": ubic_p if ubic_p else "-",
                 "peso_kg": peso_val,
             }
             if cajas_val and "cajas_por_pallet" in columnas_reales_maestra:
@@ -1015,7 +1033,28 @@ class MaestraModulo:
                     invalidar_maestra_cacheada()
                 except Exception:
                     pass
-                notificar(f"Ficha Maestra de SKU [{sku_c}] guardada y sincronizada.", "#047857")
+                # Picking fijo: se guarda en wms_ubicacion_picking_sku (la misma tabla del panel, el picking y la reposición)
+                aviso_picking = ""
+                sku_base = sku_c[:-3] if sku_c.endswith("-FA") else sku_c
+                actual_pf = picking_fijo["mapa"].get(sku_base, "") if picking_fijo["ok"] else None
+                if actual_pf is not None and ubic_p != actual_pf:
+                    params_pf = {"p_bodega": obtener_bodega_activa(page), "p_sku": sku_base, "p_ubicacion": ubic_p,
+                                 "p_usuario": str(getattr(page, "usuario_login", None) or getattr(page, "usuario_actual", None) or "PC").upper()}
+                    try:
+                        try:
+                            supabase.rpc("wms_picking_fijo_guardar", params_pf).execute()
+                        except Exception as ex_pf:
+                            if "wms_picking_fijo_guardar" not in str(ex_pf):
+                                raise
+                            supabase.rpc("wms_asignar_picking_fijo", params_pf).execute()   # sin el script 123
+                        aviso_picking = f" Picking fijo: {ubic_p or 'quitado'}."
+                    except Exception as ex_pf:
+                        notificar(f"Ficha guardada, pero el picking fijo no: {str(getattr(ex_pf, 'message', None) or ex_pf).replace('WMS: ', '')}",
+                                  "#D97706")
+                        limpiar_formulario_sku()
+                        cargar_maestra_skus()
+                        return
+                notificar(f"Ficha Maestra de SKU [{sku_c}] guardada y sincronizada.{aviso_picking}", "#047857")
                 limpiar_formulario_sku()
                 cargar_maestra_skus()
 

@@ -145,7 +145,8 @@ def generar_excel(skus: list, bodega: str = None, carpeta: str = "reportes_recep
         put("Producto", "Marca", base.get("marca"))
         rv = base.get("requiere_vencimiento")
         put("Producto", "Requiere vencimiento", "" if rv is None else ("Sí" if rv else "No"))
-        put("Producto", "Ubicación picking", d.get("picking") or (base.get("ubicacion_picking_fija") or "").replace("-", "") or "")
+        put("Producto", "Ubicación picking", d.get("picking") or ("" if (base.get("ubicacion_picking_fija") or "-") == "-"
+                                                                  else base.get("ubicacion_picking_fija")))
         put("Producto", "Stock WMS (UN)", _num(stock) or 0, "#,##0")
 
         if unidad:
