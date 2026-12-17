@@ -202,7 +202,8 @@ class InventarioGeneralModulo:
         self.dd_filtro_conc.value = "DIF"
         # Por SKU (solo cantidades): suma todos los lotes. Muestra si la diferencia es real o solo de lote.
         self.t_conc_sku = tabla(["SKU", "Descripción", "Lotes", "Físico", "WMS", "NetSuite", "Dif. WMS", "Dif. NetSuite",
-                                 "Valor dif. NS", "Clasificación"], numericas=(2, 3, 4, 5, 6, 7, 8))
+                                 "Valor dif. NS", "Clasificación", ""], numericas=(2, 3, 4, 5, 6, 7, 8))
+        self._skus_conc = []
         self.t_conc = tabla(["SKU", "Descripción", "Lote", "Físico", "WMS", "NetSuite", "Dif. WMS", "Dif. NetSuite",
                              "Valor dif. NS", "Clasificación"], numericas=(3, 4, 5, 6, 7, 8))
         self.t_ubic_dif = tabla(["Ubicación", "Tipo", "ID conteo final", "Rondas", "Sistema UN", "Físico UN", "Dif."],
@@ -289,6 +290,10 @@ class InventarioGeneralModulo:
             "CANT": ("Por SKU (cantidades)", _ic("NUMBERS_ROUNDED", "FUNCTIONS_ROUNDED", "COMPARE_ARROWS_ROUNDED"), ft.Column([
                 ft.Text("Total por SKU, todos los lotes sumados: muestra si falta o sobra producto de verdad. "
                         "«Cuadra, cambia el lote» = la cantidad está bien y solo hay que corregir el lote.", size=11, color=UI["texto_2"]),
+                ft.Row([ui_boton("Mandar a reconteo por diferencia vs NetSuite", _ic("REPLAY_ROUNDED", "REFRESH_ROUNDED"),
+                                 lambda e: self._dialogo_reconteo_ns(), "secundario",
+                                 tooltip="Todas las ubicaciones de los SKU que superan el umbral van a reconteo (sin asignar)")],
+                       wrap=True),
                 ui_tabla(self.t_conc_sku, 460, encabezado_fijo=True)], spacing=8)),
             "SKU": ("Por SKU y lote", _ic("COMPARE_ARROWS_ROUNDED", "COMPARE_ROUNDED"), ft.Column([
                 ft.Text("Detalle por lote: es lo que se ajusta en el WMS y en NetSuite (CSV).", size=11, color=UI["texto_2"]),
@@ -1034,6 +1039,91 @@ class InventarioGeneralModulo:
                      ui_boton("Mandar a reconteo", _ic("REPLAY_ROUNDED", "REFRESH_ROUNDED"), enviar)],
             actions_alignment=ft.MainAxisAlignment.END))
 
+    def _dialogo_reconteo_ns(self, skus=None):
+        """Reconteo dirigido por NetSuite: todas las ubicaciones de los SKU cuya diferencia supera el umbral (script 125)."""
+        ev = self.evento or {}
+        if not self._ev_id or ev.get("estado") != "CONTEO":
+            self._notificar("El inventario no está en conteo.", "#D97706")
+            return
+        if not ev.get("foto_ns_en"):
+            self._notificar("Falta la foto de NetSuite: sin ella no hay diferencia contra NetSuite.", "#D97706")
+            return
+        grupos = [g for g in (self._skus_conc or []) if g.get("dif_ns")]
+        fijo = skus is not None
+        campo = dict(dense=True, width=190, bgcolor=UI["input"], border_color=UI["borde"],
+                     text_style=ft.TextStyle(size=12, color=UI["texto"]), keyboard_type=ft.KeyboardType.NUMBER)
+        txt_un = ft.TextField(label="Diferencia mayor a (UN)", value="12", **campo)
+        txt_val = ft.TextField(label="o valor mayor a ($)", value="50000", **campo)
+        lbl = ft.Text("", size=12.5, color=UI["texto"])
+        lbl_det = ft.Text("", size=11.5, color=UI["texto_2"])
+        elegidos = {"skus": []}
+
+        def calcular(e=None):
+            if fijo:
+                sel = list(skus)
+            else:
+                try:
+                    un = abs(float(txt_un.value or 0))
+                    val = abs(float(txt_val.value or 0))
+                except ValueError:
+                    lbl.value = "Los umbrales deben ser números."
+                    self._update()
+                    return
+                sel = [g["sku"] for g in grupos
+                       if abs(g["dif_ns"]) > un or (val > 0 and abs(g.get("valor_dif_ns") or 0) > val)]
+            elegidos["skus"] = sel
+            if not sel:
+                lbl.value, lbl_det.value = "Ningún SKU supera el umbral.", ""
+                self._update()
+                return
+            try:
+                r = self._rpc("wms_invgen_reconteo_por_sku", {"p_evento": self._ev_id, "p_skus": sel, "p_motivo": None,
+                                                              "p_usuario": self._usuario(), "p_simular": True}) or {}
+            except Exception as ex:
+                msg = _error(ex)
+                lbl.value = ("Falta ejecutar 125_invgen_picking_y_reconteo_netsuite.sql en Supabase."
+                             if "wms_invgen_reconteo_por_sku" in msg else f"No se pudo calcular: {msg}")
+                self._update()
+                return
+            lbl.value = f"{_n(len(sel))} SKU · {_n(r.get('ubicaciones'))} ubicaciones cerradas van a reconteo."
+            lbl_det.value = (", ".join(sel[:15]) + (" …" if len(sel) > 15 else "")
+                             + (f" · {_n(r.get('pendientes_o_en_reconteo'))} ubicaciones de esos SKU aún se están contando."
+                                if r.get("pendientes_o_en_reconteo") else ""))
+            self._update()
+
+        def enviar(e=None):
+            if not elegidos["skus"]:
+                calcular()
+                return
+            try:
+                r = self._rpc("wms_invgen_reconteo_por_sku", {
+                    "p_evento": self._ev_id, "p_skus": elegidos["skus"], "p_usuario": self._usuario(), "p_simular": False,
+                    "p_motivo": "Diferencia vs NetSuite" + ("" if fijo else f" > {txt_un.value} UN o ${txt_val.value}")}) or {}
+            except Exception as ex:
+                self._notificar(f"No se mandó a reconteo: {_error(ex)}", "#B91C1C")
+                return
+            self._cerrar_dialogo()
+            self._notificar(f"{_n(r.get('ubicaciones'))} ubicaciones a reconteo ({_n(r.get('skus'))} SKU). "
+                            "Asígnelas en Conteo en vivo › Reconteos.", "#047857")
+            self.refrescar()
+
+        for t in (txt_un, txt_val):
+            t.on_change = calcular
+        contenido = [ft.Text("Cada ubicación donde se contó o donde el WMS tenía esos SKU vuelve a contarse a ciegas, "
+                             "por otro usuario. Los SKU que cuadran en cantidad (aunque cambie el lote) no se recuentan.",
+                             size=12, color=UI["texto_2"])]
+        if not fijo:
+            contenido.append(ft.Row([txt_un, txt_val], spacing=10, wrap=True))
+        contenido += [lbl, lbl_det]
+        self.page.show_dialog(ft.AlertDialog(
+            bgcolor=UI["card"], title=ft.Text("Reconteo por diferencia vs NetSuite" if not fijo else f"Recontar {skus[0]}",
+                                              size=18, weight=ft.FontWeight.W_700, color=UI["texto"]),
+            content=ft.Container(width=520, content=ft.Column(contenido, spacing=12, tight=True)),
+            actions=[ui_boton("Cancelar", None, self._cerrar_dialogo, "texto"),
+                     ui_boton("Mandar a reconteo", _ic("REPLAY_ROUNDED", "REFRESH_ROUNDED"), enviar)],
+            actions_alignment=ft.MainAxisAlignment.END))
+        calcular()
+
     # ==================================================================
     # 3. conciliación y cierre
     # ==================================================================
@@ -1135,9 +1225,13 @@ class InventarioGeneralModulo:
             ((_s(g["dif_ns"]) if g["dif_ns"] else "0") if g["dif_ns"] is not None else "—",
              UI["peligro"] if g["dif_ns"] else UI["texto_2"]),
             (_s(g["valor_dif_ns"]) if g["valor_dif_ns"] else "—", UI["texto"]),
-            (g["clasificacion"], col_clas.get(g["clasificacion"], UI["texto"]))]]) for g in skus_f[:1500]] or [
+            (g["clasificacion"], col_clas.get(g["clasificacion"], UI["texto"]))]] + [ft.DataCell(
+                ft.IconButton(_ic("REPLAY_ROUNDED", "REFRESH_ROUNDED"), icon_size=17, tooltip=f"Recontar {g['sku']} en todas sus ubicaciones",
+                              on_click=lambda e, x=g["sku"]: self._dialogo_reconteo_ns([x]))
+                if g["dif_ns"] and ev.get("estado") == "CONTEO" else ft.Text(""))]) for g in skus_f[:1500]] or [
             ft.DataRow(cells=[ft.DataCell(ft.Text("Sin SKU para este filtro." if skus else "Aún no hay datos para conciliar.",
-                                                  size=12, color=UI["texto_2"]))] + [ft.DataCell(ft.Text("")) for _ in range(9)])]
+                                                  size=12, color=UI["texto_2"]))] + [ft.DataCell(ft.Text("")) for _ in range(10)])]
+        self._skus_conc = skus
 
         filas = c.get("filas") or []
         if filtro == "DIF":
@@ -1162,8 +1256,12 @@ class InventarioGeneralModulo:
             self.t_conc.rows = [ft.DataRow(cells=[ft.DataCell(ft.Text("Sin filas para este filtro.", size=12, color=UI["texto_2"]))]
                                            + [ft.DataCell(ft.Text("")) for _ in range(9)])]
         self.t_ubic_dif.rows = []
-        for u in c.get("ubicaciones_dif") or []:
+        ubics_dif = sorted(c.get("ubicaciones_dif") or [], key=lambda u: (str(u.get("tipo") or "").upper() == "PICKING",
+                                                                            str(u.get("ubicacion") or "")))
+        for u in ubics_dif:
             dif = int(u.get("fisico_un") or 0) - int(u.get("sistema_un") or 0)
+            if str(u.get("tipo") or "").upper() == "PICKING":
+                u = {**u, "tipo": "Picking · carga inicial"}   # el WMS no registra las salidas: vale lo contado (script 125)
             self.t_ubic_dif.rows.append(ft.DataRow(
                 on_select_change=lambda e, x=u.get("ubicacion"): self._detalle_ubicacion(x),
                 cells=[ft.DataCell(ft.Text(str(v), size=12, color=col)) for v, col in [
