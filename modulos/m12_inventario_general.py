@@ -57,6 +57,27 @@ def _pct(v) -> str:
     return "—" if v is None else f"{float(v) * 100:.1f}%"
 
 
+def _limpio(v) -> str:
+    """Texto sin los NaN de pandas: un lote vacío en NetSuite llegaba como 'nan' y se veía como lote 'NAN'."""
+    if v is None:
+        return ""
+    try:
+        if pd.isna(v):
+            return ""
+    except (TypeError, ValueError):
+        pass
+    t = str(v).strip()
+    return "" if t.lower() in ("nan", "none", "null", "nat") else t
+
+
+def _num(v) -> float:
+    try:
+        x = float(v)
+        return 0.0 if x != x else x
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def _hora(v) -> str:
     t = str(v or "")
     return t[11:16] if len(t) >= 16 else t
@@ -177,7 +198,11 @@ class InventarioGeneralModulo:
         self.dd_filtro_conc.options = [ft.DropdownOption(key=k, text=t) for k, t in (
             ("DIF", "Solo con diferencia"), ("TODO", "Todo"), ("AJUSTAR SOLO WMS", "Ajustar solo WMS"),
             ("AJUSTAR SOLO NETSUITE", "Ajustar solo NetSuite"), ("AJUSTAR WMS Y NETSUITE", "Ajustar WMS y NetSuite"))]
+        self.dd_filtro_conc.options.insert(1, ft.DropdownOption(key="SOLO_LOTE", text="Cuadra la cantidad, cambia el lote"))
         self.dd_filtro_conc.value = "DIF"
+        # Por SKU (solo cantidades): suma todos los lotes. Muestra si la diferencia es real o solo de lote.
+        self.t_conc_sku = tabla(["SKU", "Descripción", "Lotes", "Físico", "WMS", "NetSuite", "Dif. WMS", "Dif. NetSuite",
+                                 "Valor dif. NS", "Clasificación"], numericas=(2, 3, 4, 5, 6, 7, 8))
         self.t_conc = tabla(["SKU", "Descripción", "Lote", "Físico", "WMS", "NetSuite", "Dif. WMS", "Dif. NetSuite",
                              "Valor dif. NS", "Clasificación"], numericas=(3, 4, 5, 6, 7, 8))
         self.t_ubic_dif = tabla(["Ubicación", "Tipo", "ID conteo final", "Rondas", "Sistema UN", "Físico UN", "Dif."],
@@ -261,10 +286,13 @@ class InventarioGeneralModulo:
 
         # ---------- 3. Cierre y diferencias ----------
         self._det_conc = {
-            "SKU": ("Diferencias por SKU y lote", _ic("COMPARE_ARROWS_ROUNDED", "COMPARE_ROUNDED"), ft.Column([
-                ft.Row([self.dd_filtro_conc, ft.Text("Físico vs WMS vs NetSuite", size=11, color=UI["texto_2"])],
-                       spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER),
-                ui_tabla(self.t_conc, 460, encabezado_fijo=True)], spacing=10)),
+            "CANT": ("Por SKU (cantidades)", _ic("NUMBERS_ROUNDED", "FUNCTIONS_ROUNDED", "COMPARE_ARROWS_ROUNDED"), ft.Column([
+                ft.Text("Total por SKU, todos los lotes sumados: muestra si falta o sobra producto de verdad. "
+                        "«Cuadra, cambia el lote» = la cantidad está bien y solo hay que corregir el lote.", size=11, color=UI["texto_2"]),
+                ui_tabla(self.t_conc_sku, 460, encabezado_fijo=True)], spacing=8)),
+            "SKU": ("Por SKU y lote", _ic("COMPARE_ARROWS_ROUNDED", "COMPARE_ROUNDED"), ft.Column([
+                ft.Text("Detalle por lote: es lo que se ajusta en el WMS y en NetSuite (CSV).", size=11, color=UI["texto_2"]),
+                ui_tabla(self.t_conc, 460, encabezado_fijo=True)], spacing=8)),
             "UBI": ("Ubicaciones con diferencia", _ic("PLACE_ROUNDED", "LOCATION_ON_OUTLINED"), ft.Column([
                 ft.Text("Diferencias confirmadas. Clic en una fila para ver cada conteo.", size=11, color=UI["texto_2"]),
                 ui_tabla(self.t_ubic_dif, 460, encabezado_fijo=True)], spacing=8)),
@@ -293,10 +321,13 @@ class InventarioGeneralModulo:
                 ], spacing=6, wrap=True, run_spacing=6),
             ], spacing=10), titulo="Cierre", icono=_ic("TASK_ALT_ROUNDED", "DONE_ALL_ROUNDED"),
                 subtitulo="1) Todas las ubicaciones cerradas · 2) Aplicar ajustes al WMS · 3) Cargar el CSV en NetSuite · 4) Cerrar"),
-            ui_tarjeta(ft.Column([self.fila_det_conc, self.panel_det_conc], spacing=12), titulo="Diferencias",
+            ui_tarjeta(ft.Column([self.fila_det_conc,
+                                  ft.Row([self.dd_filtro_conc, ft.Text("Físico vs WMS vs NetSuite", size=11, color=UI["texto_2"])],
+                                         spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                                  self.panel_det_conc], spacing=12), titulo="Diferencias",
                        icono=_ic("COMPARE_ARROWS_ROUNDED", "COMPARE_ROUNDED")),
         ], spacing=12)
-        self._ver_det_conc("SKU", actualizar=False)
+        self._ver_det_conc("CANT", actualizar=False)
 
         self.contenedor = ft.Container(content=self.vista_prep)
         self.vista = ft.Container(
@@ -666,11 +697,11 @@ class InventarioGeneralModulo:
         filas = []
         for _, r in df.iterrows():
             filas.append({
-                "ubicacion_ns": str(r.get("ubicacion_ns") or "").strip(),
-                "sku": str(r.get("sku") or "").strip().upper(),
-                "lote": "" if sin_lote else str(r.get("lote") or "").strip(),
-                "vencimiento": "" if sin_lote else str(r.get("vencimiento") or "").strip(),
-                "cantidad": float(r.get("cantidad") or 0),
+                "ubicacion_ns": _limpio(r.get("ubicacion_ns")),
+                "sku": _limpio(r.get("sku")).upper(),
+                "lote": "" if sin_lote else _limpio(r.get("lote")),
+                "vencimiento": "" if sin_lote else _limpio(r.get("vencimiento")),
+                "cantidad": _num(r.get("cantidad")),
                 "costo_unit": (float(r["costo_unit"]) if "costo_unit" in df.columns and pd.notna(r.get("costo_unit")) else None),
             })
         totales = {}
@@ -1015,6 +1046,45 @@ class InventarioGeneralModulo:
                 self._notificar(f"No se pudo calcular la conciliación: {_error(ex)}", "#B91C1C")
         self._pintar_conciliacion()
 
+    @staticmethod
+    def _clasificar(dw, dn):
+        if not dw and not dn:
+            return "OK"
+        if dw and dn:
+            return "AJUSTAR WMS Y NETSUITE"
+        return "AJUSTAR SOLO WMS" if dw else "AJUSTAR SOLO NETSUITE"
+
+    def _por_sku(self, filas, con_ns):
+        """Suma los lotes de cada SKU. 'Cuadra, cambia el lote' = el total del SKU cuadra pero algún lote no."""
+        grupos = {}
+        for f in filas:
+            g = grupos.setdefault(f.get("sku"), {"sku": f.get("sku"), "descripcion": f.get("descripcion"), "marca": f.get("marca"),
+                                                 "lotes": 0, "fisico": 0, "wms": 0, "ns": 0, "dif_wms": 0, "dif_ns": 0,
+                                                 "valor_dif_ns": 0, "lotes_con_dif": 0, "costo_unit": f.get("costo_unit")})
+            g["lotes"] += 1
+            g["fisico"] += _num(f.get("fisico"))
+            g["wms"] += _num(f.get("wms"))
+            g["ns"] += _num(f.get("ns"))
+            g["dif_wms"] += _num(f.get("dif_wms"))
+            g["dif_ns"] += _num(f.get("dif_ns"))
+            g["valor_dif_ns"] += _num(f.get("valor_dif_ns"))
+            g["lotes_con_dif"] += 1 if f.get("clasificacion") != "OK" else 0
+        res = []
+        for g in grupos.values():
+            dn = round(g["dif_ns"]) if con_ns else 0
+            g["dif_ns"] = round(g["dif_ns"]) if con_ns else None
+            g["ns"] = g["ns"] if con_ns else None
+            g["dif_wms"] = round(g["dif_wms"])
+            g["clasificacion"] = self._clasificar(g["dif_wms"], dn)
+            if g["clasificacion"] == "OK" and g["lotes_con_dif"]:
+                g["clasificacion"] = "CUADRA, CAMBIA EL LOTE"
+            if not dn:
+                g["valor_dif_ns"] = 0
+            res.append(g)
+        res.sort(key=lambda g: (g["clasificacion"] == "OK", g["clasificacion"] == "CUADRA, CAMBIA EL LOTE",
+                                -abs(g["valor_dif_ns"] or 0), -abs(g["dif_wms"]), str(g["sku"])))
+        return res
+
     def _pintar_conciliacion(self):
         c = self.conciliacion or {}
         k, ks = c.get("kpi") or {}, c.get("kpi_sku") or {}
@@ -1033,19 +1103,55 @@ class InventarioGeneralModulo:
         self.btn_ajustar.disabled = ev.get("estado") != "CONTEO"
         self.btn_cerrar.disabled = ev.get("estado") != "AJUSTADO"
 
+        con_ns = bool(ev.get("foto_ns_en"))
+        skus = self._por_sku(c.get("filas") or [], con_ns)
+        if skus:   # exactitud por SKU (todos los lotes sumados) junto a la de SKU-lote
+            n = len(skus)
+            ok_w = sum(1 for g in skus if not g["dif_wms"])
+            self.d_exact_wms.value += f" · por SKU {_pct(ok_w / n)}"
+            if con_ns:
+                ok_n = sum(1 for g in skus if not g["dif_ns"])
+                self.d_exact_ns.value += f" · por SKU {_pct(ok_n / n)}"
         filtro = self.dd_filtro_conc.value or "DIF"
+        col_clas = {"OK": UI["exito"], "AJUSTAR SOLO WMS": UI["alerta"], "AJUSTAR SOLO NETSUITE": "#A78BFA",
+                    "AJUSTAR WMS Y NETSUITE": UI["peligro"], "CUADRA, CAMBIA EL LOTE": UI["acento"]}
+        lotes_de = {}
+        for g in skus:
+            lotes_de[g["sku"]] = g["clasificacion"]
+        if filtro == "DIF":
+            skus_f = [g for g in skus if g["clasificacion"] not in ("OK",)]
+        elif filtro == "SOLO_LOTE":
+            skus_f = [g for g in skus if g["clasificacion"] == "CUADRA, CAMBIA EL LOTE"]
+        elif filtro != "TODO":
+            skus_f = [g for g in skus if g["clasificacion"] == filtro]
+        else:
+            skus_f = skus
+        self.t_conc_sku.rows = [ft.DataRow(cells=[ft.DataCell(ft.Text(str(v), size=12, color=col)) for v, col in [
+            (g["sku"], UI["texto"]), ((g.get("descripcion") or "")[:40], UI["texto_2"]),
+            (f"{g['lotes']}" + (f" ({g['lotes_con_dif']} con dif.)" if g["lotes_con_dif"] else ""), UI["texto_2"]),
+            (_n(g["fisico"]), UI["texto"]), (_n(g["wms"]), UI["texto"]),
+            (_n(g["ns"]) if g["ns"] is not None else "—", UI["texto"]),
+            (_s(g["dif_wms"]) if g["dif_wms"] else "0", UI["peligro"] if g["dif_wms"] else UI["texto_2"]),
+            ((_s(g["dif_ns"]) if g["dif_ns"] else "0") if g["dif_ns"] is not None else "—",
+             UI["peligro"] if g["dif_ns"] else UI["texto_2"]),
+            (_s(g["valor_dif_ns"]) if g["valor_dif_ns"] else "—", UI["texto"]),
+            (g["clasificacion"], col_clas.get(g["clasificacion"], UI["texto"]))]]) for g in skus_f[:1500]] or [
+            ft.DataRow(cells=[ft.DataCell(ft.Text("Sin SKU para este filtro." if skus else "Aún no hay datos para conciliar.",
+                                                  size=12, color=UI["texto_2"]))] + [ft.DataCell(ft.Text("")) for _ in range(9)])]
+
         filas = c.get("filas") or []
         if filtro == "DIF":
             filas = [f for f in filas if f.get("clasificacion") != "OK"]
+        elif filtro == "SOLO_LOTE":
+            filas = [f for f in filas if lotes_de.get(f.get("sku")) == "CUADRA, CAMBIA EL LOTE"]
         elif filtro != "TODO":
             filas = [f for f in filas if f.get("clasificacion") == filtro]
-        col_clas = {"OK": UI["exito"], "AJUSTAR SOLO WMS": UI["alerta"], "AJUSTAR SOLO NETSUITE": "#A78BFA",
-                    "AJUSTAR WMS Y NETSUITE": UI["peligro"]}
         self.t_conc.rows = []
         for f in filas[:1500]:
             dw, dn = f.get("dif_wms") or 0, f.get("dif_ns")
             self.t_conc.rows.append(ft.DataRow(cells=[ft.DataCell(ft.Text(str(v), size=12, color=col)) for v, col in [
-                (f.get("sku"), UI["texto"]), ((f.get("descripcion") or "")[:40], UI["texto_2"]), (f.get("lote"), UI["texto"]),
+                (f.get("sku"), UI["texto"]), ((f.get("descripcion") or "")[:40], UI["texto_2"]),
+                (_limpio(f.get("lote")) or "S/L", UI["texto"]),
                 (_n(f.get("fisico")), UI["texto"]), (_n(f.get("wms")), UI["texto"]),
                 (_n(f.get("ns")) if f.get("ns") is not None else "—", UI["texto"]),
                 (_s(dw) if dw else "0", UI["peligro"] if dw else UI["texto_2"]),
@@ -1211,6 +1317,30 @@ class InventarioGeneralModulo:
                 b.alignment = Alignment(horizontal="right")
             ws.column_dimensions["A"].width, ws.column_dimensions["B"].width = 44, 26
             ws.freeze_panes = "A5"
+
+            # --- Diferencias por SKU (todos los lotes sumados)
+            ws_s = wb.create_sheet("Diferencias por SKU")
+            cols_s = ["SKU", "Descripción", "Lotes", "Físico", "WMS", "Dif. WMS"] + \
+                (["NetSuite", "Dif. NetSuite", "Valor dif. NS ($)"] if con_ns else []) + ["Clasificación"]
+            encabezado(ws_s, 1, cols_s)
+            grupos = [g for g in self._por_sku(c.get("filas") or [], con_ns) if g["clasificacion"] != "OK"]
+            for r, g in enumerate(grupos, start=2):
+                vals = [g["sku"], g.get("descripcion"), g["lotes"], g["fisico"], g["wms"], g["dif_wms"]]
+                if con_ns:
+                    vals += [g["ns"], g["dif_ns"], g["valor_dif_ns"]]
+                vals.append(g["clasificacion"])
+                for cidx, v in enumerate(vals, start=1):
+                    ws_s.cell(row=r, column=cidx, value=v).font = f_txt
+            for cidx, nombre in enumerate(cols_s, start=1):
+                fmt = {"Físico": n_entero, "WMS": n_entero, "NetSuite": n_entero, "Dif. WMS": n_dif,
+                       "Dif. NetSuite": n_dif, "Valor dif. NS ($)": n_peso, "Lotes": n_entero}.get(nombre)
+                if fmt:
+                    for fila in ws_s.iter_rows(min_row=2, min_col=cidx, max_col=cidx):
+                        fila[0].number_format = fmt
+                ws_s.column_dimensions[get_column_letter(cidx)].width = {"Descripción": 42, "Clasificación": 26, "SKU": 16}.get(nombre, 13)
+            ws_s.freeze_panes = "B2"
+            if not grupos:
+                ws_s.cell(row=2, column=1, value="Sin diferencias por SKU.").font = f_txt
 
             # --- Diferencias por SKU y lote
             ws2 = wb.create_sheet("Diferencias SKU-lote")

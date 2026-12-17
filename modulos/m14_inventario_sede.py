@@ -39,7 +39,7 @@ SEDES = {
             "maestra": "WMS", "permiso": "PC_INVENTARIO_CCP", "palabras_ns": ("CONCEP", "CCP")},
 }
 TIPOS = [("ALTURA", "Altura"), ("PICKING", "Picking"), ("PISO", "Piso")]
-COLOR_CLASIF = {"OK": "#10B981", "OK CON ZONA GRIS": "#10B981", "FALTANTE": "#DC2626", "SOBRANTE": "#F59E0B",
+COLOR_CLASIF = {"OK": "#10B981", "OK CON ZONA GRIS": "#10B981", "CUADRA, CAMBIA EL LOTE": "#38BDF8", "FALTANTE": "#DC2626", "SOBRANTE": "#F59E0B",
                 "NO ENCONTRADO": "#DC2626", "NO ESTÁ EN NETSUITE": "#A78BFA", "NO ESTÁ EN EL WMS": "#A78BFA"}
 
 Q_MAESTRA_NS = [
@@ -130,6 +130,19 @@ def _t(txt, size=12, color=None, peso=None):
     return ft.Text(str(txt if txt is not None else ""), size=size, color=color or UI["texto"], weight=peso)
 
 
+def _limpio(v) -> str:
+    """Texto sin los NaN de pandas (un lote vacío de NetSuite llegaba como 'nan')."""
+    if v is None:
+        return ""
+    try:
+        if pd.isna(v):
+            return ""
+    except (TypeError, ValueError):
+        pass
+    t = str(v).strip()
+    return "" if t.lower() in ("nan", "none", "null", "nat") else t
+
+
 def _chip(texto, color):
     return ft.Container(padding=ft.Padding.symmetric(horizontal=8, vertical=3), border_radius=4,
                         bgcolor=ft.Colors.with_opacity(0.16, color), border=ft.Border.all(1, ft.Colors.with_opacity(0.5, color)),
@@ -153,6 +166,7 @@ class InventarioSede:
         self.maestra, self.ubicaciones, self.usuarios = [], [], []
         self._sub, self._vivo, self._hilo = 0, False, None
         self._filtro = "DIF"
+        self._modo_conc = "SKU"   # SKU = solo cantidades (lotes sumados) · LOTE = por SKU y lote
         self._picker, self._al_archivo, self._nombre_subida = None, None, ""
 
         # ---------- barra del inventario (una sola, arriba de las tres pantallas)
@@ -204,19 +218,22 @@ class InventarioSede:
         self.lbl_pct = _t("—", 34, UI["texto"], ft.FontWeight.W_800)
         self.lbl_av = _t("", 13, UI["texto_2"])
         self.barra_av = ft.ProgressBar(value=0, color=UI["acento"], bgcolor=UI["card_alt"], height=10, border_radius=5)
-        self.sw_vivo = ft.Switch(label="En vivo", value=True, active_color=UI["acento"])
+        self.sw_vivo = ft.Switch(value=True, active_color=UI["acento"])
         self.sw_vivo.on_change = lambda e: self._set_vivo(bool(self.sw_vivo.value))
         self.lbl_hora = _t("", 11, UI["texto_3"])
         self.t_pas = self._tabla(["Pasillo / zona", "Contador", "Contadas", "Avance", "Reconteos", "Ritmo (ubic/h)", "Último"], (2, 4, 5))
         self.t_rec = self._tabla(["ID conteo", "Ubicación", "Ronda", "Motivo", "Ya contaron", "Recuenta"])
-        self.card_rec = ui_tarjeta(ui_tabla(self.t_rec, 520, encabezado_fijo=True), titulo="Reconteos pendientes",
+        # Sin alto fijo: crece con los reconteos pendientes (normalmente pocos) y no deja espacio vacío
+        self.card_rec = ui_tarjeta(ft.Container(content=ft.Row([self.t_rec], scroll=ft.ScrollMode.AUTO),
+                                                border=ft.Border.all(1, UI["borde"]), border_radius=8,
+                                                clip_behavior=ft.ClipBehavior.HARD_EDGE), titulo="Reconteos pendientes",
                                    icono=_ic("REPLAY_ROUNDED", "REFRESH_ROUNDED"),
                                    subtitulo="Los hace un contador distinto al que contó primero.")
         self.t_ult = self._tabla(["Hora", "ID conteo", "Ubicación", "Contador", "SKU", "Unidades", ""], (4, 5))
         self.k_av_cont, self.k_av_rec, self.k_av_vac, self.k_av_sin = (ft.Text("—") for _ in range(4))
         self.d_av_cont, self.d_av_rec, self.d_av_vac, self.d_av_sin = (_t("", 11, UI["texto_3"]) for _ in range(4))
         self.vista_av = ft.Column([
-            ft.Row([self.lbl_hora, self.sw_vivo], spacing=8, alignment=ft.MainAxisAlignment.END,
+            ft.Row([self.lbl_hora, self.sw_vivo, _t("En vivo (cada 10 s)", 12, UI["texto"])], spacing=8, alignment=ft.MainAxisAlignment.END,
                    vertical_alignment=ft.CrossAxisAlignment.CENTER),
             ft.ResponsiveRow([
                 ui_kpi(self.k_av_cont, "Ubicaciones contadas", _ic("DONUT_LARGE_ROUNDED", "PIE_CHART_OUTLINE"), UI["acento"], self.d_av_cont),
@@ -265,13 +282,14 @@ class InventarioSede:
         self.t_conc = ft.DataTable(columns=[ft.DataColumn(ft.Text(""))], rows=[])
         self.cont_conc = ft.Container()
         self.lbl_conc = _t("", 11.5, UI["texto_3"])
-        self.vista_conc = ft.Column([
-            self.fila_stats,
-            ui_tarjeta(ft.Column([
-                ft.Row([self.fila_filtros, self.txt_buscar], spacing=10, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
-                self.cont_conc, self.lbl_conc], spacing=10),
-                titulo="Conciliación por SKU y lote", icono=_ic("COMPARE_ARROWS_ROUNDED", "COMPARE_ROUNDED")),
-        ], spacing=12)
+        self.fila_modo = ft.Row(spacing=8, wrap=True, run_spacing=8)
+        self.lbl_modo = _t("", 11, UI["texto_2"])
+        self.card_conc = ui_tarjeta(ft.Column([
+            self.fila_modo, self.lbl_modo,
+            ft.Row([self.fila_filtros, self.txt_buscar], spacing=10, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            self.cont_conc, self.lbl_conc], spacing=10),
+            titulo="Diferencias", icono=_ic("COMPARE_ARROWS_ROUNDED", "COMPARE_ROUNDED"))
+        self.vista_conc = ft.Column([self.fila_stats, self.card_conc], spacing=12)
         self.vista_cierre = ft.Column([
             ui_tarjeta(ft.Column([
                 self._paso_cierre(1, "Revisar la zona gris", "Lo facturado que sigue en bodega: se descuenta del físico antes de comparar.",
@@ -288,8 +306,30 @@ class InventarioSede:
                 subtitulo="En orden, después de revisar la conciliación."),
         ], spacing=12)
 
-        self.vistas = [self.vista_prep, self.vista_asig, self.vista_av, self.vista_pas, self.vista_rec, self.vista_ult,
-                       self.vista_conc, self.vista_cierre]
+        # ---------- 3 pantallas (antes 8): Preparación · Avance · Conciliación y cierre.
+        # Dentro de Avance, el detalle va en pestañas (una tabla a la vez); los reconteos quedan siempre a la vista.
+        def juntar(*cols):
+            ctrls = []
+            for c in cols:
+                ctrls += list(c.controls)
+                c.controls = []
+            return ctrls
+        self.vista_prep = ft.Column(juntar(self.vista_prep, self.vista_asig), spacing=12)
+        tarjetas_pas = juntar(self.vista_pas)          # [avance por pasillo, ubicaciones nuevas]
+        tarjeta_ult = juntar(self.vista_ult)[0]
+        juntar(self.vista_rec)
+        self._det_av = {
+            "PAS": ("Por pasillo o zona", _ic("VIEW_COLUMN_OUTLINED", "GRID_VIEW_ROUNDED"), tarjetas_pas[0]),
+            "ULT": ("Conteos en vivo", _ic("BOLT_ROUNDED", "TABLE_ROWS_ROUNDED"), tarjeta_ult),
+            "AGR": ("Ubicaciones nuevas", _ic("ADD_LOCATION_ALT_OUTLINED", "PLACE_ROUNDED"), tarjetas_pas[1]),
+        }
+        self.fila_det_av = ft.Row(spacing=8, wrap=True, run_spacing=8)
+        self.panel_det_av = ft.Container()
+        self.vista_av = ft.Column(juntar(self.vista_av) + [self.card_rec, self.fila_det_av, self.panel_det_av], spacing=12)
+        self.vista_conc = ft.Column([self.fila_stats, self.card_conc] + juntar(self.vista_cierre), spacing=12)   # revisar, luego cerrar
+        self._ver_det_av("PAS", actualizar=False)
+        self._ver_modo("SKU", actualizar=False)
+        self.vistas = [self.vista_prep, self.vista_av, self.vista_conc]
         self.contenedor = ft.Container(content=self.vista_prep)
         self.vista = ft.Container(padding=ft.Padding.only(left=16, top=14, right=16, bottom=16), bgcolor=UI["bg"], expand=True,
                                   content=ft.Column([self.barra, self.contenedor], spacing=12, scroll=ft.ScrollMode.AUTO, expand=True))
@@ -388,8 +428,29 @@ class InventarioSede:
                                                   f"{datetime.now():%Y%m%d_%H%M%S}.{ext}")
 
     # ================================================================== navegación
-    # sub-módulo → grupo de datos: 0 preparación (0-1) · 1 avance (2-5) · 2 conciliación (6-7)
-    GRUPO_SUB = (0, 0, 1, 1, 1, 1, 2, 2)
+    # sub-módulo → grupo de datos: 0 preparación · 1 avance · 2 conciliación y cierre
+    GRUPO_SUB = (0, 1, 2)
+
+    def _pestanas(self, fila, opciones, actual, al_elegir):
+        fila.controls = [ui_boton(texto, icono, lambda e, k=k: al_elegir(k), "primario" if k == actual else "secundario")
+                         for k, (texto, icono, _) in opciones.items()]
+
+    def _ver_det_av(self, clave, actualizar=True):
+        self._pestanas(self.fila_det_av, self._det_av, clave, self._ver_det_av)
+        self.panel_det_av.content = self._det_av[clave][2]
+        if actualizar:
+            self._update()
+
+    def _ver_modo(self, modo, actualizar=True):
+        self._modo_conc = modo
+        opciones = {"SKU": ("Por SKU (cantidades)", _ic("NUMBERS_ROUNDED", "FUNCTIONS_ROUNDED"), None),
+                    "LOTE": ("Por SKU y lote", _ic("COMPARE_ARROWS_ROUNDED", "COMPARE_ROUNDED"), None)}
+        self._pestanas(self.fila_modo, opciones, modo, self._ver_modo)
+        self.lbl_modo.value = ("Total por SKU, todos los lotes sumados: muestra si falta o sobra producto de verdad. "
+                               "«Cuadra, cambia el lote» = la cantidad está bien y solo hay que corregir el lote."
+                               if modo == "SKU" else "Detalle por lote: es lo que se ajusta en NetSuite (CSV de ajuste).")
+        if actualizar:
+            self._pintar_conciliacion()
 
     @property
     def _grupo(self) -> int:
@@ -867,10 +928,10 @@ class InventarioSede:
             self._notificar(f"NetSuite no devolvió stock: {obtener_ultimo_error_netsuite() or 'sin datos'}", "#B91C1C")
             return
         sin_lote = i == 2
-        filas = [{"ubicacion_ns": str(r.get("ubicacion_ns") or ""), "sku": str(r.get("sku") or "").strip().upper(),
-                  "lote": "" if sin_lote else str(r.get("lote") or "").strip(),
-                  "vencimiento": "" if sin_lote else str(r.get("vencimiento") or "").strip(),
-                  "cantidad": float(r.get("cantidad") or 0),
+        filas = [{"ubicacion_ns": _limpio(r.get("ubicacion_ns")), "sku": _limpio(r.get("sku")).upper(),
+                  "lote": "" if sin_lote else _limpio(r.get("lote")),
+                  "vencimiento": "" if sin_lote else _limpio(r.get("vencimiento")),
+                  "cantidad": float(_limpio(r.get("cantidad")) or 0),
                   "costo_unit": float(r["costo_unit"]) if "costo_unit" in df.columns and pd.notna(r.get("costo_unit")) else None}
                  for _, r in df.iterrows()]
 
@@ -1050,15 +1111,70 @@ class InventarioSede:
         self._pintar_conciliacion()
 
     def _diferente(self, f):
-        return f.get("clasificacion") not in ("OK", "OK CON ZONA GRIS") or (f.get("clasificacion_wms") not in (None, "OK"))
+        ok = ("OK", "OK CON ZONA GRIS", "CUADRA, CAMBIA EL LOTE")
+        return f.get("clasificacion") not in ok or (f.get("clasificacion_wms") not in (None,) + ok)
+
+    @staticmethod
+    def _clasif(dif, fisico, zg, ref):
+        if dif == 0:
+            return "OK CON ZONA GRIS" if zg > 0 else "OK"
+        if fisico == 0 and zg == 0:
+            return "NO ENCONTRADO"
+        if ref is None:
+            return None
+        return "SOBRANTE" if dif > 0 else "FALTANTE"
+
+    def _por_sku(self, filas, wms):
+        """Suma los lotes de cada SKU (misma regla que la conciliación por lote, script 83)."""
+        grupos = {}
+        for f in filas:
+            g = grupos.setdefault(f.get("sku"), {"sku": f.get("sku"), "descripcion": f.get("descripcion"), "lotes": 0,
+                                                 "fisico": 0.0, "zona_gris": 0.0, "ns": None, "wms": None, "valor_dif": None,
+                                                 "_ubic": [], "_lotes_dif": 0, "_lotes_dif_wms": 0})
+            g["lotes"] += 1
+            g["fisico"] += float(f.get("fisico") or 0)
+            g["zona_gris"] += float(f.get("zona_gris") or 0)
+            if f.get("ns") is not None:
+                g["ns"] = (g["ns"] or 0) + float(f.get("ns") or 0)
+            if f.get("wms") is not None:
+                g["wms"] = (g["wms"] or 0) + float(f.get("wms") or 0)
+            if f.get("valor_dif") is not None:
+                g["valor_dif"] = (g["valor_dif"] or 0) + float(f.get("valor_dif") or 0)
+            for u in str(f.get("ubicaciones") or "").split(","):
+                if u.strip() and u.strip() not in g["_ubic"]:
+                    g["_ubic"].append(u.strip())
+            g["_lotes_dif"] += 1 if f.get("dif") else 0
+            g["_lotes_dif_wms"] += 1 if f.get("dif_wms") else 0
+        res = []
+        for g in grupos.values():
+            dif = round(g["fisico"] + g["zona_gris"] - (g["ns"] or 0))
+            dif_wms = round(g["fisico"] - (g["wms"] or 0))
+            clas = self._clasif(dif, g["fisico"], g["zona_gris"], g["ns"]) or "NO ESTÁ EN NETSUITE"
+            if clas == "OK" and g["_lotes_dif"]:
+                clas = "CUADRA, CAMBIA EL LOTE"
+            clas_w = None
+            if wms:
+                clas_w = (self._clasif(dif_wms, g["fisico"], 0, g["wms"]) or "NO ESTÁ EN EL WMS")
+                if clas_w == "OK" and g["_lotes_dif_wms"]:
+                    clas_w = "CUADRA, CAMBIA EL LOTE"
+            res.append({**g, "lote": f"{g['lotes']} lote" + ("s" if g["lotes"] != 1 else ""), "dif": dif, "dif_wms": dif_wms,
+                        "valor_dif": g["valor_dif"] if dif else None, "ubicaciones": ", ".join(g["_ubic"]),
+                        "clasificacion": clas, "clasificacion_wms": clas_w})
+        res.sort(key=lambda x: (-abs(x["dif"]), -abs(x["dif_wms"]), str(x["sku"])))
+        return res
 
     def _pintar_conciliacion(self):
         c = self.conciliacion or {}
         k, av = c.get("kpi") or {}, c.get("avance") or {}
         wms = bool(c.get("tiene_wms"))
-        filas_all = c.get("filas") or []
+        filas_lote = c.get("filas") or []
+        skus = self._por_sku(filas_lote, wms)
+        filas_all = skus if self._modo_conc == "SKU" else filas_lote
         con_dif = [f for f in filas_all if self._diferente(f)]
-        stats = [self._stat(_pct(k.get("exactitud")), "Exactitud vs NetSuite", f"{_n(k.get('ok'))} de {_n(k.get('skus_lote'))} SKU-lote", UI["acento"])]
+        ok_sku = sum(1 for g in skus if g["dif"] == 0)
+        stats = [self._stat(_pct(k.get("exactitud")), "Exactitud vs NetSuite",
+                            f"{_n(k.get('ok'))} de {_n(k.get('skus_lote'))} SKU-lote"
+                            + (f" · por SKU {_pct(ok_sku / len(skus))}" if skus else ""), UI["acento"])]
         if wms:
             stats.append(self._stat(_pct(k.get("exactitud_wms")), "Exactitud vs WMS", f"dif. {_s(k.get('dif_wms_neta'))} UN", "#A78BFA"))
         stats += [
@@ -1075,6 +1191,9 @@ class InventarioSede:
         self.btn_zg.content.value = f"Zona gris ({n_zg})" if n_zg else "Zona gris"
         filtros = [("DIF", f"Con diferencia ({len(con_dif)})"), ("TODO", f"Todo ({len(filas_all)})"), ("FALTANTE", "Faltantes"),
                    ("SOBRANTE", "Sobrantes"), ("NO ENCONTRADO", "No encontrados")]
+        if self._modo_conc == "SKU":
+            n_lote = sum(1 for g in skus if "CUADRA, CAMBIA EL LOTE" in (g["clasificacion"], g["clasificacion_wms"]))
+            filtros.insert(1, ("CUADRA, CAMBIA EL LOTE", f"Cuadra, cambia el lote ({n_lote})"))
         self.fila_filtros.controls = [ft.Container(
             padding=ft.Padding.symmetric(horizontal=10, vertical=6), border_radius=14, ink=True,
             bgcolor=ft.Colors.with_opacity(0.2, UI["acento"]) if self._filtro == kf else UI["card_alt"],
@@ -1090,14 +1209,14 @@ class InventarioSede:
         if q:
             filas = [f for f in filas if q in f"{f.get('sku')} {f.get('descripcion') or ''}".upper()]
         hay_zg = any(f.get("zona_gris") for f in filas_all)
-        cols = ["SKU", "Descripción", "Lote", "Físico"] + (["Zona gris"] if hay_zg else []) + ["NetSuite", "Dif. NS"] + \
+        cols = ["SKU", "Descripción", "Lotes" if self._modo_conc == "SKU" else "Lote", "Físico"] + (["Zona gris"] if hay_zg else []) + ["NetSuite", "Dif. NS"] + \
                (["WMS", "Dif. WMS"] if wms else []) + (["Valor dif."] if k.get("valor_abs") is not None else []) + ["Dónde se contó", "Estado"]
         num = {i for i, n in enumerate(cols) if n in ("Físico", "Zona gris", "NetSuite", "Dif. NS", "WMS", "Dif. WMS", "Valor dif.")}
         self.t_conc = self._tabla(cols, num)
         filas_ui = []
         for f in filas[:1500]:
             celdas = [_t(f.get("sku"), 12, peso=ft.FontWeight.W_600), _t((f.get("descripcion") or "")[:34], 12, UI["texto_2"]),
-                      _t(f.get("lote"), 12), _t(_n(f.get("fisico")), 12)]
+                      _t(_limpio(f.get("lote")) or "S/L", 12), _t(_n(f.get("fisico")), 12)]
             if hay_zg:
                 celdas.append(_t(_n(f.get("zona_gris")) if f.get("zona_gris") else "—", 12, "#A78BFA"))
             celdas += [_t(_n(f.get("ns")) if f.get("ns") is not None else "—", 12),
@@ -1310,7 +1429,14 @@ class InventarioSede:
                                      "Vencimiento": x.get("vencimiento"), "Cajas": x.get("cajas"), "Sueltas": x.get("sueltas"),
                                      "Unidades": x.get("unidades"), "SKU nuevo": "SÍ" if x.get("nuevo_sku") else "",
                                      "Contador": x.get("usuario"), "Hora": str(x.get("creado_en") or "")[:19]} for x in ex.get("conteos") or []])
-            hojas = [("Resumen", resumen), ("Conciliación", conc), ("Por contador", pd.DataFrame(tb.get("usuarios") or [])),
+            por_sku = pd.DataFrame([{**{"SKU": g["sku"], "Descripción": g.get("descripcion"), "Lotes": g["lotes"],
+                                        "Físico": g["fisico"], "Zona gris": g["zona_gris"], "NetSuite": g["ns"],
+                                        "Dif. NetSuite": g["dif"], "Valor dif.": g["valor_dif"]},
+                                     **({"WMS": g["wms"], "Dif. WMS": g["dif_wms"], "Estado WMS": g["clasificacion_wms"]} if wms else {}),
+                                     "Ubicaciones contadas": g["ubicaciones"], "Estado NetSuite": g["clasificacion"]}
+                                    for g in self._por_sku(c.get("filas") or [], wms)])
+            hojas = [("Resumen", resumen), ("Por SKU (cantidades)", por_sku), ("Conciliación SKU-lote", conc),
+                     ("Por contador", pd.DataFrame(tb.get("usuarios") or [])),
                      ("Tareas", tareas), ("Conteos", conteos), ("Foto NetSuite", pd.DataFrame(ex.get("foto_ns") or []))]
             if wms:
                 hojas.append(("Foto WMS", pd.DataFrame(ex.get("foto_wms") or [])))
@@ -1423,9 +1549,8 @@ class InventarioSede:
 
 
 # ====================================================================== portal Perú (usuarios 'Bodega Peru')
-SUBS = [("Preparación", "CHECKLIST_ROUNDED"), ("Asignación", "ASSIGNMENT_IND_ROUNDED"), ("Avance", "MONITOR_HEART_OUTLINED"),
-        ("Por pasillo", "VIEW_COLUMN_OUTLINED"), ("Reconteos", "REPLAY_ROUNDED"), ("Conteos en vivo", "BOLT_ROUNDED"),
-        ("Conciliación", "COMPARE_ARROWS_ROUNDED"), ("Cierre", "TASK_ALT_ROUNDED")]
+SUBS = [("Preparación", "CHECKLIST_ROUNDED"), ("Avance", "MONITOR_HEART_OUTLINED"),
+        ("Conciliación y cierre", "TASK_ALT_ROUNDED")]
 
 
 def mostrar_portal_peru(page: ft.Page, al_salir):

@@ -1561,13 +1561,8 @@ def main(page: ft.Page):
                 inv_ccp.sel_sub,
                 [
                     ("1. Preparación", _ico("CHECKLIST_ROUNDED", "LIST_ALT_ROUNDED")),
-                    ("2. Asignación", _ico("ASSIGNMENT_IND_ROUNDED", "PERSON_ROUNDED")),
-                    ("3. Avance", _ico("MONITOR_HEART_OUTLINED", "SHOW_CHART_ROUNDED")),
-                    ("4. Por pasillo", _ico("VIEW_COLUMN_OUTLINED", "GRID_VIEW_ROUNDED")),
-                    ("5. Reconteos", _ico("REPLAY_ROUNDED", "REFRESH_ROUNDED")),
-                    ("6. Conteos en vivo", _ico("BOLT_ROUNDED", "TABLE_ROWS_ROUNDED")),
-                    ("7. Conciliación", _ico("COMPARE_ARROWS_ROUNDED", "COMPARE_ROUNDED")),
-                    ("8. Cierre", _ico("TASK_ALT_ROUNDED", "DONE_ALL_ROUNDED")),
+                    ("2. Avance", _ico("MONITOR_HEART_OUTLINED", "SHOW_CHART_ROUNDED")),
+                    ("3. Conciliación y cierre", _ico("TASK_ALT_ROUNDED", "DONE_ALL_ROUNDED")),
                 ],
             )
         )
