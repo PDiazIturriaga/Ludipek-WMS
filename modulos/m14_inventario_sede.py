@@ -121,9 +121,42 @@ def _pct(v) -> str:
     return "—" if v is None else f"{float(v) * 100:.1f}%"
 
 
+def _local(v):
+    """Fecha/hora de Supabase (viene en UTC) en hora de Chile. None si no es una fecha."""
+    t = str(v or "").strip()
+    if not t or t in ("None", "null"):
+        return None
+    import re as _re
+    from datetime import timezone, timedelta
+    t = t.replace("Z", "+00:00").replace(" ", "T", 1)
+    t = _re.sub(r"\.(\d+)", lambda m: "." + (m.group(1) + "000000")[:6], t)   # Python < 3.11: fracción de 6 dígitos
+    t = _re.sub(r"([+-]\d{2})$", r"\1:00", t)
+    try:
+        dt = datetime.fromisoformat(t)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return dt          # ya viene en hora local
+    try:
+        from zoneinfo import ZoneInfo
+        tz = ZoneInfo("America/Santiago")
+    except Exception:
+        tz = timezone(timedelta(hours=-3))
+    return dt.astimezone(tz)
+
+
 def _hora(v) -> str:
+    d = _local(v)
+    if d is not None:
+        return d.strftime("%H:%M")
     t = str(v or "")
     return t[11:16] if len(t) >= 16 else t
+
+
+def _fh(v) -> str:
+    """dd-mm-aaaa HH:MM en hora de Chile ('' si no hay fecha)."""
+    d = _local(v)
+    return d.strftime("%d-%m-%Y %H:%M") if d is not None else str(v or "")[:16].replace("T", " ")
 
 
 def _t(txt, size=12, color=None, peso=None):
@@ -507,9 +540,9 @@ class InventarioSede:
         self.chip_estado.content = _chip(txt, c)
         fotos = []
         if ev.get("foto_ns_en"):
-            fotos.append(f"NetSuite {str(ev['foto_ns_en'])[8:10]}-{str(ev['foto_ns_en'])[5:7]} {_hora(ev['foto_ns_en'])}")
+            fotos.append(f"NetSuite {_fh(ev['foto_ns_en'])[:5]} {_hora(ev['foto_ns_en'])}")
         if self.cfg["wms"] and ev.get("foto_wms_en"):
-            fotos.append(f"WMS {str(ev['foto_wms_en'])[8:10]}-{str(ev['foto_wms_en'])[5:7]} {_hora(ev['foto_wms_en'])}")
+            fotos.append(f"WMS {_fh(ev['foto_wms_en'])[:5]} {_hora(ev['foto_wms_en'])}")
         self.lbl_fotos.value = ("Fotos: " + " · ".join(fotos)) if fotos else ""
 
     def _cambiar_evento(self, e=None):
@@ -1402,8 +1435,8 @@ class InventarioSede:
             k, wms = c.get("kpi") or {}, bool(c.get("tiene_wms"))
             resumen = pd.DataFrame([(a, b) for a, b in [
                 ("Sede", self.cfg["nombre"]), ("Inventario", ev.get("codigo")), ("Nombre", ev.get("nombre")), ("Estado", ev.get("estado")),
-                ("Foto NetSuite", str(ev.get("foto_ns_en") or "")[:19]), ("Ubicaciones NetSuite", ", ".join(ev.get("ns_ubicaciones") or [])),
-                ("Foto WMS", str(ev.get("foto_wms_en") or "")[:19] if wms else None),
+                ("Foto NetSuite", _fh(ev.get("foto_ns_en"))), ("Ubicaciones NetSuite", ", ".join(ev.get("ns_ubicaciones") or [])),
+                ("Foto WMS", _fh(ev.get("foto_wms_en")) if wms else None),
                 ("SKU-lote", k.get("skus_lote")), ("Exactitud vs NetSuite", k.get("exactitud")),
                 ("Exactitud vs WMS", k.get("exactitud_wms") if wms else None),
                 ("Unidades físico", k.get("unidades_fisico")), ("Unidades NetSuite", k.get("unidades_ns")),
@@ -1423,12 +1456,12 @@ class InventarioSede:
                                   "Estado NetSuite": f.get("clasificacion")} for f in c.get("filas") or []])
             tareas = pd.DataFrame([{"ID conteo": t.get("conteo"), "Ubicación": t.get("ubicacion"), "Tipo": t.get("tipo"), "Pasillo": t.get("pasillo"),
                                     "Ronda": t.get("ronda"), "Motivo": t.get("motivo"), "Asignado a": t.get("asignado_a"),
-                                    "Contado por": t.get("contado_por"), "Hora": str(t.get("contado_en") or "")[:19],
+                                    "Contado por": t.get("contado_por"), "Hora": _fh(t.get("contado_en")),
                                     "Estado": t.get("estado"), "Resultado": t.get("resultado")} for t in ex.get("tareas") or []])
             conteos = pd.DataFrame([{"ID conteo": x.get("conteo"), "Ubicación": x.get("ubicacion"), "SKU": x.get("sku"), "Lote": x.get("lote"),
                                      "Vencimiento": x.get("vencimiento"), "Cajas": x.get("cajas"), "Sueltas": x.get("sueltas"),
                                      "Unidades": x.get("unidades"), "SKU nuevo": "SÍ" if x.get("nuevo_sku") else "",
-                                     "Contador": x.get("usuario"), "Hora": str(x.get("creado_en") or "")[:19]} for x in ex.get("conteos") or []])
+                                     "Contador": x.get("usuario"), "Hora": _fh(x.get("creado_en"))} for x in ex.get("conteos") or []])
             por_sku = pd.DataFrame([{**{"SKU": g["sku"], "Descripción": g.get("descripcion"), "Lotes": g["lotes"],
                                         "Físico": g["fisico"], "Zona gris": g["zona_gris"], "NetSuite": g["ns"],
                                         "Dif. NetSuite": g["dif"], "Valor dif.": g["valor_dif"]},

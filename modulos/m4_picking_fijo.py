@@ -40,9 +40,13 @@ def _ic(*nombres):
 
 
 def _fecha(v) -> str:
+    """Hora de Chile: Supabase entrega las fechas en UTC (en Render el servidor también está en UTC)."""
     s = str(v or "")
+    if not s:
+        return ""
     try:
-        return datetime.fromisoformat(s.replace("Z", "+00:00")).strftime("%d-%m-%Y %H:%M")
+        from dependencias import formatear_fecha_hora_chile
+        return formatear_fecha_hora_chile(s)
     except Exception:
         return s[:16].replace("T", " ")
 
