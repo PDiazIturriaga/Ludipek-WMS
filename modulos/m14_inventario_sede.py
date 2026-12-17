@@ -257,12 +257,17 @@ class InventarioSede:
         self.t_pas = self._tabla(["Pasillo / zona", "Contador", "Contadas", "Avance", "Reconteos", "Ritmo (ubic/h)", "Último"], (2, 4, 5))
         self.t_rec = self._tabla(["ID conteo", "Ubicación", "Ronda", "Motivo", "Ya contaron", "Recuenta"])
         # Sin alto fijo: crece con los reconteos pendientes (normalmente pocos) y no deja espacio vacío
-        self.card_rec = ui_tarjeta(ft.Container(content=ft.Row([self.t_rec], scroll=ft.ScrollMode.AUTO),
-                                                border=ft.Border.all(1, UI["borde"]), border_radius=8,
-                                                clip_behavior=ft.ClipBehavior.HARD_EDGE), titulo="Reconteos pendientes",
-                                   icono=_ic("REPLAY_ROUNDED", "REFRESH_ROUNDED"),
-                                   subtitulo="Los hace un contador distinto al que contó primero.")
-        self.t_ult = self._tabla(["Hora", "ID conteo", "Ubicación", "Contador", "SKU", "Unidades", ""], (4, 5))
+        self.card_rec = ui_tarjeta(ft.Column([
+            ft.Row([ui_boton("Elegir ubicaciones para reconteo", _ic("CHECKLIST_ROUNDED", "PLAYLIST_ADD_CHECK_ROUNDED"),
+                             lambda e: self._dialogo_elegir_reconteo(), "primario")], wrap=True),
+            ft.Container(content=ft.Row([self.t_rec], scroll=ft.ScrollMode.AUTO),
+                         border=ft.Border.all(1, UI["borde"]), border_radius=8, clip_behavior=ft.ClipBehavior.HARD_EDGE),
+        ], spacing=10), titulo="Reconteos", icono=_ic("REPLAY_ROUNDED", "REFRESH_ROUNDED"),
+            subtitulo="Elija quién recuenta (otro contador, ojalá uno que esté terminando). Para mandar ubicaciones ya contadas, "
+                      "márquelas en «Elegir ubicaciones» o use el botón de reconteo de «Conteos en vivo».")
+        self.t_ult = self._tabla(["Hora", "ID conteo", "Ubicación", "Contador", "SKU", "Unidades", "", ""], (4, 5))
+        self.t_usr = self._tabla(["Contador", "Pasillos", "Asignadas", "Contadas", "Faltan", "Avance", "Reconteos", "Vacías",
+                                  "Ritmo (ubic/h)", "Último conteo"], (2, 3, 4, 6, 7, 8))
         self.k_av_cont, self.k_av_rec, self.k_av_vac, self.k_av_sin = (ft.Text("—") for _ in range(4))
         self.d_av_cont, self.d_av_rec, self.d_av_vac, self.d_av_sin = (_t("", 11, UI["texto_3"]) for _ in range(4))
         self.vista_av = ft.Column([
@@ -327,8 +332,11 @@ class InventarioSede:
             ui_tarjeta(ft.Column([
                 self._paso_cierre(1, "Revisar la zona gris", "Lo facturado que sigue en bodega: se descuenta del físico antes de comparar.",
                                   [self.btn_zg]),
-                self._paso_cierre(2, "Mandar a reconteo lo que no cuadra", "Cada SKU-lote con diferencia vuelve a contarse por otro contador.",
-                                  [ui_boton("Reconteos", ft.Icons.REPLAY_ROUNDED, self._reconteos, "secundario")]),
+                self._paso_cierre(2, "Mandar a reconteo lo que no cuadra",
+                                  "Los SKU con diferencia contra NetSuite sobre el umbral vuelven a contarse en todas sus ubicaciones, "
+                                  "por otro contador. Lo que cuadra en cantidad (aunque cambie el lote) no se recuenta.",
+                                  [ui_boton("Reconteo por diferencia vs NetSuite", ft.Icons.REPLAY_ROUNDED,
+                                            lambda e: self._dialogo_reconteo_ns(), "secundario")]),
                 self._paso_cierre(3, "Descargar los resultados", "Excel completo para revisar y CSV de ajuste para cargar en NetSuite.",
                                   [ui_boton("Excel completo", ft.Icons.DOWNLOAD_ROUNDED, lambda e: self._excel(), "secundario"),
                                    ui_boton("CSV de ajuste NetSuite", _ic("UPLOAD_FILE_ROUNDED", "FILE_UPLOAD_ROUNDED"),
@@ -352,6 +360,9 @@ class InventarioSede:
         tarjeta_ult = juntar(self.vista_ult)[0]
         juntar(self.vista_rec)
         self._det_av = {
+            "USR": ("Por contador", _ic("GROUPS_ROUNDED", "PEOPLE_ROUNDED"),
+                    ui_tarjeta(ui_tabla(self.t_usr, 420, encabezado_fijo=True), titulo="Avance por contador",
+                               icono=_ic("GROUPS_ROUNDED", "PEOPLE_ROUNDED"))),
             "PAS": ("Por pasillo o zona", _ic("VIEW_COLUMN_OUTLINED", "GRID_VIEW_ROUNDED"), tarjetas_pas[0]),
             "ULT": ("Conteos en vivo", _ic("BOLT_ROUNDED", "TABLE_ROWS_ROUNDED"), tarjeta_ult),
             "AGR": ("Ubicaciones nuevas", _ic("ADD_LOCATION_ALT_OUTLINED", "PLACE_ROUNDED"), tarjetas_pas[1]),
@@ -360,7 +371,7 @@ class InventarioSede:
         self.panel_det_av = ft.Container()
         self.vista_av = ft.Column(juntar(self.vista_av) + [self.card_rec, self.fila_det_av, self.panel_det_av], spacing=12)
         self.vista_conc = ft.Column([self.fila_stats, self.card_conc] + juntar(self.vista_cierre), spacing=12)   # revisar, luego cerrar
-        self._ver_det_av("PAS", actualizar=False)
+        self._ver_det_av("USR", actualizar=False)
         self._ver_modo("SKU", actualizar=False)
         self.vistas = [self.vista_prep, self.vista_av, self.vista_conc]
         self.contenedor = ft.Container(content=self.vista_prep)
@@ -985,7 +996,8 @@ class InventarioSede:
             for k_, d_ in ((self.k_av_cont, self.d_av_cont), (self.k_av_rec, self.d_av_rec), (self.k_av_vac, self.d_av_vac),
                            (self.k_av_sin, self.d_av_sin)):
                 k_.value, d_.value = "—", ""
-            self.t_pas.rows, self.t_ult.rows = self._fila_vacia("Sin inventario.", 7), self._fila_vacia("", 7)
+            self.t_pas.rows, self.t_ult.rows = self._fila_vacia("Sin inventario.", 7), self._fila_vacia("", 8)
+            self.t_usr.rows = self._fila_vacia("Sin inventario.", 10)
             self.t_rec.rows = self._fila_vacia("Sin inventario.", 6)
             return
         try:
@@ -1013,10 +1025,22 @@ class InventarioSede:
         self.k_av_vac.value = _n(res.get("vacias") or 0)
         self.d_av_vac.value = "ubicaciones sin stock"
         self.k_av_sin.value = _n(res.get("sin_asignar") or 0)
-        self.d_av_sin.value = "asígnelas en 2. Asignación" if res.get("sin_asignar") else "todo asignado"
+        self.d_av_sin.value = "asígnelas en Preparación" if res.get("sin_asignar") else "todo asignado"
         self.barra_av.value = cont / tot if tot else 0
         self.lbl_hora.value = f"Actualizado {datetime.now():%H:%M:%S}"
         ritmo = {u.get("usuario"): u for u in tb.get("usuarios") or []}
+        self.t_usr.rows = []
+        for u in tb.get("usuarios") or []:
+            tot_u, cont_u = int(u.get("total") or 0), int(u.get("contadas") or 0)
+            sin = u.get("usuario") == "SIN ASIGNAR"
+            col = UI["alerta"] if sin else UI["texto"]
+            self.t_usr.rows.append(ft.DataRow(cells=[ft.DataCell(_t(v, 12, c)) for v, c in [
+                (u.get("usuario"), col), ((u.get("pasillos") or "")[:60], UI["texto_2"]), (_n(tot_u), col), (_n(cont_u), col),
+                (_n(u.get("pendientes")), col), (_pct(cont_u / tot_u if tot_u else None), UI["acento"]),
+                (_n(u.get("reconteos_pend")), UI["alerta"] if u.get("reconteos_pend") else col), (_n(u.get("vacias")), col),
+                (u.get("ritmo_hora") if u.get("ritmo_hora") is not None else "—", col), (_hora(u.get("ultimo")) or "—", col)]]))
+        if not self.t_usr.rows:
+            self.t_usr.rows = self._fila_vacia("Todavía no hay contadores asignados.", 10)
         self.t_pas.rows = []
         for p in tb.get("pasillos") or []:
             t, c = int(p.get("total") or 0), int(p.get("contadas") or 0)
@@ -1060,8 +1084,12 @@ class InventarioSede:
                    ft.DataCell(_t(c.get("ubicacion"), 12.5, peso=ft.FontWeight.W_600)), ft.DataCell(_t(c.get("usuario"), 12)),
                    ft.DataCell(_t(_n(c.get("skus")), 12)), ft.DataCell(_t(_n(c.get("unidades")), 12)),
                    ft.DataCell(_chip("VACÍA", UI["texto_3"]) if c.get("resultado") == "VACIA"
-                               else (_chip(f"Reconteo {c.get('ronda')}", UI["alerta"]) if int(c.get("ronda") or 1) > 1 else _t("")))])
-            for c in (tb.get("ultimos") or [])[:40]] or self._fila_vacia("Todavía no hay conteos.", 7)
+                               else (_chip(f"Reconteo {c.get('ronda')}", UI["alerta"]) if int(c.get("ronda") or 1) > 1 else _t(""))),
+                   ft.DataCell(ft.IconButton(_ic("REPLAY_ROUNDED", "REFRESH_ROUNDED"), icon_size=17,
+                                             tooltip=f"Mandar {c.get('ubicacion')} a reconteo",
+                                             on_click=lambda e, u=c.get("ubicacion"): self._dialogo_elegir_reconteo([u]))
+                               if self._abierto else _t(""))])
+            for c in (tb.get("ultimos") or [])[:40]] or self._fila_vacia("Todavía no hay conteos.", 8)
 
     # ------------------------------------------------------------------ ubicaciones agregadas (script 103)
     def _pintar_agregadas(self):
@@ -1243,7 +1271,8 @@ class InventarioSede:
             filas = [f for f in filas if q in f"{f.get('sku')} {f.get('descripcion') or ''}".upper()]
         hay_zg = any(f.get("zona_gris") for f in filas_all)
         cols = ["SKU", "Descripción", "Lotes" if self._modo_conc == "SKU" else "Lote", "Físico"] + (["Zona gris"] if hay_zg else []) + ["NetSuite", "Dif. NS"] + \
-               (["WMS", "Dif. WMS"] if wms else []) + (["Valor dif."] if k.get("valor_abs") is not None else []) + ["Dónde se contó", "Estado"]
+               (["WMS", "Dif. WMS"] if wms else []) + (["Valor dif."] if k.get("valor_abs") is not None else []) + ["Dónde se contó", "Estado"] + \
+               ([""] if self._modo_conc == "SKU" else [])
         num = {i for i, n in enumerate(cols) if n in ("Físico", "Zona gris", "NetSuite", "Dif. NS", "WMS", "Dif. WMS", "Valor dif.")}
         self.t_conc = self._tabla(cols, num)
         filas_ui = []
@@ -1264,6 +1293,11 @@ class InventarioSede:
             if wms and f.get("clasificacion_wms") not in (None, "OK") and est in ("OK", "OK CON ZONA GRIS"):
                 est = f"{f.get('clasificacion_wms')} (WMS)"
             celdas.append(_chip(est, COLOR_CLASIF.get(str(est).replace(" (WMS)", ""), UI["texto_2"])))
+            if self._modo_conc == "SKU":
+                celdas.append(ft.IconButton(_ic("REPLAY_ROUNDED", "REFRESH_ROUNDED"), icon_size=17,
+                                            tooltip=f"Recontar {f.get('sku')} en todas sus ubicaciones",
+                                            on_click=lambda e, x=f.get("sku"): self._dialogo_reconteo_ns([x]))
+                              if f.get("dif") and self._abierto else _t(""))
             filas_ui.append(ft.DataRow(cells=[ft.DataCell(x) for x in celdas]))
         self.t_conc.rows = filas_ui or self._fila_vacia("Sin filas para este filtro." if filas_all else "Aún no hay datos para conciliar.", len(cols))
         self.cont_conc.content = ui_tabla(self.t_conc, 520, encabezado_fijo=True)
@@ -1291,6 +1325,172 @@ class InventarioSede:
             self.refrescar()
         self._confirmar("Generar reconteos", "Cada SKU con diferencia se vuelve a contar en todas las ubicaciones donde se encontró, "
                         "por un contador distinto. Vale el último conteo de cada ubicación.", hacer, "Generar")
+
+    MOTIVOS_RECONTEO = ["Diferencia vs NetSuite", "Conteo dudoso", "Producto o lote mal identificado",
+                        "Ubicación desordenada / mezclada", "Pedido del supervisor"]
+
+    def _falta_126(self, ex):
+        m = _error(ex)
+        return ("Falta ejecutar 126_inventario_sede_reconteo_supervisor.sql en Supabase."
+                if ("inv_mandar_reconteo" in m or "inv_reconteo_por_sku" in m or "inv_ubicaciones_estado" in m) else m)
+
+    def _dialogo_elegir_reconteo(self, preseleccion=None):
+        """Marcar con un clic las ubicaciones ya contadas que vuelven a contarse (igual que el inventario de Santiago)."""
+        if not self._inv or not self._abierto:
+            self._notificar("El inventario no está en conteo.", "#D97706")
+            return
+        try:
+            ubics = [u for u in (self._rpc("inv_ubicaciones_estado", {"p_inv": self._inv}) or []) if u.get("estado") == "CONTADA"]
+        except Exception as ex:
+            self._notificar(self._falta_126(ex), "#B91C1C")
+            return
+        self._cargar_usuarios()
+        sel = set(x for x in (preseleccion or []) if x)
+        txt_q = self._campo("Buscar (ej. P-01)", "", 190)
+        dd_pas = self._dd("Pasillo / zona", 150)
+        dd_pas.options = [ft.DropdownOption(key="", text="Todos")] + \
+            [ft.DropdownOption(key=p, text=p) for p in sorted({str(u.get("pasillo") or "") for u in ubics if u.get("pasillo")})]
+        dd_pas.value = ""
+        lista = ft.Column(spacing=0, scroll=ft.ScrollMode.AUTO, height=300)
+        lbl_sel = _t("", 12.5, peso=ft.FontWeight.W_700)
+        dd_usr = self._dd("Asignar a (opcional)", 240)
+        dd_usr.options = [ft.DropdownOption(key="", text="Sin asignar (elegir después)")] + \
+            [ft.DropdownOption(key=str(u["usuario"]).upper(), text=str(u["usuario"])) for u in self.usuarios]
+        dd_usr.value = ""
+        dd_mot = self._dd("Motivo", 250)
+        dd_mot.options = [ft.DropdownOption(key=m, text=m) for m in self.MOTIVOS_RECONTEO]
+        dd_mot.value = "Pedido del supervisor" if preseleccion else self.MOTIVOS_RECONTEO[0]
+
+        def visibles():
+            q = str(txt_q.value or "").strip().upper()
+            return [u for u in ubics if (not q or q in str(u.get("ubicacion") or "").upper())
+                    and (not dd_pas.value or u.get("pasillo") == dd_pas.value)]
+
+        def contar():
+            lbl_sel.value = f"{len(sel)} ubicación(es) marcada(s)"
+            self._update()
+
+        def pintar(e=None):
+            vis = visibles()
+            lista.controls = [ft.Checkbox(
+                value=u["ubicacion"] in sel,
+                label=(f"{u['ubicacion']}  ·  {str(u.get('tipo') or '').title()}  ·  "
+                       f"{'vacía' if u.get('resultado') == 'VACIA' else _n(u.get('unidades')) + ' UN'}  ·  {u.get('contado_por') or ''}"),
+                label_style=ft.TextStyle(size=12.5, color=UI["texto"]),
+                on_change=lambda ev, x=u["ubicacion"]: (sel.add(x) if ev.control.value else sel.discard(x), contar()))
+                for u in vis[:400]] or [_t("No hay ubicaciones contadas con este filtro.", 12, UI["texto_2"])]
+            if len(vis) > 400:
+                lista.controls.append(_t(f"Mostrando 400 de {len(vis)}: filtre por pasillo o búsqueda.", 11, UI["texto_2"]))
+            contar()
+
+        def marcar(valor):
+            for u in visibles()[:400]:
+                (sel.add if valor else sel.discard)(u["ubicacion"])
+            pintar()
+
+        txt_q.on_change = pintar
+        dd_pas.on_change = pintar
+        dd_pas.on_select = pintar
+
+        def enviar(e=None):
+            if not sel:
+                self._notificar("Marque al menos una ubicación.", "#D97706")
+                return
+            try:
+                r = self._rpc("inv_mandar_reconteo", {"p_inv": self._inv, "p_ubicaciones": sorted(sel),
+                                                      "p_asignado": dd_usr.value or None, "p_motivo": dd_mot.value,
+                                                      "p_usuario": self._usuario()}) or {}
+            except Exception as ex:
+                self._notificar(f"No se mandó a reconteo: {self._falta_126(ex)}", "#B91C1C")
+                return
+            self._cerrar_dialogo()
+            om = r.get("omitidas") or []
+            texto = f"{_n(r.get('reconteos'))} ubicación(es) a reconteo"
+            texto += (f", asignadas a {dd_usr.value}." if dd_usr.value else ": asígnelas en Reconteos.")
+            if om:
+                texto += " No se mandaron: " + "; ".join(f"{o.get('ubicacion')} ({o.get('motivo')})" for o in om[:4])
+            self._notificar(texto, "#D97706" if om else "#047857")
+            self.refrescar()
+
+        self._dialogo("Elegir ubicaciones para reconteo", ft.Column([
+            ft.Row([txt_q, dd_pas], spacing=8, wrap=True),
+            ft.Row([ui_boton("Marcar visibles", ft.Icons.CHECK_BOX_OUTLINED, lambda e: marcar(True), "texto"),
+                    ui_boton("Desmarcar", ft.Icons.CHECK_BOX_OUTLINE_BLANK_ROUNDED, lambda e: marcar(False), "texto"),
+                    lbl_sel], spacing=6, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            ft.Container(content=lista, border=ft.Border.all(1, UI["borde"]), border_radius=8, padding=6),
+            ft.Row([dd_usr, dd_mot], spacing=8, wrap=True),
+            _t("Cada ubicación vuelve a contarse a ciegas, por un contador distinto al que ya la contó.", 11, UI["texto_2"]),
+        ], spacing=10, tight=True), [ui_boton("Cancelar", None, self._cerrar_dialogo, "texto"),
+                                     ui_boton("Mandar a reconteo", _ic("REPLAY_ROUNDED", "REFRESH_ROUNDED"), enviar)], 620)
+        pintar()
+
+    def _dialogo_reconteo_ns(self, skus=None):
+        """Reconteo dirigido por NetSuite: todas las ubicaciones de los SKU cuya diferencia supera el umbral."""
+        if not self._inv or not self._abierto:
+            self._notificar("El inventario no está en conteo.", "#D97706")
+            return
+        c = self.conciliacion or {}
+        grupos = [g for g in self._por_sku(c.get("filas") or [], bool(c.get("tiene_wms"))) if g.get("dif")]
+        fijo = skus is not None
+        txt_un, txt_val = self._campo("Diferencia mayor a (UN)", "12", 190), self._campo("o valor mayor a ($)", "50000", 190)
+        lbl, lbl_det = _t("", 12.5), _t("", 11.5, UI["texto_2"])
+        elegidos = {"skus": []}
+
+        def calcular(e=None):
+            if fijo:
+                sel = list(skus)
+            else:
+                try:
+                    un, val = abs(float(txt_un.value or 0)), abs(float(txt_val.value or 0))
+                except ValueError:
+                    lbl.value = "Los umbrales deben ser números."
+                    self._update()
+                    return
+                sel = [g["sku"] for g in grupos if abs(g["dif"]) > un or (val > 0 and abs(g.get("valor_dif") or 0) > val)]
+            elegidos["skus"] = sel
+            if not sel:
+                lbl.value, lbl_det.value = "Ningún SKU supera el umbral.", ""
+                self._update()
+                return
+            try:
+                r = self._rpc("inv_reconteo_por_sku", {"p_inv": self._inv, "p_skus": sel, "p_motivo": None,
+                                                       "p_usuario": self._usuario(), "p_simular": True}) or {}
+            except Exception as ex:
+                lbl.value = self._falta_126(ex)
+                self._update()
+                return
+            lbl.value = f"{_n(len(sel))} SKU · {_n(r.get('ubicaciones'))} ubicaciones contadas van a reconteo."
+            lbl_det.value = ", ".join(sel[:15]) + (" …" if len(sel) > 15 else "")
+            self._update()
+
+        def enviar(e=None):
+            if not elegidos["skus"]:
+                calcular()
+                return
+            try:
+                r = self._rpc("inv_reconteo_por_sku", {
+                    "p_inv": self._inv, "p_skus": elegidos["skus"], "p_usuario": self._usuario(), "p_simular": False,
+                    "p_motivo": "Diferencia vs NetSuite" + ("" if fijo else f" > {txt_un.value} UN o ${txt_val.value}")}) or {}
+            except Exception as ex:
+                self._notificar(f"No se mandó a reconteo: {self._falta_126(ex)}", "#B91C1C")
+                return
+            self._cerrar_dialogo()
+            self._notificar(f"{_n(r.get('ubicaciones'))} ubicaciones a reconteo ({_n(r.get('skus'))} SKU). "
+                            "Asígnelas en Avance › Reconteos.", "#047857")
+            self.refrescar()
+
+        txt_un.on_change = calcular
+        txt_val.on_change = calcular
+        contenido = [_t("Cada ubicación donde se contó esos SKU vuelve a contarse a ciegas, por otro contador. "
+                        "Los SKU que cuadran en cantidad (aunque cambie el lote) no se recuentan.", 12, UI["texto_2"])]
+        if not fijo:
+            contenido.append(ft.Row([txt_un, txt_val], spacing=10, wrap=True))
+        contenido += [lbl, lbl_det]
+        self._dialogo("Reconteo por diferencia vs NetSuite" if not fijo else f"Recontar {skus[0]}",
+                      ft.Column(contenido, spacing=12, tight=True),
+                      [ui_boton("Cancelar", None, self._cerrar_dialogo, "texto"),
+                       ui_boton("Mandar a reconteo", _ic("REPLAY_ROUNDED", "REFRESH_ROUNDED"), enviar)], 520)
+        calcular()
 
     def _cerrar(self, e=None):
         chk = ft.Checkbox(value=True, label_style=ft.TextStyle(size=12, color=UI["texto"]),

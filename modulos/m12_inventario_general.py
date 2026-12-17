@@ -250,6 +250,9 @@ class InventarioGeneralModulo:
         self.t_conc_sku = tabla(["SKU", "Descripción", "Lotes", "Físico", "WMS", "NetSuite", "Dif. WMS", "Dif. NetSuite",
                                  "Valor dif. NS", "Clasificación", ""], numericas=(2, 3, 4, 5, 6, 7, 8))
         self._skus_conc = []
+        self.txt_buscar_conc = ft.TextField(label="Buscar", hint_text="SKU o descripción", dense=True, width=240, bgcolor=UI["input"],
+                                            border_color=UI["borde"], text_style=ft.TextStyle(size=12, color=UI["texto"]),
+                                            prefix_icon=ft.Icons.SEARCH_ROUNDED, on_change=lambda e: self._pintar_conciliacion())
         self.t_conc = tabla(["SKU", "Descripción", "Lote", "Físico", "WMS", "NetSuite", "Dif. WMS", "Dif. NetSuite",
                              "Valor dif. NS", "Clasificación"], numericas=(3, 4, 5, 6, 7, 8))
         self.t_ubic_dif = tabla(["Ubicación", "Tipo", "ID conteo final", "Rondas", "Sistema UN", "Físico UN", "Dif."],
@@ -376,8 +379,9 @@ class InventarioGeneralModulo:
             ], spacing=10), titulo="Cierre", icono=_ic("TASK_ALT_ROUNDED", "DONE_ALL_ROUNDED"),
                 subtitulo="1) Todas las ubicaciones cerradas · 2) Aplicar ajustes al WMS · 3) Cargar el CSV en NetSuite · 4) Cerrar"),
             ui_tarjeta(ft.Column([self.fila_det_conc,
-                                  ft.Row([self.dd_filtro_conc, ft.Text("Físico vs WMS vs NetSuite", size=11, color=UI["texto_2"])],
-                                         spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                                  ft.Row([self.dd_filtro_conc, self.txt_buscar_conc,
+                                          ft.Text("Físico vs WMS vs NetSuite", size=11, color=UI["texto_2"])],
+                                         spacing=12, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
                                   self.panel_det_conc], spacing=12), titulo="Diferencias",
                        icono=_ic("COMPARE_ARROWS_ROUNDED", "COMPARE_ROUNDED")),
         ], spacing=12)
@@ -1383,6 +1387,9 @@ class InventarioGeneralModulo:
             skus_f = [g for g in skus if g["clasificacion"] == filtro]
         else:
             skus_f = skus
+        q = str(self.txt_buscar_conc.value or "").strip().upper()
+        if q:
+            skus_f = [g for g in skus_f if q in f"{g['sku']} {g.get('descripcion') or ''}".upper()]
         self.t_conc_sku.rows = [ft.DataRow(cells=[ft.DataCell(ft.Text(str(v), size=12, color=col)) for v, col in [
             (g["sku"], UI["texto"]), ((g.get("descripcion") or "")[:40], UI["texto_2"]),
             (f"{g['lotes']}" + (f" ({g['lotes_con_dif']} con dif.)" if g["lotes_con_dif"] else ""), UI["texto_2"]),
@@ -1407,6 +1414,8 @@ class InventarioGeneralModulo:
             filas = [f for f in filas if lotes_de.get(f.get("sku")) == "CUADRA, CAMBIA EL LOTE"]
         elif filtro != "TODO":
             filas = [f for f in filas if f.get("clasificacion") == filtro]
+        if q:
+            filas = [f for f in filas if q in f"{f.get('sku')} {f.get('descripcion') or ''}".upper()]
         self.t_conc.rows = []
         for f in filas[:1500]:
             dw, dn = f.get("dif_wms") or 0, f.get("dif_ns")
