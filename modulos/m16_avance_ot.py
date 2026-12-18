@@ -118,10 +118,17 @@ CLAVES_UN = {"cantidad", "unidades", "un", "cant", "qty", "cantidad un", "unidad
 CLAVES_CJ = {"cajas", "cj", "cantidad cajas", "cajas cj", "n cajas"}
 
 
-def leer_excel_adicional(ruta: str):
+def sku_excel(texto) -> str:
+    """SKU del Excel de abastecimiento: "USA603 FC" o "LKD650 FC (PO184)" → USA603 / LKD650 (primera palabra)."""
+    t = str(texto or "").strip().upper()
+    return t.split()[0] if t else t
+
+
+def leer_excel_adicional(ruta: str, destino: str = "CCP"):
     """Devuelve (lineas, en_cajas, hoja). lineas: [{sku, cantidad, descripcion}] con SKU repetidos sumados.
-    Formatos: el mismo Excel de traslado (hoja "Traslado", columna "SCL a CCP (Un)") o cualquier hoja con
-    columnas SKU/Artículo y Cantidad/Unidades (o Cajas)."""
+    Formatos: el Excel de abastecimiento (columna "SCL a CCP (Un)", o "SCL a ZCO (Un)" si la OT es de Temuco)
+    o cualquier hoja con columnas SKU/Artículo y Cantidad/Unidades (o Cajas)."""
+    col_destino = "scl a zco" if destino == "ZCO" else "scl a ccp"
     if ruta.lower().endswith(".csv"):
         hojas = {"CSV": pd.read_csv(ruta, header=None, dtype=str)}
     else:
@@ -134,7 +141,9 @@ def leer_excel_adicional(ruta: str):
             col_sku = next((i for i, c in enumerate(enc) if c in CLAVES_SKU), None)
             if col_sku is None:
                 continue
-            col_un = next((i for i, c in enumerate(enc) if "scl a ccp" in c), None)
+            col_un = next((i for i, c in enumerate(enc) if c == col_destino + " (un)"), None)
+            if col_un is None and any(c.startswith("scl a ") for c in enc):
+                continue  # columnas en pallets (hoja "Total pallets") o de otro destino: no sirven
             if col_un is None:
                 col_un = next((i for i, c in enumerate(enc) if c in CLAVES_UN), None)
             col_cj = next((i for i, c in enumerate(enc) if c in CLAVES_CJ), None) if col_un is None else None
@@ -147,6 +156,7 @@ def leer_excel_adicional(ruta: str):
                 sku = str(fila.iloc[col_sku] if not pd.isna(fila.iloc[col_sku]) else "").strip().upper()
                 if not sku or sku == "NAN" or "TOTAL" in sku:
                     continue
+                sku = sku_excel(sku)
                 try:
                     cant = float(str(fila.iloc[col_cant]).replace(",", ".")) if not pd.isna(fila.iloc[col_cant]) else 0
                 except (TypeError, ValueError):
@@ -160,7 +170,7 @@ def leer_excel_adicional(ruta: str):
                 x["cantidad"] += int(round(cant))
             if por_sku:
                 return list(por_sku.values()), col_un is None, str(hoja)
-    raise ValueError("no encontré columnas de SKU (o Artículo) y Cantidad, Unidades, \"SCL a CCP (Un)\" o Cajas con valores mayores que cero")
+    raise ValueError("no encontré columnas de SKU (o Artículo) y Cantidad, Unidades, \"SCL a CCP (Un)\", \"SCL a ZCO (Un)\" o Cajas con valores mayores que cero")
 
 
 class AvanceOtPanel:
@@ -975,7 +985,8 @@ class AvanceOtPanel:
     def _previsualizar(self, ruta: str):
         ot = (self.data or {}).get("ot") or {}
         try:
-            lineas, en_cajas, hoja = leer_excel_adicional(ruta)
+            destino = "ZCO" if str(ot.get("numero") or "").upper().startswith("OT-ZCO-") else "CCP"
+            lineas, en_cajas, hoja = leer_excel_adicional(ruta, destino)
         except Exception as ex:
             self._notificar(f"No se pudo leer el Excel: {ex}", "#B91C1C")
             return

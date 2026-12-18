@@ -429,13 +429,24 @@ class InventarioGeneralModulo:
             actions=[ui_boton("Cancelar", None, self._cerrar_dialogo, "texto"), ui_boton(etiqueta, None, ok, tipo)],
             actions_alignment=ft.MainAxisAlignment.END))
 
+    # Orden fijo para paginar: sin él, Postgres puede devolver las páginas en distinto orden y
+    # algunas filas salen repetidas y otras no salen (pasó en la foto de NetSuite del INV-2026-08).
+    _ORDEN_PAGINAS = {
+        "wms_invgen_foto_ns": ("id",), "wms_invgen_foto_wms": ("id",), "wms_invgen_tareas": ("id",),
+        "wms_invgen_conteos": ("id",), "wms_invgen_ubicaciones": ("ubicacion",),
+        "maestra_sku": ("sku", "codigo_barras", "unidad_medida"), "wms_usuarios": ("usuario",),
+        "bodega_inventario_ubicacion": ("id",), "bodega_ubicaciones": ("codigo_ubicacion",),
+    }
+
     def _todo(self, tabla, columnas="*", **filtros):
-        """Lee una tabla completa paginando de a 1000 filas (límite de Supabase)."""
+        """Lee una tabla completa paginando de a 1000 filas (límite de Supabase), con orden fijo."""
         filas, desde = [], 0
         while True:
             q = supabase.table(tabla).select(columnas)
             for k, v in filtros.items():
                 q = q.eq(k, v)
+            for col in self._ORDEN_PAGINAS.get(tabla, ()):
+                q = q.order(col)
             lote = list(q.range(desde, desde + 999).execute().data or [])
             filas.extend(lote)
             if len(lote) < 1000:
@@ -2064,7 +2075,10 @@ class InventarioGeneralModulo:
                     "Valor": (float(f.get("cantidad") or 0) * float(f.get("costo_unit"))) if f.get("costo_unit") is not None else None}
                     for f in sorted(filas, key=lambda x: (x.get("ubicacion_ns") or "", x.get("sku") or "", x.get("lote") or ""))])
                 col_cant = "Cantidad"
-                base = det[det["De esta bodega"] == "Sí"] if not det.empty else det
+                # Solo las ubicaciones NetSuite de la bodega del inventario (el resto de bodegas no va en el Excel)
+                if not det.empty:
+                    det = det[det["De esta bodega"] == "Sí"].drop(columns=["De esta bodega"])
+                base = det
 
             if base.empty:
                 por_sku = pd.DataFrame()
@@ -2147,6 +2161,9 @@ class InventarioGeneralModulo:
                                  evento_id=self._ev_id)
             foto_wms = self._todo("wms_invgen_foto_wms", "ubicacion,lpn,sku,lote,vencimiento,cajas,unidades", evento_id=self._ev_id)
             foto_ns = self._todo("wms_invgen_foto_ns", "ubicacion_ns,sku,lote,vencimiento,cantidad,costo_unit", evento_id=self._ev_id)
+            _de_bod = {str(x).strip().upper() for x in (ev.get("ns_ubicaciones") or [])}
+            if _de_bod:  # solo las ubicaciones NetSuite de esta bodega
+                foto_ns = [f for f in foto_ns if str(f.get("ubicacion_ns") or "").strip().upper() in _de_bod]
             ubic = self._todo("wms_invgen_ubicaciones", "ubicacion,tipo,pasillo,estado,tarea_final", evento_id=self._ev_id)
             c = self.conciliacion or {}
             k, ks, res = c.get("kpi") or {}, c.get("kpi_sku") or {}, tb.get("resumen") or {}
