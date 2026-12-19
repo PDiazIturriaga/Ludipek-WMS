@@ -409,7 +409,15 @@ class InventarioGeneralModulo:
         return str(getattr(self.page, "usuario_actual", None) or "PC")
 
     def _rpc(self, nombre, params):
-        return supabase.rpc(nombre, params).execute().data
+        # Hasta 2 reintentos si la conexión falló antes de llegar a Supabase (Errno 11 y similares)
+        for intento in range(3):
+            try:
+                return supabase.rpc(nombre, params).execute().data
+            except Exception as ex:
+                if intento < 2 and es_error_transitorio(ex):
+                    time.sleep(0.5 * (intento + 1))
+                    continue
+                raise
 
     def _notificar(self, texto, color="#0284C7"):
         notificar_global(self.page, texto, color)
@@ -454,7 +462,15 @@ class InventarioGeneralModulo:
                 q = q.eq(k, v)
             for col in self._ORDEN_PAGINAS.get(tabla, ()):
                 q = q.order(col)
-            lote = list(q.range(desde, desde + 999).execute().data or [])
+            for intento in range(3):
+                try:
+                    lote = list(q.range(desde, desde + 999).execute().data or [])
+                    break
+                except Exception as ex:
+                    if intento < 2 and es_error_transitorio(ex):
+                        time.sleep(0.5 * (intento + 1))
+                        continue
+                    raise
             filas.extend(lote)
             if len(lote) < 1000:
                 return filas
@@ -519,10 +535,12 @@ class InventarioGeneralModulo:
                     if self._grupo != 1 or self.contenedor.content is not self.vista_vivo:
                         continue
                     try:
-                        self._cargar_tablero()
-                        self._update()
-                    except Exception:
-                        pass
+                        self._cargar_tablero(silencioso=True)
+                        self.page.update()
+                    except Exception as ex:
+                        if es_sesion_cerrada(ex):      # se cerró la pestaña: este hilo termina
+                            self._vivo = False
+                            break
             self._hilo = threading.Thread(target=bucle, daemon=True)
             self._hilo.start()
 
@@ -902,14 +920,21 @@ class InventarioGeneralModulo:
     # ==================================================================
     # 2. avance en vivo
     # ==================================================================
-    def _cargar_tablero(self):
+    def _cargar_tablero(self, silencioso: bool = False):
+        """silencioso: la actualización automática cada 10 s no avisa una falla de conexión pasajera
+        (lo intenta de nuevo en la vuelta siguiente); solo avisa si falla 3 veces seguidas."""
         if not self._ev_id:
             self.tablero = {}
         else:
             try:
                 self.tablero = dict(self._rpc("wms_invgen_tablero", {"p_evento": self._ev_id}) or {})
+                self._fallas_vivo = 0
             except Exception as ex:
-                self._notificar(f"No se pudo leer el avance: {_error(ex)}", "#B91C1C")
+                if es_sesion_cerrada(ex):
+                    raise
+                self._fallas_vivo = getattr(self, "_fallas_vivo", 0) + 1
+                if not silencioso or self._fallas_vivo == 3:
+                    self._notificar(f"No se pudo leer el avance: {_error(ex)}", "#B91C1C")
                 return
         tb = self.tablero
         res = tb.get("resumen") or {}

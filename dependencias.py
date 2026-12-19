@@ -1633,8 +1633,25 @@ def barra_apilada_turno(sector: str, manana_un: int, tarde_un: int, max_total: i
 _COLORES_ERROR = {"#B91C1C", "#DC2626", "#991B1B", "#EF4444", "#7F1D1D", "RED"}
 
 
+def es_sesion_cerrada(ex) -> bool:
+    """La pestaña del navegador ya se cerró o se recargó: no hay pantalla a la que avisar."""
+    return "destroyed session" in str(ex or "").lower()
+
+
+def es_error_transitorio(ex) -> bool:
+    """Fallas de conexión de un instante (el pedido no alcanzó a llegar a Supabase): se puede reintentar.
+    'Errno 11 Resource temporarily unavailable' aparece cuando varias consultas salen al mismo tiempo."""
+    t = str(ex or "").lower()
+    return any(k in t for k in ("errno 11", "resource temporarily unavailable", "connecterror", "connection refused",
+                                "server disconnected without sending", "temporary failure in name resolution"))
+
+
 def notificar_global(page, texto: str, color: str = "#1E3A8A"):
     import flet as ft
+    # Aviso de una pestaña que ya se cerró (hilo de "en vivo" que siguió andando): no hay a quién mostrarlo
+    # y no es una falla del sistema, así que tampoco va al registro de errores.
+    if es_sesion_cerrada(texto):
+        return
     # Los avisos en rojo son fallas: quedan también en el registro central (módulo Desarrollador)
     if str(color or "").upper() in _COLORES_ERROR:
         registrar_error_pc(CONTEXTO_ERRORES_PC.get("modulo") or "PC", str(texto or ""))
@@ -1647,13 +1664,17 @@ def notificar_global(page, texto: str, color: str = "#1E3A8A"):
             pass
         texto = "Su sesión del PC venció o fue cerrada. Vuelva a ingresar con su usuario y contraseña."
         color = "#B45309"
-    page.show_dialog(
-        ft.SnackBar(
-            content=ft.Text(texto, color=ft.Colors.WHITE, weight=ft.FontWeight.W_600, size=12),
-            bgcolor=color,
+    try:
+        page.show_dialog(
+            ft.SnackBar(
+                content=ft.Text(texto, color=ft.Colors.WHITE, weight=ft.FontWeight.W_600, size=12),
+                bgcolor=color,
+            )
         )
-    )
-    page.update()
+        page.update()
+    except Exception as ex:
+        if not es_sesion_cerrada(ex):
+            raise
 
 
 def mostrar_aviso_ingreso_modal_global(page, lpn_str: str, sku_str: str, unid_str: str, lote_str: str, qa_str: str):
@@ -1952,15 +1973,38 @@ def ui_menu(texto: str, icono, items: list, tooltip: str = None):
     )
 
 
+def pantalla_baja(page) -> bool:
+    """Notebook o pantalla con zoom (poca altura útil): el PC se muestra en modo compacto."""
+    try:
+        return float(page.height or 900) < 820 or float(page.width or 1400) < 1300
+    except Exception:
+        return False
+
+
+def _ui_compacta() -> bool:
+    """Modo compacto de la pantalla que se está armando (cada usuario conectado tiene el suyo)."""
+    try:
+        return bool(getattr(ft.context.page, "_ui_compacta", False))
+    except Exception:
+        return False
+
+
+def _info_tooltip(texto: str):
+    return ft.Icon(ft.Icons.INFO_OUTLINE_ROUNDED, size=15, color=UI["texto_3"], tooltip=texto)
+
+
 def ui_encabezado(titulo: str, subtitulo: str = None, icono=None, acciones: list = None):
-    """Encabezado de pantalla: título a la izquierda, acciones a la derecha (bajan de línea si no caben)."""
+    """Encabezado de pantalla: título a la izquierda, acciones a la derecha (bajan de línea si no caben).
+    En pantalla baja (notebook) la explicación pasa a un ícono (i) con la explicación al pasar el mouse."""
+    comp = _ui_compacta()
     bloque_titulo = ft.Row([
-        *([ft.Icon(icono, size=24, color=UI["acento"])] if icono else []),
+        *([ft.Icon(icono, size=20 if comp else 24, color=UI["acento"])] if icono else []),
         ft.Column([
-            ft.Text(titulo, size=18, weight=ft.FontWeight.W_700, color=UI["texto"]),
-            *([ft.Text(subtitulo, size=12, color=UI["texto_2"])] if subtitulo else []),
+            ft.Text(titulo, size=16 if comp else 18, weight=ft.FontWeight.W_700, color=UI["texto"]),
+            *([ft.Text(subtitulo, size=12, color=UI["texto_2"])] if subtitulo and not comp else []),
         ], spacing=1, tight=True),
-    ], spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+        *([_info_tooltip(subtitulo)] if subtitulo and comp else []),
+    ], spacing=8 if comp else 10, vertical_alignment=ft.CrossAxisAlignment.CENTER)
     return ft.Row(
         [bloque_titulo, ft.Row(acciones or [], spacing=8, wrap=True, run_spacing=8)],
         alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
@@ -1973,6 +2017,7 @@ def ui_encabezado(titulo: str, subtitulo: str = None, icono=None, acciones: list
 def ui_tarjeta(contenido, titulo: str = None, subtitulo: str = None, acciones: list = None, icono=None,
                padding: int = 16, expand=None, col=None):
     """Tarjeta estándar. 'col' permite usarla dentro de ft.ResponsiveRow."""
+    comp = _ui_compacta()
     partes = []
     if titulo:
         partes.append(ft.Row([
@@ -1980,15 +2025,16 @@ def ui_tarjeta(contenido, titulo: str = None, subtitulo: str = None, acciones: l
                 *([ft.Icon(icono, size=18, color=UI["acento"])] if icono else []),
                 ft.Column([
                     ft.Text(titulo, size=14, weight=ft.FontWeight.W_600, color=UI["texto"]),
-                    *([ft.Text(subtitulo, size=11, color=UI["texto_2"])] if subtitulo else []),
+                    *([ft.Text(subtitulo, size=11, color=UI["texto_2"])] if subtitulo and not comp else []),
                 ], spacing=1, tight=True),
+                *([_info_tooltip(subtitulo)] if subtitulo and comp else []),
             ], spacing=8),
             ft.Row(acciones or [], spacing=8, wrap=True, run_spacing=8),
         ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN, wrap=True, run_spacing=8))
     partes.append(contenido)
     return ft.Container(
-        content=ft.Column(partes, spacing=12, tight=True),
-        padding=padding,
+        content=ft.Column(partes, spacing=8 if comp else 12, tight=True),
+        padding=min(padding, 10) if comp else padding,
         bgcolor=UI["card"],
         border_radius=10,
         border=ft.Border.all(1, UI["borde"]),

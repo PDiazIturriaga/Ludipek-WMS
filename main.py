@@ -1267,6 +1267,8 @@ def main(page: ft.Page):
         page.update()
 
     def iniciar_torre_de_control():
+        # Notebook / pantalla con zoom: encabezados y tarjetas en modo compacto (se decide al entrar)
+        page._ui_compacta = pantalla_baja(page)
         tarjetas_adaptables = []
         kpis_adaptables = []
         indice_modulo_activo = -1
@@ -1760,16 +1762,32 @@ def main(page: ft.Page):
         lbl_modulo_titulo = ft.Text("", size=16, weight=ft.FontWeight.W_700, color="#F1F5F9")
         lbl_modulo_desc = ft.Text("", size=11.5, color="#94A3B8")
         fila_tabs_sub = ft.Row(spacing=2, scroll=ft.ScrollMode.AUTO)
+        fila_titulo_modulo = ft.Row([cont_ico_modulo, ft.Column([lbl_modulo_titulo, lbl_modulo_desc], spacing=0, tight=True)],
+                                    spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER)
         barra_modulo = ft.Container(
             bgcolor="#202728",
             border=ft.Border(bottom=ft.BorderSide(1, "#334044")),
             padding=ft.Padding.only(left=18, right=12, top=12),
-            content=ft.Column([
-                ft.Row([cont_ico_modulo, ft.Column([lbl_modulo_titulo, lbl_modulo_desc], spacing=0, tight=True)],
-                       spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER),
-                fila_tabs_sub,
-            ], spacing=8, tight=True),
+            content=ft.Column([fila_titulo_modulo, fila_tabs_sub], spacing=8, tight=True),
         )
+
+        def armar_barra_modulo(con_tabs: bool):
+            """Pantalla baja (notebook): nombre del módulo y pestañas en UNA sola fila, sin la descripción.
+            Pantalla normal: como siempre (nombre + descripción arriba, pestañas abajo)."""
+            comp = bool(getattr(page, "_ui_compacta", False))
+            lbl_modulo_desc.visible = not comp
+            cont_ico_modulo.width = cont_ico_modulo.height = 28 if comp else 36
+            lbl_modulo_titulo.size = 15 if comp else 16
+            if comp:
+                barra_modulo.padding = ft.Padding.only(left=14, right=8, top=4 if con_tabs else 6, bottom=0 if con_tabs else 6)
+                barra_modulo.content = ft.Row(
+                    [fila_titulo_modulo,
+                     *([ft.Container(width=1, height=22, bgcolor="#334044", margin=ft.Margin.only(left=6, right=4)),
+                        ft.Container(content=fila_tabs_sub, expand=True)] if con_tabs else [])],
+                    spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+            else:
+                barra_modulo.padding = ft.Padding.only(left=18, right=12, top=12, bottom=0 if con_tabs else 12)
+                barra_modulo.content = ft.Column([fila_titulo_modulo, fila_tabs_sub], spacing=8, tight=True)
 
         def ir_submodulo(m: int, s: int):
             nonlocal indice_submodulo_activo
@@ -1800,10 +1818,11 @@ def main(page: ft.Page):
             lbl_modulo_desc.value = descripcion_modulo(idx_mod)
             subs = vistas_mapa[idx_mod][5]
             tabs = []
+            comp = bool(getattr(page, "_ui_compacta", False))
             for s_idx, (txt_sub, ico_sub) in enumerate(subs):
                 activo = s_idx == sub_activo
                 tabs.append(ft.Container(
-                    padding=ft.Padding.only(left=14, right=14, top=8, bottom=9),
+                    padding=ft.Padding.only(left=10, right=10, top=8, bottom=8) if comp else ft.Padding.only(left=14, right=14, top=8, bottom=9),
                     border=ft.Border(bottom=ft.BorderSide(2.5, "#38BDF8" if activo else "transparent")),
                     ink=True, tooltip=texto_sub(txt_sub),
                     on_click=lambda e, m=idx_mod, s=s_idx: ir_submodulo(m, s),
@@ -1815,7 +1834,7 @@ def main(page: ft.Page):
                 ))
             fila_tabs_sub.controls = tabs
             fila_tabs_sub.visible = len(subs) > 1
-            barra_modulo.padding = ft.Padding.only(left=18, right=12, top=12, bottom=0 if len(subs) > 1 else 12)
+            armar_barra_modulo(len(subs) > 1)
 
         # Código de permiso de cada módulo. El orden DEBE coincidir con vistas_mapa (7 = Ruteo, 8 = Etiquetas).
         codigos_mod = [
@@ -2699,6 +2718,9 @@ def main(page: ft.Page):
 
         menu_sup = MenuSuperior(page, grupos_menu, al_ir=lambda i, s: activar_modulo_principal(i, s),
                                 al_inicio=volver_al_home)
+        # La bodega ya se ve en el selector de la derecha: en pantalla baja no se repite bajo el logo
+        lbl_bodega_marca = ft.Text(NOMBRE_BODEGA.get(getattr(page, "bodega_actual", ""), "Torre de control"),
+                                   color="#94A3B8", size=11)
 
         encabezado = ft.Container(
             bgcolor=COLOR_HEADER,
@@ -2719,8 +2741,7 @@ def main(page: ft.Page):
                                         ), ft.Container(width=4)] if os.path.exists(os.path.join("assets", "logo.png")) else []),
                                         ft.Column([
                                             ft.Text("LUDIPEK WMS", color=ft.Colors.WHITE, size=15, weight=ft.FontWeight.W_900),
-                                            ft.Text(NOMBRE_BODEGA.get(getattr(page, "bodega_actual", ""), "Torre de control"),
-                                                    color="#94A3B8", size=11),
+                                            lbl_bodega_marca,
                                         ], spacing=0, tight=True),
                                     ],
                                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -2748,6 +2769,13 @@ def main(page: ft.Page):
 
         def adaptar_resolucion_automatica(e=None):
             perfil = perfil_ui()
+            comp = pantalla_baja(page)
+            if comp != bool(getattr(page, "_ui_compacta", False)):
+                page._ui_compacta = comp
+                if indice_modulo_activo >= 0:
+                    pintar_barra_modulo(indice_modulo_activo, indice_submodulo_activo)
+            encabezado.padding = ft.Padding.symmetric(horizontal=10 if comp else 12, vertical=3 if comp else 8)
+            lbl_bodega_marca.visible = not comp
             pintar_rail()
             ancho_pag = page.width or 1400
             menu_sup.buscador.width = 250 if ancho_pag >= 1600 else (180 if ancho_pag >= 1300 else 140)

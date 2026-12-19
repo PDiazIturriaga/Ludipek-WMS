@@ -2055,6 +2055,8 @@ class RecepcionModulo:
                 lbl_inb_avance.value = f"{pct_global}%"
                 page.update()
             except Exception as ex:
+                if es_sesion_cerrada(ex):     # la pestaña se cerró mientras el "en vivo" seguía andando
+                    raise
                 notificar(f"Error auditando OC: {ex}", "#B91C1C")
 
         def guardar_contenedor_db(e=None):
@@ -4506,7 +4508,11 @@ class RecepcionModulo:
             while auto_sync_inbound_activo:
                 await asyncio.sleep(8)
                 if auto_sync_inbound_activo and self.get_indice_activo() == 1:
-                    await asyncio.to_thread(auditar_asn_seleccionado)   # sin bloquear el programa cada 8 s
+                    try:
+                        await asyncio.to_thread(auditar_asn_seleccionado)   # sin bloquear el programa cada 8 s
+                    except Exception as ex:
+                        if es_sesion_cerrada(ex):      # se cerró la pestaña: el "en vivo" termina
+                            break
 
         def toggle_auto_sync_inbound(e):
             nonlocal auto_sync_inbound_activo
