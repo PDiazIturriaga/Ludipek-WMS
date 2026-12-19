@@ -23,6 +23,13 @@ except Exception:  # pragma: no cover - sin módulo ERP (pruebas)
     def obtener_ultimo_error_netsuite():
         return "conexión ERP no disponible"
 
+def _suiteql_ordenada(q: str) -> str:
+    """Misma consulta con ORDER BY por las columnas del GROUP BY. NetSuite entrega de a 1.000 filas y, sin un
+    orden fijo, entre páginas repite filas y se salta otras: así faltaban bodegas en la foto de NetSuite."""
+    i = q.upper().rfind("GROUP BY")
+    return q if i < 0 else q + "\n        ORDER BY " + q[i + len("GROUP BY"):].strip()
+
+
 
 def _ic(*nombres):
     for n in nombres:
@@ -754,17 +761,26 @@ class InventarioGeneralModulo:
                 WHERE NVL(ib.quantityonhand, 0) <> 0
                 GROUP BY BUILTIN.DF(ib.location), UPPER(TRIM(i.itemid))""",
         ]
-        df, sin_lote = None, False
-        for i, q in enumerate(consultas):
+        df, sin_lote, parcial = None, False, ""
+        intentos = [(i, qq) for i, q in enumerate(consultas) for qq in (_suiteql_ordenada(q), q)]
+        for i, q in intentos:
             try:
                 df = consultar_netsuite(q, max_registros=100000)
             except TypeError:
                 df = consultar_netsuite(q)
             except Exception:
                 df = None
+            if df is not None and not df.empty and obtener_ultimo_error_netsuite():
+                # NetSuite cortó a mitad de la lectura: una foto incompleta deja bodegas afuera. No se usa.
+                parcial = f"NetSuite cortó la lectura en {len(df):,} filas ({obtener_ultimo_error_netsuite()})".replace(",", ".")
+                df = None
+                break
             if df is not None and not df.empty:
                 sin_lote = i == 2
                 break
+        if parcial:
+            self._notificar(f"{parcial}. No se guardó nada: vuelva a sacar la foto de NetSuite.", "#B91C1C")
+            return
         if df is None or df.empty:
             self._notificar(f"NetSuite no devolvió stock: {obtener_ultimo_error_netsuite() or 'sin datos'}", "#B91C1C")
             return

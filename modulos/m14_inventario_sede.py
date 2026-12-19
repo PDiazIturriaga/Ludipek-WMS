@@ -31,6 +31,13 @@ except Exception:  # pragma: no cover
     def obtener_ultimo_error_netsuite():
         return "conexión ERP no disponible"
 
+def _suiteql_ordenada(q: str) -> str:
+    """Misma consulta con ORDER BY por las columnas del GROUP BY. NetSuite entrega de a 1.000 filas y, sin un
+    orden fijo, entre páginas repite filas y se salta otras: así faltaban bodegas en la foto de NetSuite."""
+    i = q.upper().rfind("GROUP BY")
+    return q if i < 0 else q + "\n        ORDER BY " + q[i + len("GROUP BY"):].strip()
+
+
 BODEGA_PERU = "Bodega Peru"
 SEDES = {
     "PERU": {"pre": "pe", "nombre": "Perú", "corto": "PERÚ", "bodega": BODEGA_PERU, "wms": False, "maestra": "NETSUITE",
@@ -791,13 +798,20 @@ class InventarioSede:
     def _consultar_ns(self, consultas):
         if consultar_netsuite is None:
             return None, -1
-        for i, q in enumerate(consultas):
-            try:
-                df = consultar_netsuite(q, max_registros=100000)
-            except TypeError:
-                df = consultar_netsuite(q)
-            except Exception:
-                df = None
+        for i, qq in enumerate(consultas):
+            for q in (_suiteql_ordenada(qq), qq):
+                try:
+                    df = consultar_netsuite(q, max_registros=100000)
+                except TypeError:
+                    df = consultar_netsuite(q)
+                except Exception:
+                    df = None
+                if df is not None and not df.empty and obtener_ultimo_error_netsuite():
+                    # NetSuite cortó a mitad de la lectura: incompleto no sirve (faltarían bodegas). El error queda
+                    # en obtener_ultimo_error_netsuite() y el que llama lo muestra.
+                    return None, -1
+                if df is not None and not df.empty:
+                    break
             if df is not None and not df.empty:
                 df.columns = [str(c).lower() for c in df.columns]
                 for col in ("cantidad", "costo_unit"):
