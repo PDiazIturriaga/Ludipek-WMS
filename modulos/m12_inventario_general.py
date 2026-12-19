@@ -734,12 +734,52 @@ class InventarioGeneralModulo:
                         "Se puede repetir mientras nadie haya contado.", hacer, "Fotografiar")
 
     def _foto_ns(self, e=None):
+        """Botón Fotografiar NetSuite: la lectura corre en segundo plano con una ventana de espera visible
+        (antes la pantalla quedaba quieta varios minutos y parecía que el botón no hacía nada)."""
         if not self._ev_id:
+            self._notificar("Primero elija o cree el inventario.", "#D97706")
             return
         if consultar_netsuite is None:
             self._notificar("La conexión con NetSuite no está disponible en este equipo.", "#B91C1C")
             return
-        self._notificar("Leyendo el stock de NetSuite (puede tardar un minuto)...", "#0284C7")
+        if getattr(self, "_leyendo_ns", False):
+            self._notificar("Ya se está leyendo NetSuite, espere un momento.", "#D97706")
+            return
+        self._leyendo_ns = True
+        self._lbl_espera_ns = ft.Text("Consultando el stock por bodega, SKU y lote...", size=12.5, color=UI["texto_2"])
+        self.page.show_dialog(ft.AlertDialog(
+            modal=True, bgcolor=UI["card"],
+            title=ft.Text("Leyendo NetSuite", size=18, weight=ft.FontWeight.W_700, color=UI["texto"]),
+            content=ft.Container(width=420, content=ft.Row([
+                ft.ProgressRing(width=28, height=28, stroke_width=3),
+                ft.Column([self._lbl_espera_ns,
+                           ft.Text("Puede tardar 1 a 3 minutos. No cierre esta pantalla.", size=11.5, color=UI["texto_3"])],
+                          spacing=4, tight=True, expand=True),
+            ], spacing=14, vertical_alignment=ft.CrossAxisAlignment.CENTER)),
+        ))
+        self._update()
+
+        def trabajo():
+            try:
+                self._foto_ns_leer()
+            except Exception as ex:
+                self._cerrar_espera_ns()
+                self._notificar(f"No se pudo leer NetSuite: {_error(ex)}", "#B91C1C")
+            finally:
+                self._leyendo_ns = False
+        if hasattr(self.page, "run_thread"):
+            self.page.run_thread(trabajo)
+        else:
+            import threading
+            threading.Thread(target=trabajo, daemon=True).start()
+
+    def _cerrar_espera_ns(self):
+        if getattr(self, "_lbl_espera_ns", None) is not None:
+            self._lbl_espera_ns = None
+            self._cerrar_dialogo()
+            self._update()
+
+    def _foto_ns_leer(self):
         consultas = [
             # 1) por ubicación, SKU, lote y vencimiento, con costo promedio
             """SELECT BUILTIN.DF(ib.location) AS ubicacion_ns, UPPER(TRIM(i.itemid)) AS sku, inum.inventorynumber AS lote,
@@ -763,7 +803,11 @@ class InventarioGeneralModulo:
         ]
         df, sin_lote, parcial = None, False, ""
         intentos = [(i, qq) for i, q in enumerate(consultas) for qq in (_suiteql_ordenada(q), q)]
-        for i, q in intentos:
+        for n, (i, q) in enumerate(intentos, start=1):
+            if getattr(self, "_lbl_espera_ns", None) is not None:
+                self._lbl_espera_ns.value = (f"Consultando el stock por bodega, SKU y lote (intento {n} de {len(intentos)})..."
+                                             if n > 1 else "Consultando el stock por bodega, SKU y lote...")
+                self._update()
             try:
                 df = consultar_netsuite(q, max_registros=100000)
             except TypeError:
@@ -778,6 +822,7 @@ class InventarioGeneralModulo:
             if df is not None and not df.empty:
                 sin_lote = i == 2
                 break
+        self._cerrar_espera_ns()
         if parcial:
             self._notificar(f"{parcial}. No se guardó nada: vuelva a sacar la foto de NetSuite.", "#B91C1C")
             return
