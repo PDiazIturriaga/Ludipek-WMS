@@ -258,7 +258,18 @@ def _refresh_token():
                 return t
     except Exception:
         pass
-    return os.getenv("MS_REFRESH_TOKEN", "").strip()
+    return _limpiar(os.getenv("MS_REFRESH_TOKEN", ""))
+
+
+def _limpiar(t: str) -> str:
+    """Quita espacios, saltos de línea y comillas que se cuelan al copiar y pegar."""
+    return "".join(str(t or "").split()).strip("'\"")
+
+
+def huella(t: str) -> str:
+    """Para comparar el token del PC con el de Render sin mostrarlo: largo y últimos 6 caracteres."""
+    t = _limpiar(t)
+    return f"largo {len(t)}, termina en ...{t[-6:]}" if t else "vacío"
 
 
 def login_microsoft() -> int:
@@ -281,10 +292,19 @@ def login_microsoft() -> int:
                                                  "grant_type": "urn:ietf:params:oauth:grant-type:device_code"}, timeout=30)
         j = t.json()
         if t.status_code == 200 and j.get("refresh_token"):
+            rt = j["refresh_token"]
+            # Prueba inmediata: el token debe servir para renovar el acceso (lo mismo que hará Render)
+            p = requests.post(f"{base}/token", data={"client_id": client, "grant_type": "refresh_token",
+                                                     "refresh_token": rt, "scope": ESCOPOS_DELEGADOS}, timeout=30)
+            if p.status_code != 200:
+                print("Microsoft entregó el token pero no permite renovarlo:", p.text[:400])
+                return 1
+            rt = p.json().get("refresh_token") or rt
             archivo = os.path.abspath("ms_refresh_token.txt")
             with open(archivo, "w") as f:
-                f.write(j["refresh_token"])
-            print("Listo. Se guardó el valor en:", archivo)
+                f.write(rt)
+            print("Listo, el token funciona. Se guardó en:", archivo)
+            print("Huella para comparar con Render:", huella(rt))
             print("Cópielo completo a Render como MS_REFRESH_TOKEN y después BORRE ese archivo (no lo suba a git).")
             return 0
         if j.get("error") not in ("authorization_pending", "slow_down"):
@@ -317,7 +337,8 @@ class ExcelGraph:
                      "scope": ESCOPOS_DELEGADOS}
         r = requests.post(f"https://login.microsoftonline.com/{self.tenant}/oauth2/v2.0/token", data=datos, timeout=30)
         if r.status_code >= 400:
-            raise RuntimeError(f"Microsoft no entregó acceso ({r.status_code}): {r.text[:250]}. "
+            raise RuntimeError(f"Microsoft no entregó acceso ({r.status_code}): {r.text[:160]} · token usado: "
+                               f"{huella(datos.get('refresh_token', '')) if not self.secret else 'secreto'}. "
                                "Si venció la sesión, repita: python main.py --login-microsoft")
         j = r.json()
         if j.get("refresh_token"):     # Microsoft entrega uno nuevo en cada renovación: se usa el más reciente
@@ -564,4 +585,5 @@ def iniciar_en_segundo_plano():
 
     _hilo = threading.Thread(target=bucle, daemon=True, name="sync_appsheet")
     _hilo.start()
-    print(f"[SYNC APPSHEET] Activo cada {minutos} min, modo {'escribir' if escribir else 'prueba (solo informa)'}", flush=True)
+    print(f"[SYNC APPSHEET] Activo cada {minutos} min, modo {'escribir' if escribir else 'prueba (solo informa)'}"
+          + ("" if os.getenv("MS_CLIENT_SECRET") else f" · MS_REFRESH_TOKEN: {huella(_refresh_token())}"), flush=True)
