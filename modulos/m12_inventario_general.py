@@ -161,6 +161,13 @@ def lote_base_y_fecha(lote):
     return t, fecha
 
 
+def _donde_txt(d) -> str:
+    """{(ubicación, lpn): UN} → "A-25-02 (LPN-100771): 4.080 · C-01-01 (sin LPN): 96" """
+    if not d:
+        return ""
+    return " · ".join(f"{u} ({lpn or 'sin LPN'}): {un:,}".replace(",", ".") for (u, lpn), un in sorted(d.items()))
+
+
 def armar_fisico_vs_ns(tareas, conteos, ubicaciones, foto_wms, foto_ns, ns_ubicaciones, maestra, logistica):
     """Devuelve (por_lote, por_sku, info). Físico = último conteo de cada ubicación contada (incluye las que
     están en reconteo, con su primer conteo). Lo que el WMS tenía en ubicaciones aún sin contar va aparte
@@ -186,6 +193,7 @@ def armar_fisico_vs_ns(tareas, conteos, ubicaciones, foto_wms, foto_ns, ns_ubica
     fis, fis_venc, fis_nombres = {}, {}, {}
     lpn_contados = set()      # pallets contados (en cualquier ubicación)
     lpn_donde = {}            # (sku, lpn) -> {ubicación: unidades}: para avisar si el mismo LPN se contó en dos lugares
+    fis_donde, sin_donde = {}, {}   # (sku, lote) -> {(ubicación, lpn): unidades}: dónde se contó / dónde falta contar
     for c in conteos:
         if c.get("tarea_id") not in tareas_ok:
             continue
@@ -199,6 +207,9 @@ def armar_fisico_vs_ns(tareas, conteos, ubicaciones, foto_wms, foto_ns, ns_ubica
         if c.get("vencimiento") or fl:
             fis_venc.setdefault(key, set()).add(venc(c.get("vencimiento")) or fl)
         fis_nombres.setdefault(key, set()).add(k(c.get("lote")) or "S/L")
+        dl = fis_donde.setdefault(key, {})
+        cl = (k(c.get("ubicacion")) or "?", k(c.get("lpn")))
+        dl[cl] = dl.get(cl, 0) + int(c.get("unidades") or 0)
     sin_contar, lpn_max = {}, {}
     por_lpn = {}
     for f in foto_wms:
@@ -207,6 +218,9 @@ def armar_fisico_vs_ns(tareas, conteos, ubicaciones, foto_wms, foto_ns, ns_ubica
         # no se suma otra vez como "sin contar" en la ubicación donde estaba
         if k(f.get("ubicacion")) not in contadas and (k(f.get("sku")), k(f.get("lpn"))) not in lpn_contados:
             sin_contar[key] = sin_contar.get(key, 0) + int(f.get("unidades") or 0)
+            ds = sin_donde.setdefault(key, {})
+            cs = (k(f.get("ubicacion")) or "?", k(f.get("lpn")))
+            ds[cs] = ds.get(cs, 0) + int(f.get("unidades") or 0)
         if f.get("lpn"):
             lk = (k(f.get("sku")), k(f.get("lpn")))
             por_lpn[lk] = por_lpn.get(lk, 0) + int(f.get("unidades") or 0)
@@ -260,7 +274,9 @@ def armar_fisico_vs_ns(tareas, conteos, ubicaciones, foto_wms, foto_ns, ns_ubica
                          "Venc. distinto": "SÍ" if vf and vn and set(vf) != set(vn) else "",
                          "Físico UN": fis.get((sku, lote), 0), "NetSuite UN": ns.get((sku, lote), 0),
                          "WMS sin contar UN": sin_contar.get((sku, lote), 0),
-                         "UN por pallet": pu, "Fuente pallet": fuente, "Costo unit.": ns_costo.get(sku)})
+                         "UN por pallet": pu, "Fuente pallet": fuente, "Costo unit.": ns_costo.get(sku),
+                         "Contado en": _donde_txt(fis_donde.get((sku, lote))),
+                         "Sin contar en": _donde_txt(sin_donde.get((sku, lote)))})
     agg = {}
     for r in por_lote:
         a = agg.setdefault(r["SKU"], {"SKU": r["SKU"], "Descripción": r["Descripción"], "Marca": r["Marca"], "Lotes": 0,
@@ -2567,19 +2583,21 @@ class InventarioGeneralModulo:
             # --- por SKU, lote y vencimiento
             wl = wb.create_sheet("Por SKU, lote y venc.")
             cols = ["SKU", "Descripción", "Lote", "Lote en NetSuite", "Venc. físico", "Venc. NetSuite", "Venc. distinto", "Físico UN",
-                    "NetSuite UN", "Diferencia UN", "WMS sin contar UN", "UN por pallet", "Diferencia en pallets", "Alerta"]
+                    "NetSuite UN", "Diferencia UN", "WMS sin contar UN", "UN por pallet", "Diferencia en pallets", "Alerta",
+                    "Contado en (ubicación y LPN)", "WMS sin contar en (ubicación y LPN)"]
             filas_l = sorted(por_lote, key=lambda x: (x["SKU"], x["Lote"]))
             ult_l = hoja(wl, "Físico vs NetSuite por SKU, lote y vencimiento", sub, cols,
-                         [14, 36, 12, 24, 12, 12, 9, 11, 11, 11, 12, 10, 11, 22],
+                         [14, 36, 12, 24, 12, 12, 9, 11, 11, 11, 12, 10, 11, 22, 60, 60],
                          [(lambda r, x=x: [x["SKU"], x["Descripción"], x["Lote"], x["Lote en NetSuite"], x["Venc. físico"],
                                            x["Venc. NetSuite"], x["Venc. distinto"], x["Físico UN"], x["NetSuite UN"], f"=H{r}-I{r}",
                                            x["WMS sin contar UN"], x["UN por pallet"] or None, f'=IF(L{r}>0,J{r}/L{r},"")',
-                                           f'=IF(AND(L{r}>0,ABS(J{r})>{umbral}*L{r}),"ALERTA > 3/4 pallet","")']) for x in filas_l],
+                                           f'=IF(AND(L{r}>0,ABS(J{r})>{umbral}*L{r}),"ALERTA > 3/4 pallet","")',
+                                           x["Contado en"], x["Sin contar en"]]) for x in filas_l],
                          {"Físico UN": NUM, "NetSuite UN": NUM, "Diferencia UN": NUMS, "WMS sin contar UN": NUM,
                           "UN por pallet": NUM, "Diferencia en pallets": "+0.00;-0.00;0"})
             rojo = PatternFill("solid", fgColor="FDE9E7")
             ws.conditional_formatting.add(f"A5:M{max(ult_s, 5)}", FormulaRule(formula=['$K5<>""'], fill=rojo))
-            wl.conditional_formatting.add(f"A5:N{max(ult_l, 5)}", FormulaRule(formula=['$N5<>""'], fill=rojo))
+            wl.conditional_formatting.add(f"A5:P{max(ult_l, 5)}", FormulaRule(formula=['$N5<>""'], fill=rojo))
             # --- resumen
             wr = wb.create_sheet("Resumen", 0)
             wr.sheet_view.showGridLines = False
