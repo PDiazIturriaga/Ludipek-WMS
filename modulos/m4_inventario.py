@@ -9,6 +9,7 @@ import flet as ft
 from dependencias import *
 from modulos.m4_consolidar_picking import PanelConsolidarPicking
 from modulos.m4_picking_fijo import PanelPickingFijo
+from modulos.m4_trazabilidad_lote import PanelTrazabilidadLote
 
 
 def clave_inventario_wms(fila: dict) -> tuple:
@@ -1775,16 +1776,20 @@ class InventarioModulo:
             cont_traz_ubic,
         ], spacing=10, visible=False)
 
+        panel_traz_lote = PanelTrazabilidadLote(page)
+
         def cambiar_pestana_traz(i: int):
             panel_traz_lpn.visible = i == 0
             panel_traz_ubic.visible = i == 1
+            panel_traz_lote.vista.visible = i == 2
             page.update()
 
         vista_4_trazabilidad = ft.Column([
             ui_tarjeta(ft.Column([
                 ui_pestanas([("Por pallet (LPN)", ft.Icons.QR_CODE_2_ROUNDED),
-                             ("Por ubicación", ft.Icons.PLACE_OUTLINED)], cambiar_pestana_traz),
-                panel_traz_lpn, panel_traz_ubic,
+                             ("Por ubicación", ft.Icons.PLACE_OUTLINED),
+                             ("Por lote", getattr(ft.Icons, "SELL_OUTLINED", ft.Icons.SEARCH_ROUNDED))], cambiar_pestana_traz),
+                panel_traz_lpn, panel_traz_ubic, panel_traz_lote.vista,
             ], spacing=12, tight=True)),
         ], spacing=12)
 
@@ -1808,7 +1813,7 @@ class InventarioModulo:
             ("Tareas de conteo", "Asigne pasillos o SKU a un operador; las ve en su celular."),
             ("Resultados de conteo", "Revise y valide lo que contaron los operadores."),
             ("Conciliación WMS vs NetSuite", "Diferencias SKU a SKU entre el stock físico y el ERP."),
-            ("Trazabilidad", "Historia completa de un pallet o de una ubicación."),
+            ("Trazabilidad", "Historia completa de un pallet, de una ubicación o de un lote."),
             ("Alertas y desvíos", "Incidencias reportadas desde los terminales RF."),
             ("Consolidar picking", "Stock en una ubicación de picking que no es la asignada a su SKU: muévalo a la correcta."),
             ("Picking fijo por SKU", "Qué SKU va en cada ubicación de picking: asignar, cambiar, quitar o cargar desde Excel."),
