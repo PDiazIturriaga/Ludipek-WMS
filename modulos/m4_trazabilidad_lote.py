@@ -184,6 +184,18 @@ class PanelTrazabilidadLote:
             for n, t in al] or [ft.Text("Sin alertas: el lote tiene un solo vencimiento en todas las fuentes.", size=12,
                                         color=UI["exito"])]
         ev = d.get("evento") or {}
+        # Recepciones antiguas (app anterior al 18-11-2026) no guardaban quién recibió en registro_recepcion,
+        # pero sí en el kardex: se completa desde ahí.
+        quien = {}
+        for m in d["movimientos"]:
+            if str(m.get("tipo_movimiento") or "").upper().startswith("RECEPCION"):
+                quien.setdefault((str(m.get("lpn") or "").upper(), str(m.get("sku") or "").upper(), str(m.get("lote") or "").upper()),
+                                 m.get("usuario"))
+        for r in d["recepciones"]:
+            if not r.get("operador"):
+                u = quien.get((str(r.get("lpn") or "").upper(), str(r.get("sku") or "").upper(), str(r.get("lote") or "").upper()))
+                if u:
+                    r["operador"] = f"{u} (según kardex)"
         self.cuerpo.controls = [
             self._tabla("NetSuite", ["Ubicación NetSuite", "SKU", "Lote en NetSuite", "Vencimiento", "UN"],
                         [[r.get("ubicacion_ns"), r.get("sku"), r.get("lote"), _fecha(r.get("vencimiento")), _miles(r.get("cantidad"))]
