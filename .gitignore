@@ -21,3 +21,5 @@ respaldos/
 agente_impresion/config.ini
 agente_impresion/*.log*
 agente_impresion/*.pid
+_to_delete/
+ms_refresh_token.txt

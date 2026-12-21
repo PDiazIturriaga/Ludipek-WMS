@@ -2825,6 +2825,15 @@ if __name__ == "__main__":
         # Respaldo programado (Programador de tareas de Windows): descarga todo y termina, sin pantallas
         from servicios.respaldo import respaldo_programado
         sys.exit(respaldo_programado())
+    if "--login-microsoft" in sys.argv:
+        # Una sola vez: inicia sesión con la cuenta dueña del Excel de AppSheet y entrega MS_REFRESH_TOKEN
+        from servicios.sync_maestra_appsheet import login_microsoft
+        sys.exit(login_microsoft())
+    if "--sync-appsheet" in sys.argv:
+        # Prueba manual de la sincronización con el Excel de AppSheet (usa SYNC_APPSHEET_MODO del .env)
+        from servicios.sync_maestra_appsheet import ejecutar_una_vez
+        print(ejecutar_una_vez())
+        sys.exit(0)
     try:
         os.makedirs(os.path.join("assets", "uploads"), exist_ok=True)
         os.makedirs(os.path.join("assets", "descargas"), exist_ok=True)
@@ -2833,6 +2842,12 @@ if __name__ == "__main__":
 
         puerto_cloud = int(os.environ.get("PORT", 8557))
         print(f"[BOOT] Iniciando servidor LUDIPEK WMS en 0.0.0.0:{puerto_cloud}...", flush=True)
+        try:
+            # Excel «Maestra de Picking - AppSheet»: se mantiene al día desde Supabase (sin configurar no hace nada)
+            from servicios.sync_maestra_appsheet import iniciar_en_segundo_plano
+            iniciar_en_segundo_plano()
+        except Exception as ex_sync:
+            print(f"[WARN] Sync AppSheet no iniciado: {ex_sync}", flush=True)
 
         ft.run(
             main,
