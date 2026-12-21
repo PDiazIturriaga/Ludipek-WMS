@@ -133,12 +133,35 @@ COLOR_ESTADO = {"OK": "#10B981", "CONFIRMADA": "#F87171", "DIFERENCIA": "#F59E0B
 FRACCION_PALLET_ALERTA = 0.75
 
 
+import re as _re
+_FECHA_EN_LOTE = _re.compile(r"[\s\-–_]*\(?\s*(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{2,4})\s*\)?\s*$")
+
+
+def lote_base_y_fecha(lote):
+    """NetSuite nombra el lote con el código más el vencimiento ("TESH 27/5/2028", "TGEH - 13-07-2020");
+    el WMS guarda solo el código ("TESH"). Devuelve (código, vencimiento AAAA-MM-DD o "") para compararlos.
+    Sin código ("", ".", "-") → "S/L"."""
+    t = str(lote or "").strip().upper()
+    fecha = ""
+    m = _FECHA_EN_LOTE.search(t)
+    if m and m.start() > 0:
+        d, mes, a = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        a = a + 2000 if a < 100 else a
+        if 1 <= d <= 31 and 1 <= mes <= 12:
+            fecha = f"{a:04d}-{mes:02d}-{d:02d}"
+            t = t[:m.start()].strip(" -–_")
+    if t in ("", ".", "-", "S/L", "SL", "SIN LOTE", "NAN", "NONE"):
+        t = "S/L"
+    return t, fecha
+
+
 def armar_fisico_vs_ns(tareas, conteos, ubicaciones, foto_wms, foto_ns, ns_ubicaciones, maestra, logistica):
     """Devuelve (por_lote, por_sku, info). Físico = último conteo de cada ubicación contada (incluye las que
     están en reconteo, con su primer conteo). Lo que el WMS tenía en ubicaciones aún sin contar va aparte
     ("WMS sin contar") para no confundirlo con un faltante. NetSuite = suma de las ubicaciones elegidas.
     UN por pallet: logística (wms_sku_logistica) > maestra (cajas por pallet × UN por caja) > el LPN más grande
-    del SKU en la foto del WMS."""
+    del SKU en la foto del WMS. El lote se compara por su código: "TESH 27/5/2028" de NetSuite = "TESH" del WMS
+    (la fecha que trae el nombre se usa como vencimiento si no viene aparte)."""
     def k(x):
         return str(x or "").strip().upper()
 
@@ -154,18 +177,20 @@ def armar_fisico_vs_ns(tareas, conteos, ubicaciones, foto_wms, foto_ns, ns_ubica
             ultima[u] = t
     tareas_ok = {t["id"] for t in ultima.values()}
     contadas = set(ultima)
-    fis, fis_venc = {}, {}
+    fis, fis_venc, fis_nombres = {}, {}, {}
     for c in conteos:
         if c.get("tarea_id") not in tareas_ok:
             continue
-        key = (k(c.get("sku")), k(c.get("lote")) or "S/L")
+        lb, fl = lote_base_y_fecha(c.get("lote"))
+        key = (k(c.get("sku")), lb)
         fis[key] = fis.get(key, 0) + int(c.get("unidades") or 0)
-        if c.get("vencimiento"):
-            fis_venc.setdefault(key, set()).add(venc(c.get("vencimiento")))
+        if c.get("vencimiento") or fl:
+            fis_venc.setdefault(key, set()).add(venc(c.get("vencimiento")) or fl)
+        fis_nombres.setdefault(key, set()).add(k(c.get("lote")) or "S/L")
     sin_contar, lpn_max = {}, {}
     por_lpn = {}
     for f in foto_wms:
-        key = (k(f.get("sku")), k(f.get("lote")) or "S/L")
+        key = (k(f.get("sku")), lote_base_y_fecha(f.get("lote"))[0])
         if k(f.get("ubicacion")) not in contadas:
             sin_contar[key] = sin_contar.get(key, 0) + int(f.get("unidades") or 0)
         if f.get("lpn"):
@@ -174,14 +199,16 @@ def armar_fisico_vs_ns(tareas, conteos, ubicaciones, foto_wms, foto_ns, ns_ubica
     for (sku, _l), un in por_lpn.items():
         lpn_max[sku] = max(lpn_max.get(sku, 0), un)
     elegidas = {k(x) for x in (ns_ubicaciones or [])}
-    ns, ns_venc, ns_costo = {}, {}, {}
+    ns, ns_venc, ns_costo, ns_nombres = {}, {}, {}, {}
     for n in foto_ns:
         if elegidas and k(n.get("ubicacion_ns")) not in elegidas:
             continue
-        key = (k(n.get("sku")), k(n.get("lote")) or "S/L")
+        lb, fl = lote_base_y_fecha(n.get("lote"))
+        key = (k(n.get("sku")), lb)
         ns[key] = ns.get(key, 0) + float(n.get("cantidad") or 0)
-        if n.get("vencimiento"):
-            ns_venc.setdefault(key, set()).add(venc(n.get("vencimiento")))
+        if n.get("vencimiento") or fl:
+            ns_venc.setdefault(key, set()).add(venc(n.get("vencimiento")) or fl)
+        ns_nombres.setdefault(key, set()).add(str(n.get("lote_ns") or n.get("lote") or "").strip() or "S/L")
         if n.get("costo_unit") is not None:
             ns_costo[key[0]] = float(n.get("costo_unit"))
     info_m = {}
@@ -214,6 +241,7 @@ def armar_fisico_vs_ns(tareas, conteos, ubicaciones, foto_wms, foto_ns, ns_ubica
         pu, fuente = pallet(sku)
         vf, vn = sorted(fis_venc.get((sku, lote), [])), sorted(ns_venc.get((sku, lote), []))
         por_lote.append({"SKU": sku, "Descripción": d.get("descripcion", ""), "Marca": d.get("marca", ""), "Lote": lote,
+                         "Lote en NetSuite": " | ".join(sorted(ns_nombres.get((sku, lote), []))),
                          "Venc. físico": ", ".join(vf), "Venc. NetSuite": ", ".join(vn),
                          "Venc. distinto": "SÍ" if vf and vn and set(vf) != set(vn) else "",
                          "Físico UN": fis.get((sku, lote), 0), "NetSuite UN": ns.get((sku, lote), 0),
@@ -1765,10 +1793,21 @@ class InventarioGeneralModulo:
         self._confirmar("Cerrar inventario", "Confirme que el archivo de ajuste ya se cargó en NetSuite. "
                         "Al cerrar, el inventario queda solo para consulta.", hacer, "Cerrar inventario")
 
+    def _foto_ns_lotes(self):
+        """Filas de la foto de NetSuite con el nombre original del lote (lote_ns, script 130)."""
+        try:
+            return self._todo("wms_invgen_foto_ns", "sku,lote,lote_ns,vencimiento,cantidad", evento_id=self._ev_id)
+        except Exception:
+            return self._todo("wms_invgen_foto_ns", "sku,lote,vencimiento,cantidad", evento_id=self._ev_id)
+
     def _filas_ajuste_ns(self):
         ev = self.evento or {}
         ubic_ns = (ev.get("ns_ubicaciones") or [""])[0] if ev.get("ns_ubicaciones") else ""
         filas = []
+        try:
+            foto_ns = self._foto_ns_lotes()
+        except Exception:
+            foto_ns = []
         for f in (self.conciliacion or {}).get("filas") or []:
             dn = f.get("dif_ns")
             if dn is None or int(round(float(dn))) == 0:
@@ -1778,7 +1817,7 @@ class InventarioGeneralModulo:
                 "Fecha": datetime.now().strftime("%d/%m/%Y"),
                 "Ubicación": ubic_ns,
                 "Artículo": f.get("sku"),
-                "Lote": "" if f.get("lote") == "S/L" else f.get("lote"),
+                "Lote": nombre_lote_netsuite(foto_ns, f.get("sku"), f.get("lote"), f.get("vencimiento")),
                 "Vencimiento": str(f.get("vencimiento") or "")[:10],
                 "Ajustar cantidad en": int(round(float(dn))),
                 "Costo unitario": f.get("costo_unit") if f.get("costo_unit") is not None else "",
@@ -2341,13 +2380,18 @@ class InventarioGeneralModulo:
                 col_cant = "Unidades"
                 base = det
             else:
-                filas = self._todo("wms_invgen_foto_ns", "ubicacion_ns,sku,lote,vencimiento,cantidad,costo_unit", evento_id=self._ev_id)
+                try:
+                    filas = self._todo("wms_invgen_foto_ns", "ubicacion_ns,sku,lote,lote_ns,vencimiento,cantidad,costo_unit",
+                                       evento_id=self._ev_id)
+                except Exception:
+                    filas = self._todo("wms_invgen_foto_ns", "ubicacion_ns,sku,lote,vencimiento,cantidad,costo_unit", evento_id=self._ev_id)
                 de_bodega = {str(x).strip().upper() for x in (ev.get("ns_ubicaciones") or [])}
                 det = pd.DataFrame([{
                     "Ubicación NetSuite": f.get("ubicacion_ns"),
                     "De esta bodega": "Sí" if not de_bodega or str(f.get("ubicacion_ns") or "").strip().upper() in de_bodega else "No",
                     "SKU": f.get("sku"), "Descripción": desc(f.get("sku")), "Marca": marca(f.get("sku")),
-                    "Lote": f.get("lote"), "Vencimiento": venc(f.get("vencimiento")),
+                    "Lote": f.get("lote"), "Lote en NetSuite": f.get("lote_ns") or f.get("lote"),
+                    "Vencimiento": venc(f.get("vencimiento")),
                     "Cantidad": float(f.get("cantidad") or 0),
                     "Costo unit.": float(f.get("costo_unit")) if f.get("costo_unit") is not None else None,
                     "Valor": (float(f.get("cantidad") or 0) * float(f.get("costo_unit"))) if f.get("costo_unit") is not None else None}
@@ -2439,7 +2483,11 @@ class InventarioGeneralModulo:
             conteos = self._todo("wms_invgen_conteos", "tarea_id,sku,lote,vencimiento,unidades", evento_id=self._ev_id)
             ubic = self._todo("wms_invgen_ubicaciones", "ubicacion,estado", evento_id=self._ev_id)
             foto_wms = self._todo("wms_invgen_foto_wms", "ubicacion,lpn,sku,lote,unidades", evento_id=self._ev_id)
-            foto_ns = self._todo("wms_invgen_foto_ns", "ubicacion_ns,sku,lote,vencimiento,cantidad,costo_unit", evento_id=self._ev_id)
+            try:
+                foto_ns = self._todo("wms_invgen_foto_ns", "ubicacion_ns,sku,lote,lote_ns,vencimiento,cantidad,costo_unit",
+                                     evento_id=self._ev_id)
+            except Exception:
+                foto_ns = self._todo("wms_invgen_foto_ns", "ubicacion_ns,sku,lote,vencimiento,cantidad,costo_unit", evento_id=self._ev_id)
             maestra = self._todo("maestra_sku", "sku,descripcion,marca,multiplo,unidad_medida,activo,cajas_por_pallet")
             try:
                 logistica = self._todo("wms_sku_logistica", "sku,pallet_unidades")
@@ -2501,20 +2549,20 @@ class InventarioGeneralModulo:
                           "UN por pallet": NUM, "Diferencia en pallets": "+0.00;-0.00;0", "Valor diferencia ($)": "$#,##0;-$#,##0;-"})
             # --- por SKU, lote y vencimiento
             wl = wb.create_sheet("Por SKU, lote y venc.")
-            cols = ["SKU", "Descripción", "Lote", "Venc. físico", "Venc. NetSuite", "Venc. distinto", "Físico UN", "NetSuite UN",
-                    "Diferencia UN", "WMS sin contar UN", "UN por pallet", "Diferencia en pallets", "Alerta"]
+            cols = ["SKU", "Descripción", "Lote", "Lote en NetSuite", "Venc. físico", "Venc. NetSuite", "Venc. distinto", "Físico UN",
+                    "NetSuite UN", "Diferencia UN", "WMS sin contar UN", "UN por pallet", "Diferencia en pallets", "Alerta"]
             filas_l = sorted(por_lote, key=lambda x: (x["SKU"], x["Lote"]))
             ult_l = hoja(wl, "Físico vs NetSuite por SKU, lote y vencimiento", sub, cols,
-                         [14, 36, 14, 12, 12, 9, 11, 11, 11, 12, 10, 11, 22],
-                         [(lambda r, x=x: [x["SKU"], x["Descripción"], x["Lote"], x["Venc. físico"], x["Venc. NetSuite"],
-                                           x["Venc. distinto"], x["Físico UN"], x["NetSuite UN"], f"=G{r}-H{r}",
-                                           x["WMS sin contar UN"], x["UN por pallet"] or None, f'=IF(K{r}>0,I{r}/K{r},"")',
-                                           f'=IF(AND(K{r}>0,ABS(I{r})>{umbral}*K{r}),"ALERTA > 3/4 pallet","")']) for x in filas_l],
+                         [14, 36, 12, 24, 12, 12, 9, 11, 11, 11, 12, 10, 11, 22],
+                         [(lambda r, x=x: [x["SKU"], x["Descripción"], x["Lote"], x["Lote en NetSuite"], x["Venc. físico"],
+                                           x["Venc. NetSuite"], x["Venc. distinto"], x["Físico UN"], x["NetSuite UN"], f"=H{r}-I{r}",
+                                           x["WMS sin contar UN"], x["UN por pallet"] or None, f'=IF(L{r}>0,J{r}/L{r},"")',
+                                           f'=IF(AND(L{r}>0,ABS(J{r})>{umbral}*L{r}),"ALERTA > 3/4 pallet","")']) for x in filas_l],
                          {"Físico UN": NUM, "NetSuite UN": NUM, "Diferencia UN": NUMS, "WMS sin contar UN": NUM,
                           "UN por pallet": NUM, "Diferencia en pallets": "+0.00;-0.00;0"})
             rojo = PatternFill("solid", fgColor="FDE9E7")
             ws.conditional_formatting.add(f"A5:M{max(ult_s, 5)}", FormulaRule(formula=['$K5<>""'], fill=rojo))
-            wl.conditional_formatting.add(f"A5:M{max(ult_l, 5)}", FormulaRule(formula=['$M5<>""'], fill=rojo))
+            wl.conditional_formatting.add(f"A5:N{max(ult_l, 5)}", FormulaRule(formula=['$N5<>""'], fill=rojo))
             # --- resumen
             wr = wb.create_sheet("Resumen", 0)
             wr.sheet_view.showGridLines = False
@@ -2526,8 +2574,8 @@ class InventarioGeneralModulo:
             datos = [
                 ("SKU comparados", f"=COUNTA('Por SKU'!A5:A{ult_s})", NUM, ""),
                 ("SKU con alerta (> 3/4 de pallet)", f"=COUNTIF('Por SKU'!K5:K{ult_s},\"ALERTA*\")", NUM, "Filas en rojo en la hoja Por SKU"),
-                ("SKU-lote con alerta", f"=COUNTIF('Por SKU, lote y venc.'!M5:M{ult_l},\"ALERTA*\")", NUM, "Puede ser solo cambio de lote: mirar primero Por SKU"),
-                ("SKU-lote con vencimiento distinto", f"=COUNTIF('Por SKU, lote y venc.'!F5:F{ult_l},\"SÍ\")", NUM, ""),
+                ("SKU-lote con alerta", f"=COUNTIF('Por SKU, lote y venc.'!N5:N{ult_l},\"ALERTA*\")", NUM, "Puede ser solo cambio de lote: mirar primero Por SKU"),
+                ("SKU-lote con vencimiento distinto", f"=COUNTIF('Por SKU, lote y venc.'!G5:G{ult_l},\"SÍ\")", NUM, ""),
                 ("Físico UN", f"=SUM('Por SKU'!E5:E{ult_s})", NUM, ""),
                 ("NetSuite UN", f"=SUM('Por SKU'!F5:F{ult_s})", NUM, ""),
                 ("Diferencia neta UN", f"=SUM('Por SKU'!G5:G{ult_s})", NUMS, "Positivo = sobra físico; negativo = falta"),

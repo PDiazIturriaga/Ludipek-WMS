@@ -1656,12 +1656,16 @@ class InventarioSede:
         ev = self.evento or {}
         ubic = (ev.get("ns_ubicaciones") or [""])[0] if ev.get("ns_ubicaciones") else ""
         out = []
+        try:   # nombre del lote en NetSuite (lote_ns, script 130) para que el ajuste caiga en el lote correcto
+            foto_ns = list((dict(self._rpc("inv_exportar", {"p_inv": self._inv}) or {})).get("foto_ns") or [])
+        except Exception:
+            foto_ns = []
         for f in (self.conciliacion or {}).get("filas") or []:
             d = int(round(float(f.get("dif") or 0)))
             if d == 0:
                 continue
             out.append({"ID externo": ev.get("codigo"), "Fecha": datetime.now().strftime("%d/%m/%Y"), "Ubicación": ubic,
-                        "Artículo": f.get("sku"), "Lote": "" if f.get("lote") == "S/L" else f.get("lote"),
+                        "Artículo": f.get("sku"), "Lote": nombre_lote_netsuite(foto_ns, f.get("sku"), f.get("lote"), f.get("vencimiento")),
                         "Vencimiento": str(f.get("vencimiento") or "")[:10], "Ajustar cantidad en": d,
                         "Costo unitario": f.get("costo_unit") if f.get("costo_unit") is not None else "",
                         "Memo": f"Inventario {self.cfg['nombre']} {ev.get('codigo')} - físico {int(f.get('fisico') or 0)}"

@@ -1633,6 +1633,32 @@ def barra_apilada_turno(sector: str, manana_un: int, tarde_un: int, max_total: i
 _COLORES_ERROR = {"#B91C1C", "#DC2626", "#991B1B", "#EF4444", "#7F1D1D", "RED"}
 
 
+def nombre_lote_netsuite(filas_ns, sku, lote, vencimiento=None) -> str:
+    """Nombre del lote en NetSuite para el CSV de ajuste (script 130). La foto guarda el código en "lote" y el
+    nombre de NetSuite en "lote_ns" ("TESH 27/5/2028"). Si hay más de un nombre para el mismo código, usa el del
+    mismo vencimiento y si no el de más unidades. Si NetSuite no tiene ese lote, lo arma como allá: CÓDIGO D/M/AAAA."""
+    sku_u, lote_u = str(sku or "").strip().upper(), str(lote or "").strip().upper()
+    if not lote_u or lote_u == "S/L":
+        return ""
+    venc = str(vencimiento or "")[:10]
+    cands = {}
+    for f in filas_ns or []:
+        if str(f.get("sku") or "").strip().upper() == sku_u and str(f.get("lote") or "").strip().upper() == lote_u:
+            nombre = str(f.get("lote_ns") or f.get("lote") or "").strip()
+            c = cands.setdefault(nombre, {"un": 0.0, "venc": set()})
+            c["un"] += float(f.get("cantidad") or 0)
+            if f.get("vencimiento"):
+                c["venc"].add(str(f.get("vencimiento"))[:10])
+    if len(cands) == 1:
+        return next(iter(cands))
+    if cands:
+        mismo = [n for n, c in cands.items() if venc and venc in c["venc"]]
+        return mismo[0] if mismo else max(cands.items(), key=lambda kv: kv[1]["un"])[0]
+    if len(venc) == 10 and venc[4] == "-":
+        return f"{lote_u} {int(venc[8:10])}/{int(venc[5:7])}/{venc[0:4]}"
+    return lote_u
+
+
 def es_sesion_cerrada(ex) -> bool:
     """La pestaña del navegador ya se cerró o se recargó: no hay pantalla a la que avisar."""
     return "destroyed session" in str(ex or "").lower()
