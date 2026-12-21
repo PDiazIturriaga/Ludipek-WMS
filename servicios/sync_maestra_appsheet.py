@@ -31,6 +31,7 @@ from datetime import datetime
 import requests
 
 GRAPH = "https://graph.microsoft.com/v1.0"
+HOJA_REVISION = "Revision sync WMS"
 
 # ---------------------------------------------------------------------------------------------------------------
 # Pestañas: marca de la maestra y qué columna (por posición, con una palabra que su encabezado debe tener, para
@@ -392,6 +393,13 @@ class ExcelGraph:
     def escribir(self, hoja, direccion, valores):
         self.req("PATCH", f"/worksheets('{hoja}')/range(address='{direccion}')", json={"values": valores})
 
+    def escribir_revision(self, filas):
+        """Pestaña «Revision sync WMS»: solo informa (AppSheet no la usa). Se reescribe en cada vuelta en modo prueba."""
+        if HOJA_REVISION not in self.hojas():
+            self.req("POST", "/worksheets/add", json={"name": HOJA_REVISION})
+        self.req("POST", f"/worksheets('{HOJA_REVISION}')/range(address='A1:I20000')/clear", json={"applyTo": "Contents"})
+        self.escribir(HOJA_REVISION, f"A1:I{len(filas)}", filas)
+
     def agregar_filas_tabla(self, tabla_id, valores):
         self.req("POST", f"/tables('{tabla_id}')/rows/add", json={"values": valores})
 
@@ -422,6 +430,8 @@ def sincronizar(cliente, escribir: bool = False, log=print) -> dict:
         return {"ok": False, "motivo": "maestra vacía"}
     resumen = {"ok": True, "modo": "escribir" if escribir else "prueba", "hojas": {}}
     nombre = gx.abrir()
+    revision = [["Pestaña", "Fila", "SKU Excel", "SKU WMS", "Columna", "Encabezado", "Valor hoy en Excel",
+                 "Valor que pondría el WMS", "Tipo"]]
     try:
         existentes = gx.hojas()
         hoy = datetime.now().strftime("%d-%m-%Y %H:%M")
@@ -468,6 +478,10 @@ def sincronizar(cliente, escribir: bool = False, log=print) -> dict:
                         nueva[i] = texto_para_celda(campo, v, actual)
                         cambio = True
                         celdas += 1
+                        revision.append([hoja, r, str(sku_x), sku, _letra(i), str(valores[0][i]),
+                                         "(vacío)" if actual in (None, "") else "'" + _codigo_txt(actual) if campo == "codigo" else str(actual),
+                                         "'" + str(nueva[i]).lstrip("'"),
+                                         "vacío → dato" if actual in (None, "") else "cambia"])
                 if cambio:
                     cambios.append((r, nueva))
             # SKU de la marca que no están en la pestaña
@@ -494,13 +508,17 @@ def sincronizar(cliente, escribir: bool = False, log=print) -> dict:
                     if i < ancho and que == "fecha":
                         f[i] = hoy
                 filas_nuevas.append(f)
+                revision.append([hoja, "(al final)", "", k, "", "", "", info_m[k].get("nombre") or "", "SKU nuevo"])
             resumen["hojas"][hoja] = {"filas_cambiadas": len(cambios), "celdas": celdas, "skus_nuevos": [x[1] for x in filas_nuevas],
                                       "sin_cruce": sin_match[:30], "columnas_no_verificadas": cols_mal}
             log(f"[SYNC APPSHEET] {hoja}: {len(cambios)} fila(s) / {celdas} celda(s) a actualizar, {len(filas_nuevas)} SKU nuevo(s), "
                 f"{len(sin_match)} SKU sin cruce" + (f", columnas no verificadas: {', '.join(cols_mal)}" if cols_mal else ""))
             if not escribir:
-                for r, nueva in cambios[:10]:
-                    log(f"    fila {r}: {nueva[1]} → {[(_letra(i), nueva[i]) for i in cols_ok if i < len(nueva) and nueva[i] != (valores[r - 1][i] if i < len(valores[r - 1]) else None)]}")
+                for r, nueva in cambios[:5]:
+                    prev = valores[r - 1]
+                    log(f"    fila {r}: {nueva[1]} → " + ", ".join(
+                        f"{_letra(i)}: {prev[i] if i < len(prev) else ''!r} → {nueva[i]!r}"
+                        for i in sorted(cols_ok) if i < len(nueva) and nueva[i] != (prev[i] if i < len(prev) else None)))
                 continue
             ult_col = _letra(ancho - 1)
             for r, nueva in cambios:
@@ -516,6 +534,12 @@ def sincronizar(cliente, escribir: bool = False, log=print) -> dict:
                 else:
                     ini = len(valores) + 1
                     gx.escribir(hoja, f"A{ini}:{ult_col}{ini + len(filas_nuevas) - 1}", filas_nuevas)
+        if not escribir:
+            try:
+                gx.escribir_revision(revision)
+                log(f"[SYNC APPSHEET] Detalle de {len(revision) - 1} cambio(s) en la pestaña «{HOJA_REVISION}» del Excel")
+            except Exception as ex:
+                log(f"[SYNC APPSHEET] No se pudo escribir la pestaña de revisión: {ex}")
     finally:
         gx.cerrar()
     return resumen

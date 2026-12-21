@@ -135,6 +135,8 @@ FRACCION_PALLET_ALERTA = 0.75
 
 import re as _re
 _FECHA_EN_LOTE = _re.compile(r"[\s\-–_]*\(?\s*(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{2,4})\s*\)?\s*$")
+# Mes/año adelante: "05/28 - TEGH" (igual que wms_lote_sin_fecha del script 137)
+_MES_ANTES_LOTE = _re.compile(r"^(\d{1,2})[/.](\d{2}|\d{4})\s*[_–-]\s*([A-Z0-9][A-Z0-9 ._/-]*)$")
 
 
 def lote_base_y_fecha(lote):
@@ -150,6 +152,10 @@ def lote_base_y_fecha(lote):
         if 1 <= d <= 31 and 1 <= mes <= 12:
             fecha = f"{a:04d}-{mes:02d}-{d:02d}"
             t = t[:m.start()].strip(" -–_")
+    else:
+        m2 = _MES_ANTES_LOTE.match(t)
+        if m2 and 1 <= int(m2.group(1)) <= 12 and m2.group(3).strip(" -–_"):
+            t = m2.group(3).strip(" -–_")
     if t in ("", ".", "-", "S/L", "SL", "SIN LOTE", "NAN", "NONE"):
         t = "S/L"
     return t, fecha
@@ -178,9 +184,15 @@ def armar_fisico_vs_ns(tareas, conteos, ubicaciones, foto_wms, foto_ns, ns_ubica
     tareas_ok = {t["id"] for t in ultima.values()}
     contadas = set(ultima)
     fis, fis_venc, fis_nombres = {}, {}, {}
+    lpn_contados = set()      # pallets contados (en cualquier ubicación)
+    lpn_donde = {}            # (sku, lpn) -> {ubicación: unidades}: para avisar si el mismo LPN se contó en dos lugares
     for c in conteos:
         if c.get("tarea_id") not in tareas_ok:
             continue
+        if c.get("lpn"):
+            lpn_contados.add((k(c.get("sku")), k(c.get("lpn"))))
+            d = lpn_donde.setdefault((k(c.get("sku")), k(c.get("lpn"))), {})
+            d[k(c.get("ubicacion"))] = d.get(k(c.get("ubicacion")), 0) + int(c.get("unidades") or 0)
         lb, fl = lote_base_y_fecha(c.get("lote"))
         key = (k(c.get("sku")), lb)
         fis[key] = fis.get(key, 0) + int(c.get("unidades") or 0)
@@ -191,7 +203,9 @@ def armar_fisico_vs_ns(tareas, conteos, ubicaciones, foto_wms, foto_ns, ns_ubica
     por_lpn = {}
     for f in foto_wms:
         key = (k(f.get("sku")), lote_base_y_fecha(f.get("lote"))[0])
-        if k(f.get("ubicacion")) not in contadas:
+        # Un pallet que se movió después de la foto y se contó en otra ubicación ya está en el físico:
+        # no se suma otra vez como "sin contar" en la ubicación donde estaba
+        if k(f.get("ubicacion")) not in contadas and (k(f.get("sku")), k(f.get("lpn"))) not in lpn_contados:
             sin_contar[key] = sin_contar.get(key, 0) + int(f.get("unidades") or 0)
         if f.get("lpn"):
             lk = (k(f.get("sku")), k(f.get("lpn")))
@@ -257,8 +271,11 @@ def armar_fisico_vs_ns(tareas, conteos, ubicaciones, foto_wms, foto_ns, ns_ubica
         for c in ("Físico UN", "NetSuite UN", "WMS sin contar UN"):
             a[c] += r[c]
     pendientes = sum(1 for u in ubicaciones if u.get("estado") in ("PENDIENTE",) and k(u.get("ubicacion")) not in contadas)
+    lpn_repetidos = [{"SKU": sku, "LPN": lpn, "Ubicaciones": ", ".join(f"{u}: {un:,}".replace(",", ".") for u, un in sorted(d.items())),
+                      "UN contadas": sum(d.values())}
+                     for (sku, lpn), d in sorted(lpn_donde.items()) if len([u for u in d if u]) > 1]
     info = {"contadas": len(contadas), "sin_contar": pendientes, "ubicaciones": len(ubicaciones),
-            "ns_ubicaciones": sorted(elegidas)}
+            "ns_ubicaciones": sorted(elegidas), "lpn_repetidos": lpn_repetidos}
     return por_lote, list(agg.values()), info
 
 class InventarioGeneralModulo:
@@ -2480,7 +2497,7 @@ class InventarioGeneralModulo:
         self._notificar("Preparando físico vs NetSuite...", "#0284C7")
         try:
             tareas = self._todo("wms_invgen_tareas", "id,ubicacion,ronda,estado,contado_en", evento_id=self._ev_id)
-            conteos = self._todo("wms_invgen_conteos", "tarea_id,sku,lote,vencimiento,unidades", evento_id=self._ev_id)
+            conteos = self._todo("wms_invgen_conteos", "tarea_id,ubicacion,lpn,sku,lote,vencimiento,unidades", evento_id=self._ev_id)
             ubic = self._todo("wms_invgen_ubicaciones", "ubicacion,estado", evento_id=self._ev_id)
             foto_wms = self._todo("wms_invgen_foto_wms", "ubicacion,lpn,sku,lote,unidades", evento_id=self._ev_id)
             try:
@@ -2584,6 +2601,8 @@ class InventarioGeneralModulo:
                 ("Valor neto de la diferencia ($)", f"=SUM('Por SKU'!M5:M{ult_s})", "$#,##0;-$#,##0;-", "Costo promedio de NetSuite"),
                 ("Ubicaciones contadas", info["contadas"], NUM, f"de {info['ubicaciones']} del inventario"),
                 ("Ubicaciones sin contar", info["sin_contar"], NUM, ""),
+                ("LPN contados en más de una ubicación", len(info["lpn_repetidos"]), NUM,
+                 "Revisar en la hoja «LPN repetidos»: o la etiqueta está duplicada o el pallet se contó dos veces" if info["lpn_repetidos"] else ""),
                 ("Regla de alerta", "3/4 de pallet", None,
                  "UN por pallet: logística > maestra (cajas por pallet × UN por caja) > LPN más grande del SKU en el WMS"),
             ]
@@ -2598,6 +2617,12 @@ class InventarioGeneralModulo:
             wr.cell(fila_n, 1, "Ubicaciones de NetSuite incluidas").font = Font(name=F, bold=True, size=11, color="1F3864")
             for j, u in enumerate(info["ns_ubicaciones"] or ["(todas)"], fila_n + 1):
                 wr.cell(j, 1, u).font = fn
+            if info["lpn_repetidos"]:
+                wd = wb.create_sheet("LPN repetidos")
+                hoja(wd, "LPN contados en más de una ubicación", sub + " · se suman todas las ubicaciones en el físico",
+                     ["SKU", "LPN", "Ubicaciones", "UN contadas"], [14, 16, 60, 13],
+                     [(lambda r, x=x: [x["SKU"], x["LPN"], x["Ubicaciones"], x["UN contadas"]]) for x in info["lpn_repetidos"]],
+                     {"UN contadas": NUM})
             os.makedirs("reportes_inventario", exist_ok=True)
             ruta = os.path.join("reportes_inventario", f"Fisico_vs_NetSuite_{ev.get('codigo')}_{datetime.now():%Y%m%d_%H%M}.xlsx")
             wb.save(ruta)
