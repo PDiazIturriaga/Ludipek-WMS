@@ -127,6 +127,112 @@ TIPOS = [("ALTURA", "Altura"), ("PICKING", "Picking"), ("OTRAS", "Otras (arena, 
 COLOR_ESTADO = {"OK": "#10B981", "CONFIRMADA": "#F87171", "DIFERENCIA": "#F59E0B", "PENDIENTE": "#94A3B8"}
 
 
+# ---------------------------------------------------------------------
+# Físico vs NetSuite (SKU, lote y vencimiento) con alerta de 3/4 de pallet
+# ---------------------------------------------------------------------
+FRACCION_PALLET_ALERTA = 0.75
+
+
+def armar_fisico_vs_ns(tareas, conteos, ubicaciones, foto_wms, foto_ns, ns_ubicaciones, maestra, logistica):
+    """Devuelve (por_lote, por_sku, info). Físico = último conteo de cada ubicación contada (incluye las que
+    están en reconteo, con su primer conteo). Lo que el WMS tenía en ubicaciones aún sin contar va aparte
+    ("WMS sin contar") para no confundirlo con un faltante. NetSuite = suma de las ubicaciones elegidas.
+    UN por pallet: logística (wms_sku_logistica) > maestra (cajas por pallet × UN por caja) > el LPN más grande
+    del SKU en la foto del WMS."""
+    def k(x):
+        return str(x or "").strip().upper()
+
+    def venc(x):
+        return str(x or "")[:10]
+
+    ultima = {}
+    for t in tareas:
+        if t.get("estado") == "ANULADA" or not t.get("contado_en"):
+            continue
+        u = k(t.get("ubicacion"))
+        if u not in ultima or int(t.get("ronda") or 1) > int(ultima[u].get("ronda") or 1):
+            ultima[u] = t
+    tareas_ok = {t["id"] for t in ultima.values()}
+    contadas = set(ultima)
+    fis, fis_venc = {}, {}
+    for c in conteos:
+        if c.get("tarea_id") not in tareas_ok:
+            continue
+        key = (k(c.get("sku")), k(c.get("lote")) or "S/L")
+        fis[key] = fis.get(key, 0) + int(c.get("unidades") or 0)
+        if c.get("vencimiento"):
+            fis_venc.setdefault(key, set()).add(venc(c.get("vencimiento")))
+    sin_contar, lpn_max = {}, {}
+    por_lpn = {}
+    for f in foto_wms:
+        key = (k(f.get("sku")), k(f.get("lote")) or "S/L")
+        if k(f.get("ubicacion")) not in contadas:
+            sin_contar[key] = sin_contar.get(key, 0) + int(f.get("unidades") or 0)
+        if f.get("lpn"):
+            lk = (k(f.get("sku")), k(f.get("lpn")))
+            por_lpn[lk] = por_lpn.get(lk, 0) + int(f.get("unidades") or 0)
+    for (sku, _l), un in por_lpn.items():
+        lpn_max[sku] = max(lpn_max.get(sku, 0), un)
+    elegidas = {k(x) for x in (ns_ubicaciones or [])}
+    ns, ns_venc, ns_costo = {}, {}, {}
+    for n in foto_ns:
+        if elegidas and k(n.get("ubicacion_ns")) not in elegidas:
+            continue
+        key = (k(n.get("sku")), k(n.get("lote")) or "S/L")
+        ns[key] = ns.get(key, 0) + float(n.get("cantidad") or 0)
+        if n.get("vencimiento"):
+            ns_venc.setdefault(key, set()).add(venc(n.get("vencimiento")))
+        if n.get("costo_unit") is not None:
+            ns_costo[key[0]] = float(n.get("costo_unit"))
+    info_m = {}
+    for m in maestra:
+        sku = k(m.get("sku"))
+        d = info_m.setdefault(sku, {"descripcion": "", "marca": "", "caja": 1, "cajas_pallet": 0})
+        if m.get("activo") is not False and m.get("descripcion") and not d["descripcion"]:
+            d["descripcion"], d["marca"] = str(m.get("descripcion")), str(m.get("marca") or "").upper()
+        um = k(m.get("unidad_medida"))
+        if um in ("CAJA", "CAJA_MASTER") and int(m.get("multiplo") or 0) > d["caja"]:
+            d["caja"] = int(m.get("multiplo") or 0)
+        if int(m.get("cajas_por_pallet") or 0) > 0:
+            d["cajas_pallet"] = int(m.get("cajas_por_pallet") or 0)
+    pal_log = {k(x.get("sku")): int(x.get("pallet_unidades") or 0) for x in logistica if int(x.get("pallet_unidades") or 0) > 0}
+
+    def pallet(sku):
+        if pal_log.get(sku):
+            return pal_log[sku], "Logística"
+        d = info_m.get(sku) or {}
+        if d.get("cajas_pallet") and d.get("caja"):
+            return d["cajas_pallet"] * d["caja"], "Maestra"
+        if lpn_max.get(sku):
+            return lpn_max[sku], "LPN más grande en WMS"
+        return 0, "Sin dato"
+
+    claves = sorted(set(fis) | set(ns) | set(sin_contar))
+    por_lote = []
+    for sku, lote in claves:
+        d = info_m.get(sku) or {}
+        pu, fuente = pallet(sku)
+        vf, vn = sorted(fis_venc.get((sku, lote), [])), sorted(ns_venc.get((sku, lote), []))
+        por_lote.append({"SKU": sku, "Descripción": d.get("descripcion", ""), "Marca": d.get("marca", ""), "Lote": lote,
+                         "Venc. físico": ", ".join(vf), "Venc. NetSuite": ", ".join(vn),
+                         "Venc. distinto": "SÍ" if vf and vn and set(vf) != set(vn) else "",
+                         "Físico UN": fis.get((sku, lote), 0), "NetSuite UN": ns.get((sku, lote), 0),
+                         "WMS sin contar UN": sin_contar.get((sku, lote), 0),
+                         "UN por pallet": pu, "Fuente pallet": fuente, "Costo unit.": ns_costo.get(sku)})
+    agg = {}
+    for r in por_lote:
+        a = agg.setdefault(r["SKU"], {"SKU": r["SKU"], "Descripción": r["Descripción"], "Marca": r["Marca"], "Lotes": 0,
+                                      "Físico UN": 0, "NetSuite UN": 0, "WMS sin contar UN": 0,
+                                      "UN por pallet": r["UN por pallet"], "Fuente pallet": r["Fuente pallet"],
+                                      "Costo unit.": r["Costo unit."]})
+        a["Lotes"] += 1
+        for c in ("Físico UN", "NetSuite UN", "WMS sin contar UN"):
+            a[c] += r[c]
+    pendientes = sum(1 for u in ubicaciones if u.get("estado") in ("PENDIENTE",) and k(u.get("ubicacion")) not in contadas)
+    info = {"contadas": len(contadas), "sin_contar": pendientes, "ubicaciones": len(ubicaciones),
+            "ns_ubicaciones": sorted(elegidas)}
+    return por_lote, list(agg.values()), info
+
 class InventarioGeneralModulo:
     def __init__(self, page: ft.Page, tarjetas_adaptables=None, kpis_adaptables=None):
         self.page = page
@@ -379,6 +485,8 @@ class InventarioGeneralModulo:
                              self._excel_diferencias, "texto",
                              tooltip="Solo lo que no cuadró: resumen, SKU-lote con diferencia y ubicaciones con diferencia"),
                     ui_boton("Excel completo", ft.Icons.DOWNLOAD_ROUNDED, self._excel, "texto"),
+                    ui_boton("Físico vs NetSuite (Excel)", _ic("COMPARE_ARROWS_ROUNDED", "DOWNLOAD_ROUNDED"), self._excel_fisico_vs_ns, "texto",
+                             tooltip="Conteo físico contra NetSuite por SKU, lote y vencimiento, con alerta si la diferencia supera 3/4 de pallet"),
                     ui_boton("Acta de cierre (PDF)", _ic("PICTURE_AS_PDF_ROUNDED", "PICTURE_AS_PDF_OUTLINED"), self._acta_pdf, "texto",
                              tooltip="Documento informativo: datos del inventario, indicadores, equipo y diferencias"),
                     ui_boton("Ajuste NetSuite (CSV)", _ic("UPLOAD_FILE_ROUNDED", "FILE_UPLOAD_ROUNDED"), self._csv_netsuite, "texto"),
@@ -451,6 +559,7 @@ class InventarioGeneralModulo:
         "wms_invgen_conteos": ("id",), "wms_invgen_ubicaciones": ("ubicacion",),
         "maestra_sku": ("sku", "codigo_barras", "unidad_medida"), "wms_usuarios": ("usuario",),
         "bodega_inventario_ubicacion": ("id",), "bodega_ubicaciones": ("codigo_ubicacion",),
+        "wms_sku_logistica": ("sku",),
     }
 
     def _todo(self, tabla, columnas="*", **filtros):
@@ -797,6 +906,51 @@ class InventarioGeneralModulo:
             self._cerrar_dialogo()
             self._update()
 
+    def _ns_consulta(self, q):
+        """(df, aviso). Prueba la consulta ordenada y, si NetSuite no la acepta, la original.
+        aviso = NetSuite cortó la lectura a mitad de camino (no se usa una foto incompleta)."""
+        for qq in (_suiteql_ordenada(q), q):
+            try:
+                df = consultar_netsuite(qq, max_registros=100000)
+            except TypeError:
+                df = consultar_netsuite(qq)
+            except Exception:
+                df = None
+            if df is not None and not df.empty and obtener_ultimo_error_netsuite():
+                return None, f"NetSuite cortó la lectura en {len(df):,} filas ({obtener_ultimo_error_netsuite()})".replace(",", ".")
+            if df is not None and not df.empty:
+                return df, ""
+        return None, ""
+
+    def _ns_ubicaciones_con_stock(self):
+        """[(id, nombre, nombre completo)] de las ubicaciones de NetSuite con stock. El nombre completo trae la
+        jerarquía ("CL_Fuera de CD : RM-D MARCELO SALAS") para reconocer las de Santiago y las de vendedores."""
+        consultas = [
+            """SELECT ib.location AS loc_id, BUILTIN.DF(ib.location) AS ubicacion_ns, MAX(l.fullname) AS nombre_completo
+                 FROM inventorybalance ib LEFT JOIN location l ON l.id = ib.location
+                WHERE NVL(ib.quantityonhand, 0) <> 0
+                GROUP BY ib.location, BUILTIN.DF(ib.location)""",
+            """SELECT ib.location AS loc_id, BUILTIN.DF(ib.location) AS ubicacion_ns
+                 FROM inventorybalance ib
+                WHERE NVL(ib.quantityonhand, 0) <> 0
+                GROUP BY ib.location, BUILTIN.DF(ib.location)""",
+        ]
+        for q in consultas:
+            df, aviso = self._ns_consulta(q)
+            if df is None or aviso:
+                continue
+            df.columns = [str(c).lower() for c in df.columns]
+            res = []
+            for _, r in df.iterrows():
+                if pd.isna(r.get("loc_id")):
+                    continue
+                completo = r.get("nombre_completo") if "nombre_completo" in df.columns else None
+                res.append((int(float(r["loc_id"])), _limpio(r.get("ubicacion_ns")),
+                            _limpio(completo) if completo is not None and pd.notna(completo) else ""))
+            if res:
+                return res
+        return []
+
     def _foto_ns_leer(self):
         consultas = [
             # 1) por ubicación, SKU, lote y vencimiento, con costo promedio
@@ -819,27 +973,51 @@ class InventarioGeneralModulo:
                 WHERE NVL(ib.quantityonhand, 0) <> 0
                 GROUP BY BUILTIN.DF(ib.location), UPPER(TRIM(i.itemid))""",
         ]
+        # NetSuite entrega como máximo 5.000 filas por consulta: todas las fotos anteriores quedaron cortadas justo
+        # en 5.000 (faltaban bodegas y había filas repetidas). Se lee una ubicación de NetSuite a la vez.
         df, sin_lote, parcial = None, False, ""
-        intentos = [(i, qq) for i, q in enumerate(consultas) for qq in (_suiteql_ordenada(q), q)]
-        for n, (i, q) in enumerate(intentos, start=1):
-            if getattr(self, "_lbl_espera_ns", None) is not None:
-                self._lbl_espera_ns.value = (f"Consultando el stock por bodega, SKU y lote (intento {n} de {len(intentos)})..."
-                                             if n > 1 else "Consultando el stock por bodega, SKU y lote...")
-                self._update()
-            try:
-                df = consultar_netsuite(q, max_registros=100000)
-            except TypeError:
-                df = consultar_netsuite(q)
-            except Exception:
-                df = None
-            if df is not None and not df.empty and obtener_ultimo_error_netsuite():
-                # NetSuite cortó a mitad de la lectura: una foto incompleta deja bodegas afuera. No se usa.
-                parcial = f"NetSuite cortó la lectura en {len(df):,} filas ({obtener_ultimo_error_netsuite()})".replace(",", ".")
-                df = None
-                break
-            if df is not None and not df.empty:
-                sin_lote = i == 2
-                break
+        self._ns_nombre_completo = {}
+        ubics = self._ns_ubicaciones_con_stock()
+        if ubics:
+            partes, var = [], None
+            for k, (loc_id, nombre, completo) in enumerate(ubics, start=1):
+                self._ns_nombre_completo[nombre] = completo or nombre
+                if getattr(self, "_lbl_espera_ns", None) is not None:
+                    self._lbl_espera_ns.value = f"Leyendo ubicación {k} de {len(ubics)}: {nombre}"
+                    self._update()
+                d_loc = None
+                for i in (range(len(consultas)) if var is None else [var]):
+                    q = consultas[i].replace("WHERE NVL(ib.quantityonhand, 0) <> 0",
+                                             f"WHERE NVL(ib.quantityonhand, 0) <> 0 AND ib.location = {int(loc_id)}")
+                    d_loc, parcial = self._ns_consulta(q)
+                    if parcial:
+                        parcial = f"{nombre}: {parcial}"
+                        break
+                    if d_loc is not None:
+                        var = i
+                        break
+                if parcial:
+                    break
+                if d_loc is None:
+                    parcial = f"No se pudo leer la ubicación {nombre} ({obtener_ultimo_error_netsuite() or 'sin datos'})"
+                    break
+                if len(d_loc) >= 5000:
+                    parcial = f"{nombre} llegó al máximo de 5.000 filas de NetSuite"
+                    break
+                partes.append(d_loc)
+            if not parcial and partes:
+                partes = [x.rename(columns=lambda c: str(c).lower()) for x in partes]
+                df = pd.concat(partes, ignore_index=True)
+                sin_lote = var == 2
+        else:
+            # Sin lista de ubicaciones (la cuenta no la entrega): una sola consulta, como antes
+            for i, q in enumerate(consultas):
+                df, parcial = self._ns_consulta(q)
+                if parcial or df is not None:
+                    sin_lote = i == 2
+                    break
+            if df is not None and len(df) >= 5000:
+                parcial, df = "NetSuite entregó el máximo de 5.000 filas: la foto quedaría incompleta", None
         self._cerrar_espera_ns()
         if parcial:
             self._notificar(f"{parcial}. No se guardó nada: vuelva a sacar la foto de NetSuite.", "#B91C1C")
@@ -872,7 +1050,8 @@ class InventarioGeneralModulo:
                         [u for u in totales if u.strip().upper() == "BODEGA PRINCIPAL"]
         checks = {}
         filas_chk = []
-        for u, t in sorted(totales.items(), key=lambda kv: -kv[1]):
+        completos = getattr(self, "_ns_nombre_completo", {}) or {}
+        for u, t in sorted(totales.items(), key=lambda kv: (completos.get(kv[0]) or kv[0]).upper()):
             chk = ft.Checkbox(value=u in sugeridas, active_color=UI["acento"], check_color="#FFFFFF")
             checks[u] = chk
 
@@ -884,13 +1063,25 @@ class InventarioGeneralModulo:
                 bgcolor=UI["card_alt"],
                 content=ft.Row([
                     chk,
-                    ft.Text(u or "(sin ubicación)", size=13, weight=ft.FontWeight.W_600, color=UI["texto"], expand=True),
+                    ft.Column([
+                        ft.Text(u or "(sin ubicación)", size=13, weight=ft.FontWeight.W_600, color=UI["texto"]),
+                        *([ft.Text(completos[u], size=11, color=UI["texto_3"])]
+                          if completos.get(u) and completos[u].strip().upper() != (u or "").strip().upper() else []),
+                    ], spacing=0, tight=True, expand=True),
                     ft.Text(f"{_n(t)} UN", size=12.5, color=UI["texto_2"]),
                 ], spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER)))
 
         def marcar_todas(valor):
             for c in checks.values():
                 c.value = valor
+            self._update()
+
+        def marcar_santiago(e=None):
+            """Todas las de Chile salvo Concepción y Temuco (incluye Fuera de CD y vendedores RM). Se puede ajustar a mano."""
+            otras = ("CONCEP", "TEMUCO", "CENTRICA", "CÉNTRICA", "TRUJILLO", "LIMA", "PERU", "PERÚ")
+            for u, c in checks.items():
+                txt = f"{u} {completos.get(u) or ''}".upper()
+                c.value = not any(k in txt for k in otras)
             self._update()
 
         def guardar(ev):
@@ -911,7 +1102,8 @@ class InventarioGeneralModulo:
             bgcolor=UI["card"], title=ft.Text("Ubicaciones de NetSuite de esta bodega", size=18, weight=ft.FontWeight.W_700, color=UI["texto"]),
             content=ft.Container(width=520, height=360, content=ft.Column(
                 [ft.Text("Marque las ubicaciones de NetSuite que corresponden a la bodega que se inventaría.", size=12, color=UI["texto_2"])]
-                + [ft.Row([ui_boton("Marcar todas", None, lambda e: marcar_todas(True), "texto"),
+                + [ft.Row([ui_boton("Marcar Santiago", None, marcar_santiago, "texto"),
+                           ui_boton("Marcar todas", None, lambda e: marcar_todas(True), "texto"),
                            ui_boton("Ninguna", None, lambda e: marcar_todas(False), "texto")], spacing=4)]
                 + filas_chk, spacing=6, scroll=ft.ScrollMode.AUTO)),
             actions=[ui_boton("Cancelar", None, self._cerrar_dialogo, "texto"), ui_boton("Guardar foto", ft.Icons.SAVE_ROUNDED, guardar)],
@@ -2232,6 +2424,139 @@ class InventarioGeneralModulo:
             descargar_o_abrir_archivo(self.page, ruta)
         except Exception as ex:
             self._notificar(f"Error generando el Excel de la foto: {_error(ex)}", "#B91C1C")
+
+    def _excel_fisico_vs_ns(self, e=None):
+        """Físico contra NetSuite por SKU, lote y vencimiento, con alerta si la diferencia supera 3/4 de pallet."""
+        ev = self.evento or {}
+        if not self._ev_id:
+            return
+        if not ev.get("foto_ns_en"):
+            self._notificar("Falta la foto de NetSuite.", "#D97706")
+            return
+        self._notificar("Preparando físico vs NetSuite...", "#0284C7")
+        try:
+            tareas = self._todo("wms_invgen_tareas", "id,ubicacion,ronda,estado,contado_en", evento_id=self._ev_id)
+            conteos = self._todo("wms_invgen_conteos", "tarea_id,sku,lote,vencimiento,unidades", evento_id=self._ev_id)
+            ubic = self._todo("wms_invgen_ubicaciones", "ubicacion,estado", evento_id=self._ev_id)
+            foto_wms = self._todo("wms_invgen_foto_wms", "ubicacion,lpn,sku,lote,unidades", evento_id=self._ev_id)
+            foto_ns = self._todo("wms_invgen_foto_ns", "ubicacion_ns,sku,lote,vencimiento,cantidad,costo_unit", evento_id=self._ev_id)
+            maestra = self._todo("maestra_sku", "sku,descripcion,marca,multiplo,unidad_medida,activo,cajas_por_pallet")
+            try:
+                logistica = self._todo("wms_sku_logistica", "sku,pallet_unidades")
+            except Exception:
+                logistica = []
+            por_lote, por_sku, info = armar_fisico_vs_ns(tareas, conteos, ubic, foto_wms, foto_ns,
+                                                         ev.get("ns_ubicaciones") or [], maestra, logistica)
+            from openpyxl import Workbook
+            from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+            from openpyxl.utils import get_column_letter
+            from openpyxl.formatting.rule import FormulaRule
+            F = "Arial"
+            fh, fn, fb = Font(name=F, bold=True, color="FFFFFF", size=10), Font(name=F, size=10), Font(name=F, size=10, bold=True)
+            fill_h = PatternFill("solid", fgColor="1F3864")
+            lado = Side(style="thin", color="D9D9D9")
+            borde = Border(left=lado, right=lado, top=lado, bottom=lado)
+            NUM, NUMS = "#,##0;(#,##0);-", "+#,##0;-#,##0;0"
+            wb = Workbook()
+
+            def hoja(ws, titulo, sub, cols, anchos, filas, fmt):
+                ws["A1"], ws["A2"] = titulo, sub
+                ws["A1"].font = Font(name=F, size=14, bold=True, color="1F3864")
+                ws["A2"].font = Font(name=F, size=9, italic=True, color="595959")
+                for i, (c, w) in enumerate(zip(cols, anchos), 1):
+                    x = ws.cell(4, i, c)
+                    x.font, x.fill, x.border = fh, fill_h, borde
+                    x.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+                    ws.column_dimensions[get_column_letter(i)].width = w
+                ws.row_dimensions[4].height = 32
+                for r, fila in enumerate(filas, 5):
+                    for i, v in enumerate(fila(r), 1):
+                        x = ws.cell(r, i, v)
+                        x.font, x.border = fn, borde
+                        if cols[i - 1] in fmt:
+                            x.number_format = fmt[cols[i - 1]]
+                ult = 4 + len(filas)
+                ws.freeze_panes = "B5"
+                ws.auto_filter.ref = f"A4:{get_column_letter(len(cols))}{max(ult, 5)}"
+                ws.sheet_view.showGridLines = False
+                return ult
+
+            umbral = FRACCION_PALLET_ALERTA
+            sub = (f"{ev.get('codigo')} · {ev.get('bodega')} · NetSuite: {', '.join(info['ns_ubicaciones']) or 'todas'} · "
+                   f"foto NetSuite {formatear_fecha_hora_chile(ev.get('foto_ns_en'))} · generado {datetime.now():%d-%m-%Y %H:%M}")
+            # --- por SKU
+            ws = wb.active
+            ws.title = "Por SKU"
+            cols = ["SKU", "Descripción", "Marca", "Lotes", "Físico UN", "NetSuite UN", "Diferencia UN", "WMS sin contar UN",
+                    "UN por pallet", "Diferencia en pallets", "Alerta", "Fuente pallet", "Valor diferencia ($)"]
+            filas = sorted(por_sku, key=lambda x: -abs(x["Físico UN"] - x["NetSuite UN"]))
+            ult_s = hoja(ws, "Físico vs NetSuite por SKU", sub, cols, [14, 40, 14, 7, 12, 12, 12, 12, 10, 11, 22, 18, 14],
+                         [(lambda r, x=x: [x["SKU"], x["Descripción"], x["Marca"], x["Lotes"], x["Físico UN"], x["NetSuite UN"],
+                                           f"=E{r}-F{r}", x["WMS sin contar UN"], x["UN por pallet"] or None,
+                                           f'=IF(I{r}>0,G{r}/I{r},"")',
+                                           f'=IF(AND(I{r}>0,ABS(G{r})>{umbral}*I{r}),"ALERTA > 3/4 pallet","")',
+                                           x["Fuente pallet"],
+                                           (f"=G{r}*{x['Costo unit.']}" if x["Costo unit."] is not None else None)]) for x in filas],
+                         {"Físico UN": NUM, "NetSuite UN": NUM, "Diferencia UN": NUMS, "WMS sin contar UN": NUM,
+                          "UN por pallet": NUM, "Diferencia en pallets": "+0.00;-0.00;0", "Valor diferencia ($)": "$#,##0;-$#,##0;-"})
+            # --- por SKU, lote y vencimiento
+            wl = wb.create_sheet("Por SKU, lote y venc.")
+            cols = ["SKU", "Descripción", "Lote", "Venc. físico", "Venc. NetSuite", "Venc. distinto", "Físico UN", "NetSuite UN",
+                    "Diferencia UN", "WMS sin contar UN", "UN por pallet", "Diferencia en pallets", "Alerta"]
+            filas_l = sorted(por_lote, key=lambda x: (x["SKU"], x["Lote"]))
+            ult_l = hoja(wl, "Físico vs NetSuite por SKU, lote y vencimiento", sub, cols,
+                         [14, 36, 14, 12, 12, 9, 11, 11, 11, 12, 10, 11, 22],
+                         [(lambda r, x=x: [x["SKU"], x["Descripción"], x["Lote"], x["Venc. físico"], x["Venc. NetSuite"],
+                                           x["Venc. distinto"], x["Físico UN"], x["NetSuite UN"], f"=G{r}-H{r}",
+                                           x["WMS sin contar UN"], x["UN por pallet"] or None, f'=IF(K{r}>0,I{r}/K{r},"")',
+                                           f'=IF(AND(K{r}>0,ABS(I{r})>{umbral}*K{r}),"ALERTA > 3/4 pallet","")']) for x in filas_l],
+                         {"Físico UN": NUM, "NetSuite UN": NUM, "Diferencia UN": NUMS, "WMS sin contar UN": NUM,
+                          "UN por pallet": NUM, "Diferencia en pallets": "+0.00;-0.00;0"})
+            rojo = PatternFill("solid", fgColor="FDE9E7")
+            ws.conditional_formatting.add(f"A5:M{max(ult_s, 5)}", FormulaRule(formula=['$K5<>""'], fill=rojo))
+            wl.conditional_formatting.add(f"A5:M{max(ult_l, 5)}", FormulaRule(formula=['$M5<>""'], fill=rojo))
+            # --- resumen
+            wr = wb.create_sheet("Resumen", 0)
+            wr.sheet_view.showGridLines = False
+            wr.column_dimensions["A"].width, wr.column_dimensions["B"].width, wr.column_dimensions["C"].width = 48, 16, 70
+            wr["A1"] = "Físico vs NetSuite"
+            wr["A1"].font = Font(name=F, size=14, bold=True, color="1F3864")
+            wr["A2"] = sub
+            wr["A2"].font = Font(name=F, size=9, italic=True, color="595959")
+            datos = [
+                ("SKU comparados", f"=COUNTA('Por SKU'!A5:A{ult_s})", NUM, ""),
+                ("SKU con alerta (> 3/4 de pallet)", f"=COUNTIF('Por SKU'!K5:K{ult_s},\"ALERTA*\")", NUM, "Filas en rojo en la hoja Por SKU"),
+                ("SKU-lote con alerta", f"=COUNTIF('Por SKU, lote y venc.'!M5:M{ult_l},\"ALERTA*\")", NUM, "Puede ser solo cambio de lote: mirar primero Por SKU"),
+                ("SKU-lote con vencimiento distinto", f"=COUNTIF('Por SKU, lote y venc.'!F5:F{ult_l},\"SÍ\")", NUM, ""),
+                ("Físico UN", f"=SUM('Por SKU'!E5:E{ult_s})", NUM, ""),
+                ("NetSuite UN", f"=SUM('Por SKU'!F5:F{ult_s})", NUM, ""),
+                ("Diferencia neta UN", f"=SUM('Por SKU'!G5:G{ult_s})", NUMS, "Positivo = sobra físico; negativo = falta"),
+                ("WMS en ubicaciones sin contar UN", f"=SUM('Por SKU'!H5:H{ult_s})", NUM,
+                 "Mientras haya ubicaciones sin contar, una parte de la diferencia es solo conteo pendiente"),
+                ("Valor neto de la diferencia ($)", f"=SUM('Por SKU'!M5:M{ult_s})", "$#,##0;-$#,##0;-", "Costo promedio de NetSuite"),
+                ("Ubicaciones contadas", info["contadas"], NUM, f"de {info['ubicaciones']} del inventario"),
+                ("Ubicaciones sin contar", info["sin_contar"], NUM, ""),
+                ("Regla de alerta", "3/4 de pallet", None,
+                 "UN por pallet: logística > maestra (cajas por pallet × UN por caja) > LPN más grande del SKU en el WMS"),
+            ]
+            for i, (et, v, fmt, nota) in enumerate(datos, 4):
+                a, b, c = wr.cell(i, 1, et), wr.cell(i, 2, v), wr.cell(i, 3, nota)
+                a.font, b.font, c.font = fn, fb, Font(name=F, size=9, color="595959")
+                if fmt:
+                    b.number_format = fmt
+                for x in (a, b, c):
+                    x.border = borde
+            fila_n = 4 + len(datos) + 1
+            wr.cell(fila_n, 1, "Ubicaciones de NetSuite incluidas").font = Font(name=F, bold=True, size=11, color="1F3864")
+            for j, u in enumerate(info["ns_ubicaciones"] or ["(todas)"], fila_n + 1):
+                wr.cell(j, 1, u).font = fn
+            os.makedirs("reportes_inventario", exist_ok=True)
+            ruta = os.path.join("reportes_inventario", f"Fisico_vs_NetSuite_{ev.get('codigo')}_{datetime.now():%Y%m%d_%H%M}.xlsx")
+            wb.save(ruta)
+            self._notificar(f"Físico vs NetSuite listo: {len(por_sku)} SKU.", "#047857")
+            descargar_o_abrir_archivo(self.page, ruta)
+        except Exception as ex:
+            self._notificar(f"No se pudo armar físico vs NetSuite: {_error(ex)}", "#B91C1C")
 
     def _excel(self, e=None):
         if not self._ev_id:

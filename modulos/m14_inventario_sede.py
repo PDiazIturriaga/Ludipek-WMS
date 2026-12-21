@@ -795,9 +795,56 @@ class InventarioSede:
             self._notificar(f"No se pudieron traer: {_error(ex)}", "#B91C1C")
         self.refrescar()
 
+    def _ns_leer(self, q):
+        """(df, cortada). Consulta ordenada y, si NetSuite no la acepta, la original."""
+        for qq in (_suiteql_ordenada(q), q):
+            try:
+                df = consultar_netsuite(qq, max_registros=100000)
+            except TypeError:
+                df = consultar_netsuite(qq)
+            except Exception:
+                df = None
+            if df is not None and not df.empty and obtener_ultimo_error_netsuite():
+                return None, True
+            if df is not None and not df.empty:
+                return df, False
+        return None, False
+
     def _consultar_ns(self, consultas):
+        """NetSuite entrega como máximo 5.000 filas por consulta (las fotos anteriores quedaron cortadas justo en
+        5.000). Las consultas de stock (inventorybalance) se leen una ubicación de NetSuite a la vez."""
         if consultar_netsuite is None:
             return None, -1
+        if consultas and all("FROM inventorybalance ib" in q and "WHERE NVL(ib.quantityonhand, 0) <> 0" in q for q in consultas):
+            locs, _c = self._ns_leer("""SELECT ib.location AS loc_id FROM inventorybalance ib
+                                         WHERE NVL(ib.quantityonhand, 0) <> 0 GROUP BY ib.location""")
+            if locs is not None and not locs.empty:
+                locs.columns = [str(c).lower() for c in locs.columns]
+                ids = [int(float(x)) for x in locs["loc_id"].dropna().tolist()]
+                partes, var = [], None
+                for loc in ids:
+                    d_loc = None
+                    for i in (range(len(consultas)) if var is None else [var]):
+                        d_loc, cortada = self._ns_leer(consultas[i].replace(
+                            "WHERE NVL(ib.quantityonhand, 0) <> 0", f"WHERE NVL(ib.quantityonhand, 0) <> 0 AND ib.location = {loc}"))
+                        if cortada:
+                            return None, -1
+                        if d_loc is not None:
+                            var = i
+                            break
+                    if d_loc is None or len(d_loc) >= 5000:
+                        return None, -1      # una ubicación sin leer o en el tope: foto incompleta, no se usa
+                    partes.append(d_loc.rename(columns=lambda c: str(c).lower()))
+                if partes:
+                    df = pd.concat(partes, ignore_index=True)
+                    for col in ("cantidad", "costo_unit"):
+                        if col in df.columns:
+                            df[col] = pd.to_numeric(df[col], errors="coerce")
+                    if "cantidad" in df.columns:
+                        df["cantidad"] = df["cantidad"].fillna(0)
+                    if "ubicacion_ns" in df.columns:
+                        df["ubicacion_ns"] = df["ubicacion_ns"].fillna("").astype(str).str.strip()
+                    return df, var
         for i, qq in enumerate(consultas):
             for q in (_suiteql_ordenada(qq), qq):
                 try:
