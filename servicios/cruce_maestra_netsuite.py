@@ -89,6 +89,7 @@ def _paginar(consultar, plantilla: str, clave: str, lote: int = 1000, maximo: in
             raise RuntimeError("NetSuite no respondió")
         if df.empty:
             break
+        df.columns = [str(c).lower() for c in df.columns]
         recs = df.to_dict("records")
         filas += recs
         nuevo = max(int(float(r.get(clave) or 0)) for r in recs)
@@ -116,12 +117,17 @@ def leer_articulos_ns(consultar) -> list:
 
 
 def leer_stock_ns(consultar) -> dict:
-    """{ns_id: {"CL": un, "PE": un}} sumando todas las ubicaciones de cada país."""
-    locs = consultar("SELECT id, name FROM location", max_registros=500)
+    """{ns_id: {"CL": un, "PE": un}} sumando todas las ubicaciones de cada país.
+    Las ubicaciones se sacan del propio stock (como el inventario por sede), no de la tabla location."""
+    locs = consultar("SELECT ib.location AS loc_id, BUILTIN.DF(ib.location) AS nombre FROM inventorybalance ib "
+                     "WHERE NVL(ib.quantityonhand, 0) <> 0 GROUP BY ib.location, BUILTIN.DF(ib.location)", max_registros=1000)
+    if locs is None:
+        raise RuntimeError("NetSuite no entregó las ubicaciones con stock")
+    locs.columns = [str(c).lower() for c in locs.columns]
     ids_pe, ids_cl = [], []
-    for _, l in (locs if locs is not None else pd.DataFrame()).iterrows():
-        nombre = _sin_acentos(_txt(l.get("name")).upper())
-        lid = _id(l.get("id"))
+    for _, l in locs.iterrows():
+        nombre = _sin_acentos(_txt(l.get("nombre")).upper())
+        lid = _id(l.get("loc_id"))
         if lid.isdigit():
             (ids_pe if any(p in nombre for p in PALABRAS_PERU) else ids_cl).append(lid)
     stock = {}
@@ -135,6 +141,7 @@ def leer_stock_ns(consultar) -> dict:
         for f in filas:
             k = _id(f.get("item"))
             stock.setdefault(k, {"CL": 0.0, "PE": 0.0})[pais] += float(f.get("un") or 0)
+    stock["_diag"] = {"ubic_cl": len(ids_cl), "ubic_pe": len(ids_pe), "articulos": len(stock)}
     return stock
 
 
@@ -236,7 +243,8 @@ def cruzar(articulos: list, stock: dict, maestra: list) -> dict:
         "Código de barras": orden(codigos),
         "Control de lote": orden(lotes),
         "Nombre distinto": orden(nombres),
-        "_totales": {"articulos_ns": len(ns), "skus_wms": sum(1 for f in wms.values() if act(f))},
+        "_totales": {"articulos_ns": len(ns), "skus_wms": sum(1 for f in wms.values() if act(f)),
+                     "stock": stock.get("_diag", {})},
     }
 
 
@@ -254,7 +262,10 @@ def excel_cruce(res: dict, carpeta: str = "reportes_recepcion") -> str:
     ws["A1"] = "Cruce de la maestra del WMS con NetSuite"
     ws["A1"].font = Font(name=F, size=14, bold=True, color="1F3864")
     ws["A2"] = (f"Generado {datetime.now():%d-%m-%Y %H:%M} · {res['_totales']['articulos_ns']:,} artículos en NetSuite · "
-                f"{res['_totales']['skus_wms']:,} SKU activos en el WMS").replace(",", ".")
+                f"{res['_totales']['skus_wms']:,} SKU activos en el WMS · stock de "
+                f"{res['_totales'].get('stock', {}).get('ubic_cl', 0)} ubicaciones de Chile y "
+                f"{res['_totales'].get('stock', {}).get('ubic_pe', 0)} de Perú "
+                f"({res['_totales'].get('stock', {}).get('articulos', 0):,} artículos con stock)").replace(",", ".")
     ws["A2"].font = Font(name=F, size=9, italic=True, color="595959")
     explic = {
         "Faltan en el WMS": "Activos en NetSuite y no están en la maestra. Los con stock no se pueden recibir ni contar.",
