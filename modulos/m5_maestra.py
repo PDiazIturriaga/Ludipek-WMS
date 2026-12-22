@@ -1261,8 +1261,8 @@ class MaestraModulo:
                 df_exp = pd.DataFrame(filas)
                 ruta = os.path.join("reportes_recepcion", f"Maestra_SKU_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx")
                 df_exp.to_excel(ruta, index=False)
-                descargar_o_abrir_archivo(self.page, ruta)
                 notificar(f"Catálogo Maestro exportado: {ruta}", "#047857")
+                descargar_o_abrir_archivo(self.page, ruta)     # al final: su botón DESCARGAR AQUÍ queda a la vista
             except Exception as ex:
                 notificar(f"Error exportando Maestra: {ex}", "#B91C1C")
 
@@ -1279,11 +1279,12 @@ class MaestraModulo:
             def trabajo():
                 try:
                     ruta, res = generar_cruce(supabase, consultar_netsuite, leer_tabla_paginada)
-                    descargar_o_abrir_archivo(self.page, ruta)
                     notificar(f"Cruce listo: faltan {len(res['Faltan en el WMS'])} en el WMS · "
                               f"{len(res['No están en NetSuite'])} no están en NetSuite · "
                               f"{len(res['Código de barras'])} con código distinto · "
                               f"{len(res['Control de lote'])} con lote distinto.", "#047857")
+                    # al final: el aviso con el botón DESCARGAR AQUÍ no debe quedar tapado por otro mensaje
+                    descargar_o_abrir_archivo(self.page, ruta)
                 except Exception as ex:
                     notificar(f"No se pudo cruzar con NetSuite: {ex}", "#B91C1C")
             # En el hilo de la pantalla (page.run_thread): así la descarga y los avisos llegan al navegador
@@ -1385,8 +1386,8 @@ class MaestraModulo:
                             ws.column_dimensions[get_column_letter(i)].width = min(max(12, largo + 2), 50)
                         ws.freeze_panes = "A2"
                         ws.auto_filter.ref = ws.dimensions
-                descargar_o_abrir_archivo(self.page, ruta)
                 notificar(f"Productos agregados: {len(filas)} registro(s) de {len(skus)} SKU.", "#047857")
+                descargar_o_abrir_archivo(self.page, ruta)     # al final: su botón DESCARGAR AQUÍ queda a la vista
             except Exception as ex:
                 notificar(f"No se pudo generar el Excel de productos agregados: {ex}", "#B91C1C")
 
