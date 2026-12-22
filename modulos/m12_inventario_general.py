@@ -168,6 +168,19 @@ def _donde_txt(d) -> str:
     return " · ".join(f"{u} ({lpn or 'sin LPN'}): {un:,}".replace(",", ".") for (u, lpn), un in sorted(d.items()))
 
 
+_SKU_FC = _re.compile(r"^([A-Z]+\d+[A-Z]?)[\s-]*FC$")
+
+
+def sku_fisico(sku, skus_maestra=None) -> str:
+    """Fecha corta de Inaba: NetSuite separa ese stock como SKU + "FC" (USA603FC, "LKD650 FC"); en la bodega es el
+    mismo producto del SKU base (mismo código de barras, sus lotes vencen en 2027). Devuelve el SKU base si existe."""
+    s = str(sku or "").strip().upper()
+    m = _SKU_FC.match(s)
+    if m and (skus_maestra is None or m.group(1) in skus_maestra) and (skus_maestra is None or s not in skus_maestra):
+        return m.group(1)
+    return s
+
+
 def armar_fisico_vs_ns(tareas, conteos, ubicaciones, foto_wms, foto_ns, ns_ubicaciones, maestra, logistica):
     """Devuelve (por_lote, por_sku, info). Físico = último conteo de cada ubicación contada (incluye las que
     están en reconteo, con su primer conteo). Lo que el WMS tenía en ubicaciones aún sin contar va aparte
@@ -227,16 +240,20 @@ def armar_fisico_vs_ns(tareas, conteos, ubicaciones, foto_wms, foto_ns, ns_ubica
     for (sku, _l), un in por_lpn.items():
         lpn_max[sku] = max(lpn_max.get(sku, 0), un)
     elegidas = {k(x) for x in (ns_ubicaciones or [])}
+    skus_maestra = {k(m.get("sku")) for m in maestra}
     ns, ns_venc, ns_costo, ns_nombres = {}, {}, {}, {}
     for n in foto_ns:
         if elegidas and k(n.get("ubicacion_ns")) not in elegidas:
             continue
         lb, fl = lote_base_y_fecha(n.get("lote"))
-        key = (k(n.get("sku")), lb)
+        sku_ns = k(n.get("sku"))
+        sku_wms = sku_fisico(sku_ns, skus_maestra)     # USA603FC (fecha corta) = USA603 en la bodega
+        key = (sku_wms, lb)
         ns[key] = ns.get(key, 0) + float(n.get("cantidad") or 0)
         if n.get("vencimiento") or fl:
             ns_venc.setdefault(key, set()).add(venc(n.get("vencimiento")) or fl)
-        ns_nombres.setdefault(key, set()).add(str(n.get("lote_ns") or n.get("lote") or "").strip() or "S/L")
+        nombre = str(n.get("lote_ns") or n.get("lote") or "").strip() or "S/L"
+        ns_nombres.setdefault(key, set()).add(nombre if sku_ns == sku_wms else f"{nombre} [{sku_ns}]")
         if n.get("costo_unit") is not None:
             ns_costo[key[0]] = float(n.get("costo_unit"))
     info_m = {}
@@ -1841,20 +1858,43 @@ class InventarioGeneralModulo:
             foto_ns = self._foto_ns_lotes()
         except Exception:
             foto_ns = []
+        # Fecha corta (script 139): el lote contado como USA603 que llegó en una OC especial es USA603FC en NetSuite.
+        # Se pasa al SKU FC y se suma por artículo + lote: así no salen dos ajustes que se anulan (+USA603 / -USA603FC).
+        try:
+            fc = {(str(x.get("sku_base") or "").strip().upper(), str(x.get("lote") or "").strip().upper()): str(x.get("sku_fc"))
+                  for x in self._todo("wms_lotes_fecha_corta", "sku_base,lote,sku_fc")}
+        except Exception:
+            fc = {}
+        agrupado = {}
         for f in (self.conciliacion or {}).get("filas") or []:
             dn = f.get("dif_ns")
-            if dn is None or int(round(float(dn))) == 0:
+            if dn is None:
+                continue
+            sku = str(f.get("sku") or "").strip().upper()
+            lote = str(f.get("lote") or "").strip().upper()
+            sku = fc.get((sku, lote), sku)
+            g = agrupado.setdefault((sku, lote), {"f": f, "dif": 0.0, "fisico": 0, "ns": 0.0})
+            g["dif"] += float(dn)
+            g["fisico"] += int(f.get("fisico") or 0)
+            g["ns"] += float(f.get("ns") or 0)
+            # el costo y el nombre del lote, de preferencia los de la fila que ya viene con el SKU de NetSuite (FC)
+            if f.get("costo_unit") is not None and (g["f"].get("costo_unit") is None
+                                                    or str(f.get("sku") or "").strip().upper() == sku):
+                g["f"] = f
+        for (sku, _lote), g in agrupado.items():
+            f, dn = g["f"], g["dif"]
+            if int(round(dn)) == 0:
                 continue
             filas.append({
                 "ID externo": f"{ev.get('codigo')}",
                 "Fecha": datetime.now().strftime("%d/%m/%Y"),
                 "Ubicación": ubic_ns,
-                "Artículo": f.get("sku"),
-                "Lote": nombre_lote_netsuite(foto_ns, f.get("sku"), f.get("lote"), f.get("vencimiento")),
+                "Artículo": sku,
+                "Lote": nombre_lote_netsuite(foto_ns, sku, f.get("lote"), f.get("vencimiento")),
                 "Vencimiento": str(f.get("vencimiento") or "")[:10],
-                "Ajustar cantidad en": int(round(float(dn))),
+                "Ajustar cantidad en": int(round(dn)),
                 "Costo unitario": f.get("costo_unit") if f.get("costo_unit") is not None else "",
-                "Memo": f"Inventario general {ev.get('codigo')} - físico {int(f.get('fisico') or 0)} vs NetSuite {int(round(float(f.get('ns') or 0)))}",
+                "Memo": f"Inventario general {ev.get('codigo')} - físico {g['fisico']} vs NetSuite {int(round(g['ns']))}",
             })
         return filas
 
