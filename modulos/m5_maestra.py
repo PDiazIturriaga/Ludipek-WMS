@@ -1286,7 +1286,12 @@ class MaestraModulo:
                               f"{len(res['Control de lote'])} con lote distinto.", "#047857")
                 except Exception as ex:
                     notificar(f"No se pudo cruzar con NetSuite: {ex}", "#B91C1C")
-            threading.Thread(target=trabajo, daemon=True).start()
+            # En el hilo de la pantalla (page.run_thread): así la descarga y los avisos llegan al navegador
+            # (con threading.Thread suelto se perdía la pantalla y no bajaba el Excel)
+            if hasattr(self.page, "run_thread"):
+                self.page.run_thread(trabajo)
+            else:
+                trabajo()
 
         def exportar_productos_agregados(e=None):
             """Excel con los productos y empaques que se fueron agregando a la maestra (Productos nuevos del celular,
