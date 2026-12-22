@@ -2079,6 +2079,20 @@ class PickingModulo:
                     continue
             return parte_fecha[:10]
 
+        def ubicacion_ns_de_bodega_olas(ubicacion_ns, bodega) -> bool:
+            """¿Una línea de OV/OT con esa ubicación de NetSuite es de la bodega activa?
+            Perú: Céntrica / Trujillo por su nombre. Concepción: ubicaciones con "CONCEP".
+            Santiago: el resto de Chile (incluidas las líneas sin ubicación y las OT que salen de Santiago)."""
+            import unicodedata
+            u = "".join(c for c in unicodedata.normalize("NFD", str(ubicacion_ns or "").upper()) if unicodedata.category(c) != "Mn")
+            if es_bodega_peru_wms(bodega):
+                return ubicacion_ns_es_de_bodega(ubicacion_ns, bodega)
+            es_peru = not ubicacion_ns_es_de_bodega(ubicacion_ns, "Bodega Santiago")
+            es_ccp = "CONCEP" in u
+            if bodega == "Bodega Concepcion":
+                return es_ccp
+            return not es_peru and not es_ccp
+
         def extraer_ordenes_netsuite(e=None):
             nonlocal olas_extraidas_ns
             f_desde = normalizar_fecha_comparacion(txt_fecha_desde.value)
@@ -2095,6 +2109,29 @@ class PickingModulo:
 
             try:
                 skus_fa_catalogo = obtener_skus_farmacia_supabase()
+                # Solo las OV de la bodega activa: Céntrica / Trujillo ven las de su ubicación de NetSuite y
+                # Santiago / Concepción todo menos Perú (antes la extracción traía siempre todas, y en Perú
+                # salían los pedidos de Santiago). Se filtra en NetSuite por el id de la ubicación (así el tope
+                # de 1000 líneas no se llena con pedidos de otra bodega) y otra vez aquí por el nombre.
+                bodega_act_ns = obtener_bodega_activa(self.page)
+                filtro_loc = ""
+                try:
+                    df_loc = consultar_netsuite("SELECT id, name FROM location", max_registros=500)
+                    ids_bod, ids_otras = [], []
+                    for _, lf in (df_loc if df_loc is not None else pd.DataFrame()).iterrows():
+                        lid = str(lf.get("id") or "").strip()
+                        if not lid.isdigit():
+                            continue
+                        (ids_bod if ubicacion_ns_de_bodega_olas(lf.get("name"), bodega_act_ns) else ids_otras).append(lid)
+                    if bodega_act_ns == "Bodega Santiago":
+                        if ids_otras:   # Santiago: todo menos Concepción y Perú (y las líneas sin ubicación)
+                            filtro_loc = f"AND (tl.location IS NULL OR tl.location NOT IN ({', '.join(ids_otras)}))"
+                    elif ids_bod:
+                        filtro_loc = f"AND tl.location IN ({', '.join(ids_bod)})"
+                    else:               # la bodega no tiene ubicación en NetSuite: no se trae nada de otra
+                        filtro_loc = "AND 1 = 0"
+                except Exception:
+                    filtro_loc = ""
                 q_ov = f"""
                     SELECT
                         t.id AS ov_internal_id,
@@ -2116,6 +2153,7 @@ class PickingModulo:
                     AND tl.mainline = 'F'
                     AND t.trandate >= TO_DATE('{f_desde}', 'YYYY-MM-DD')
                     AND t.trandate <= TO_DATE('{f_hasta}', 'YYYY-MM-DD')
+                    {filtro_loc}
                     ORDER BY t.id DESC
                 """
                 df_ov = consultar_netsuite(q_ov, max_registros=1000)
@@ -2145,6 +2183,8 @@ class PickingModulo:
                     f_ov_norm = normalizar_fecha_comparacion(fh_raw)
                     desc_str = str(fila.get("descripcion") or "").strip()
                     bodega_ns = str(fila.get("bodega_ns") or "")
+                    if not ubicacion_ns_de_bodega_olas(bodega_ns, bodega_act_ns):
+                        continue        # pedido de otra bodega (ver filtro_loc)
                     tipo_doc = str(fila.get("tipo_doc") or "").strip()
                     es_traslado = (tipo_doc == "TrnfrOrd") or ("TRASLADO" in str(fila.get("nota_ot") or "").upper())
 
@@ -2170,7 +2210,8 @@ class PickingModulo:
                             "ov_original": ov_raw,
                             "fecha_ov": f_ov_norm or f_desde,
                             "cliente": cli_str,
-                            "comuna": "CONCEPCIÓN" if "CONCEPCION" in cli_str.upper() else "SANTIAGO",
+                            "comuna": ("PERÚ" if es_bodega_peru_wms(bodega_act_ns)
+                                       else "CONCEPCIÓN" if "CONCEPCION" in cli_str.upper() else "SANTIAGO"),
                             "fecha_hora": fh_raw,
                             "corte": clasificar_corte_horario(None, corte_forzado_ui),
                             "es_farmacia": es_linea_fa,
