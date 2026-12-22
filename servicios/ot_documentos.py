@@ -231,7 +231,7 @@ def reporte_ot_traslado(datos: dict, ruta: str, emitido: datetime = None) -> str
     fila += 2
     _seccion(ws, fila, "H", "3. RESUMEN POR FECHA DE VENCIMIENTO")
     fila += 1
-    _cabecera_tabla(ws, fila, ["Fecha Vencimiento", "SKUs", "Lotes Incluidos", "Pallets", "Líneas", "Cajas", "Unidades",
+    _cabecera_tabla(ws, fila, ["Fecha Vencimiento", "SKUs", "Lotes Incluidos", "Pallets (LPN)", "Líneas", "Cajas", "Unidades",
                                "% Unidades"])
     fila += 1
     v0 = fila
@@ -249,10 +249,12 @@ def reporte_ot_traslado(datos: dict, ruta: str, emitido: datetime = None) -> str
     total_fila = v0 + max(len(vencs), 1)
     for v in vencs or [None]:
         x = por_v.get(v, {"skus": set(), "lotes": set(), "lpns": set(), "lineas": 0, "cajas": 0, "un": 0})
-        _fila(ws, fila, [v if v else "S/F", ", ".join(sorted(x["skus"])), ", ".join(sorted(x["lotes"])), len(x["lpns"]),
+        # Qué pallets traen esa fecha: en Concepción saben dónde buscar los vencimientos (antes solo la cantidad)
+        _fila(ws, fila, [v if v else "S/F", ", ".join(sorted(x["skus"])), ", ".join(sorted(x["lotes"])),
+                         ", ".join(sorted(str(l) for l in x["lpns"] if l)),
                          x["lineas"], x["cajas"], x["un"], f"=IF($G${total_fila}>0,G{fila}/$G${total_fila},0)"],
-              {0: FMT_FECHA, 3: FMT_MILES, 4: FMT_MILES, 5: FMT_MILES, 6: FMT_MILES, 7: FMT_PCT})
-        _ajustar_texto(ws, fila, (2, 3), {2: 26, 3: 30})
+              {0: FMT_FECHA, 4: FMT_MILES, 5: FMT_MILES, 6: FMT_MILES, 7: FMT_PCT})
+        _ajustar_texto(ws, fila, (2, 3, 4), {2: 18, 3: 26, 4: 30})
         fila += 1
     _fila(ws, fila, ["TOTAL", "", "", "", f"=SUM(E{v0}:E{fila - 1})", f"=SUM(F{v0}:F{fila - 1})", f"=SUM(G{v0}:G{fila - 1})",
                      f"=SUM(H{v0}:H{fila - 1})"], {4: FMT_MILES, 5: FMT_MILES, 6: FMT_MILES, 7: FMT_PCT}, total=True)
