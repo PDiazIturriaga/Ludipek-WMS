@@ -1266,6 +1266,28 @@ class MaestraModulo:
             except Exception as ex:
                 notificar(f"Error exportando Maestra: {ex}", "#B91C1C")
 
+        def cruce_con_netsuite(e=None):
+            """Cruza la maestra con el catálogo de NetSuite (en línea) y descarga un Excel con lo que falta o está mal."""
+            try:
+                from conexion_erp import consultar_netsuite
+                from servicios.cruce_maestra_netsuite import generar_cruce
+            except Exception as ex_imp:
+                notificar(f"La conexión con NetSuite no está disponible: {ex_imp}", "#D97706")
+                return
+            notificar("Cruzando la maestra con NetSuite... (puede tardar 1 a 2 minutos)", "#0284C7")
+
+            def trabajo():
+                try:
+                    ruta, res = generar_cruce(supabase, consultar_netsuite, leer_tabla_paginada)
+                    descargar_o_abrir_archivo(self.page, ruta)
+                    notificar(f"Cruce listo: faltan {len(res['Faltan en el WMS'])} en el WMS · "
+                              f"{len(res['No están en NetSuite'])} no están en NetSuite · "
+                              f"{len(res['Código de barras'])} con código distinto · "
+                              f"{len(res['Control de lote'])} con lote distinto.", "#047857")
+                except Exception as ex:
+                    notificar(f"No se pudo cruzar con NetSuite: {ex}", "#B91C1C")
+            threading.Thread(target=trabajo, daemon=True).start()
+
         def exportar_productos_agregados(e=None):
             """Excel con los productos y empaques que se fueron agregando a la maestra (Productos nuevos del celular,
             altas desde la lista de faltantes): cuándo, quién, qué empaque y código. Sirve para entregarlo a quien lo pida."""
@@ -1424,8 +1446,10 @@ class MaestraModulo:
                                             boton_primario("PRODUCTOS AGREGADOS (.XLSX)", ft.Icons.PLAYLIST_ADD_CHECK_ROUNDED, exportar_productos_agregados, "#0E7490", height_val=32),
                                             boton_primario("REPORTE LOGÍSTICO", ft.Icons.LOCAL_SHIPPING_OUTLINED, abrir_reporte_logistico, "#7C3AED", height_val=32),
                                             boton_primario("TRAER SKU DE NETSUITE", ft.Icons.CLOUD_DOWNLOAD_OUTLINED, abrir_traer_netsuite, ACCENT_BLUE, height_val=32),
+                                            boton_primario("CRUCE CON NETSUITE (.XLSX)", ft.Icons.COMPARE_ARROWS_ROUNDED, cruce_con_netsuite, "#B45309", height_val=32),
                                         ],
                                         spacing=10,
+                                        wrap=True,
                                     ),
                                 ],
                                 spacing=8,
