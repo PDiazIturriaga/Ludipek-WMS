@@ -1266,6 +1266,79 @@ class MaestraModulo:
             except Exception as ex:
                 notificar(f"Error exportando Maestra: {ex}", "#B91C1C")
 
+        def exportar_productos_agregados(e=None):
+            """Excel con los productos y empaques que se fueron agregando a la maestra (Productos nuevos del celular,
+            altas desde la lista de faltantes): cuándo, quién, qué empaque y código. Sirve para entregarlo a quien lo pida."""
+            try:
+                log = leer_tabla_paginada(lambda: supabase.table("maestra_revision_log")
+                                          .select("sku,unidad_medida,multiplo,accion,despues,usuario,creado_en")
+                                          .in_("accion", ["ALTA", "ALTA_ESCANEO", "EMPAQUE_NUEVO"]))
+                if not log:
+                    notificar("Todavía no hay productos agregados desde el celular.", "#D97706")
+                    return
+                skus = sorted({str(x.get("sku") or "").upper() for x in log})
+                maestra = []
+                for i in range(0, len(skus), 150):
+                    maestra += supabase.table("maestra_sku").select(
+                        "sku,descripcion,marca,unidad_medida,multiplo,codigo_barras,activo").in_("sku", skus[i:i + 150]).execute().data or []
+                por_emp = {(str(m.get("sku")).upper(), str(m.get("unidad_medida") or "").upper(), int(m.get("multiplo") or 1)): m
+                           for m in maestra}
+                por_sku = {}
+                for m in maestra:
+                    por_sku.setdefault(str(m.get("sku")).upper(), m)
+                nombres = {"ALTA": "Alta desde lista de faltantes", "ALTA_ESCANEO": "SKU nuevo (escaneado)",
+                           "EMPAQUE_NUEVO": "Empaque nuevo de un SKU"}
+                filas = []
+                for x in sorted(log, key=lambda r: str(r.get("creado_en") or ""), reverse=True):
+                    sku = str(x.get("sku") or "").upper()
+                    um = str(x.get("unidad_medida") or "").upper()
+                    mult = int(x.get("multiplo") or 1)
+                    m = por_emp.get((sku, um, mult)) or {}
+                    base = por_sku.get(sku) or {}
+                    filas.append({
+                        "Fecha": formatear_fecha_hora_chile(x.get("creado_en")),
+                        "Usuario": x.get("usuario"),
+                        "Acción": nombres.get(str(x.get("accion")), x.get("accion")),
+                        "SKU": sku,
+                        "Descripción": m.get("descripcion") or base.get("descripcion"),
+                        "Marca": m.get("marca") or base.get("marca"),
+                        "Empaque": um,
+                        "Unidades por empaque": mult,
+                        "Código escaneado": str(x.get("despues") or ""),
+                        "Código actual en la maestra": str(m.get("codigo_barras") or ""),
+                        "Activo": "Sí" if m.get("activo") else ("No" if m else "Eliminado"),
+                    })
+                hoja2 = [{"SKU": str(m.get("sku")).upper(), "Descripción": m.get("descripcion"), "Marca": m.get("marca"),
+                          "Empaque": m.get("unidad_medida"), "Unidades por empaque": m.get("multiplo"),
+                          "Código de barras": str(m.get("codigo_barras") or ""), "Activo": "Sí" if m.get("activo") else "No"}
+                         for m in sorted(maestra, key=lambda r: (str(r.get("sku")), int(r.get("multiplo") or 1)))]
+                os.makedirs("reportes_recepcion", exist_ok=True)
+                ruta = os.path.join("reportes_recepcion", f"Maestra_productos_agregados_{datetime.now():%Y%m%d_%H%M}.xlsx")
+                from openpyxl.styles import Font, PatternFill, Alignment
+                from openpyxl.utils import get_column_letter
+                with pd.ExcelWriter(ruta, engine="openpyxl") as xw:
+                    for nombre, datos in (("Productos agregados", filas), ("Maestra de esos SKU", hoja2)):
+                        pd.DataFrame(datos).to_excel(xw, sheet_name=nombre, index=False)
+                        ws = xw.sheets[nombre]
+                        for c in ws[1]:
+                            c.font = Font(name="Arial", bold=True, color="FFFFFF", size=10)
+                            c.fill = PatternFill("solid", fgColor="1F3864")
+                            c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+                        for fila_x in ws.iter_rows(min_row=2):
+                            for c in fila_x:
+                                c.font = Font(name="Arial", size=10)
+                                if "digo" in str(ws.cell(1, c.column).value or ""):
+                                    c.number_format = "@"      # códigos como texto (sin notación científica)
+                        for i, col in enumerate(ws.columns, 1):
+                            largo = max(len(str(c.value or "")) for c in col)
+                            ws.column_dimensions[get_column_letter(i)].width = min(max(12, largo + 2), 50)
+                        ws.freeze_panes = "A2"
+                        ws.auto_filter.ref = ws.dimensions
+                descargar_o_abrir_archivo(self.page, ruta)
+                notificar(f"Productos agregados: {len(filas)} registro(s) de {len(skus)} SKU.", "#047857")
+            except Exception as ex:
+                notificar(f"No se pudo generar el Excel de productos agregados: {ex}", "#B91C1C")
+
         def ir_a_sub(idx: int):
             ir = getattr(page, "_wms_ir_sub", None)
             if ir:
@@ -1324,6 +1397,7 @@ class MaestraModulo:
                                             boton_primario("GUARDAR / ACTUALIZAR SKU", ft.Icons.SAVE_ROUNDED, guardar_sku_maestra, "#047857", height_val=32),
                                             boton_primario("LIMPIAR FORMULARIO", ft.Icons.CLEAR_ALL_ROUNDED, limpiar_formulario_sku, "#475569", height_val=32),
                                             boton_primario("EXPORTAR MAESTRA (.XLSX)", ft.Icons.TABLE_VIEW_ROUNDED, exportar_maestra_excel, ACCENT_TEAL, height_val=32),
+                                            boton_primario("PRODUCTOS AGREGADOS (.XLSX)", ft.Icons.PLAYLIST_ADD_CHECK_ROUNDED, exportar_productos_agregados, "#0E7490", height_val=32),
                                             boton_primario("REPORTE LOGÍSTICO", ft.Icons.LOCAL_SHIPPING_OUTLINED, abrir_reporte_logistico, "#7C3AED", height_val=32),
                                             boton_primario("TRAER SKU DE NETSUITE", ft.Icons.CLOUD_DOWNLOAD_OUTLINED, abrir_traer_netsuite, ACCENT_BLUE, height_val=32),
                                         ],
