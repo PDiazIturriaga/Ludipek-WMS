@@ -64,6 +64,15 @@ def _sku_base(s) -> str:
     return s[:-3].strip() if s.endswith("-FA") else s
 
 
+def _id(v) -> str:
+    """Id interno de NetSuite como texto entero: 123, "123" y 123.0 son el mismo artículo."""
+    t = _txt(v)
+    try:
+        return str(int(float(t)))
+    except (TypeError, ValueError):
+        return t
+
+
 def _si(v) -> bool:
     return _txt(v).upper() in ("T", "TRUE", "1", "Y", "S", "SI", "SÍ")
 
@@ -112,7 +121,7 @@ def leer_stock_ns(consultar) -> dict:
     ids_pe, ids_cl = [], []
     for _, l in (locs if locs is not None else pd.DataFrame()).iterrows():
         nombre = _sin_acentos(_txt(l.get("name")).upper())
-        lid = _txt(l.get("id"))
+        lid = _id(l.get("id"))
         if lid.isdigit():
             (ids_pe if any(p in nombre for p in PALABRAS_PERU) else ids_cl).append(lid)
     stock = {}
@@ -124,7 +133,7 @@ def leer_stock_ns(consultar) -> dict:
                          f"WHERE ib.location IN ({', '.join(ids)}) AND ib.item > {{ultimo}} "
                          "GROUP BY ib.item ORDER BY ib.item", "item")
         for f in filas:
-            k = _txt(f.get("item"))
+            k = _id(f.get("item"))
             stock.setdefault(k, {"CL": 0.0, "PE": 0.0})[pais] += float(f.get("un") or 0)
     return stock
 
@@ -137,7 +146,7 @@ def cruzar(articulos: list, stock: dict, maestra: list) -> dict:
     for a in articulos:
         sku = _txt(a.get("sku")).upper()
         if sku:
-            st = stock.get(_txt(a.get("ns_id")), {"CL": 0.0, "PE": 0.0})
+            st = stock.get(_id(a.get("ns_id")), {"CL": 0.0, "PE": 0.0})
             ns[sku] = {**a, "stock_cl": st["CL"], "stock_pe": st["PE"]}
 
     wms = {}
