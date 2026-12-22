@@ -337,6 +337,11 @@ class RecepcionTrasladosCcpModulo:
             if p.get("observacion"):
                 lineas_txt.append(ft.Text(str(p.get("observacion")), size=11, color=UI["alerta"], max_lines=2,
                                           overflow=ft.TextOverflow.ELLIPSIS))
+            if est in ("RECIBIDO_CCP", "RECIBIDO_CON_DIFERENCIAS", "NO_LLEGO") and not p.get("en_santiago"):
+                lineas_txt.append(ft.TextButton(
+                    "Corregir recepción", icon=ft.Icons.EDIT_OUTLINED,
+                    tooltip="Si el operador se equivocó al recibir este pallet: corregir unidades, lote o vencimiento",
+                    on_click=lambda e, pal=p: self._dialogo_corregir_pallet(pal)))
             tarjetas.append(ft.Container(
                 col={"xs": 12, "sm": 6, "md": 4, "lg": 3},
                 padding=12, border_radius=8, bgcolor=UI["card_alt"],
@@ -451,6 +456,136 @@ class RecepcionTrasladosCcpModulo:
             actions=[
                 ui_boton("Cancelar", None, cerrar_dialogo, "texto"),
                 ui_boton("Cerrar OT", ft.Icons.REPORT_PROBLEM_OUTLINED, confirmar, "peligro"),
+            ],
+        )
+        self.page.show_dialog(dlg)
+
+    # ==================================================================
+    # Corregir la recepción de un pallet (script 141)
+    # ==================================================================
+    def _dialogo_corregir_pallet(self, pal: dict):
+        d = self.detalle or {}
+        lpn = str(pal.get("lpn") or "")
+        no_llego = str(pal.get("estado") or "") == "NO_LLEGO"
+
+        def campo(valor, ancho, etiqueta, numerico=False):
+            return ft.TextField(value=str(valor if valor is not None else ""), width=ancho, dense=True, label=etiqueta,
+                                bgcolor=UI["input"], border_color=UI["borde"], color=UI["texto"],
+                                text_style=ft.TextStyle(size=12),
+                                keyboard_type=ft.KeyboardType.NUMBER if numerico else ft.KeyboardType.TEXT)
+
+        grupos = []          # [{"linea": l, "extra": bool, "filas": [(lote, venc, un)], "col": Column}]
+        lista = ft.Column(spacing=8, tight=True)
+
+        def fila_ctrl(g, lote, venc, un):
+            f_lote, f_venc, f_un = campo(lote, 130, "Lote"), campo(venc, 130, "Venc. DD-MM-AAAA"), campo(un, 100, "UN", True)
+            fila = ft.Row([f_lote, f_venc, f_un], spacing=8)
+            g["filas"].append((f_lote, f_venc, f_un))
+            g["col"].controls.append(fila)
+
+        def agregar_lote(g):
+            fila_ctrl(g, "", "", "0")
+            self.page.update()
+
+        for l in pal.get("lineas") or []:
+            extra = bool(l.get("no_venia_en_packing"))
+            g = {"linea": l, "extra": extra, "filas": [], "col": ft.Column(spacing=4, tight=True)}
+            partes = l.get("partes") or []
+            if partes:
+                for pt in partes:
+                    fila_ctrl(g, pt.get("lote"), pt.get("vencimiento"), pt.get("unidades"))
+            elif no_llego or l.get("unidades_recibidas") is None:
+                fila_ctrl(g, l.get("lote"), l.get("vencimiento"), l.get("unidades"))
+            else:
+                fila_ctrl(g, l.get("lote_recibido") or l.get("lote"), l.get("vencimiento_recibido") or l.get("vencimiento"),
+                          l.get("unidades_recibidas"))
+            enviado = ("No venía en el packing" if extra else
+                       f"Enviado: {l.get('lote') or 'S/L'} · {l.get('vencimiento') or 'S/F'} · {_n(l.get('unidades')):,} UN".replace(",", "."))
+            cab = ft.Row([
+                ft.Text(str(l.get("sku") or ""), size=12.5, weight=ft.FontWeight.W_700, color=UI["texto"], width=90),
+                ft.Text(str(l.get("descripcion") or "")[:40], size=11.5, color=UI["texto_2"], expand=True),
+                ft.Text(enviado, size=11.5, color=UI["texto_3"]),
+            ], spacing=8)
+            acciones = [] if extra else [ft.TextButton("+ otro lote", on_click=lambda e, gg=g: agregar_lote(gg))]
+            lista.controls.append(ft.Container(
+                padding=8, border_radius=6, bgcolor=UI["card_alt"], border=ft.Border.all(1, UI["borde"]),
+                content=ft.Column([cab, g["col"], *acciones], spacing=4, tight=True)))
+            grupos.append(g)
+
+        txt_obs = campo(pal.get("observacion") or "", 640, "Observación de la recepción (obligatoria si queda con diferencias)")
+        txt_motivo = campo("", 640, "Motivo de la corrección (obligatorio)")
+
+        def cerrar(ev=None):
+            try:
+                self.page.pop_dialog()
+            except Exception:
+                dlg.open = False
+            self.page.update()
+
+        def confirmar(ev=None):
+            if len((txt_motivo.value or "").strip()) < 4:
+                self._notificar("Escriba el motivo de la corrección.", "#D97706")
+                return
+            lineas = []
+            try:
+                for g in grupos:
+                    l = g["linea"]
+                    filas = []
+                    for f_lote, f_venc, f_un in g["filas"]:
+                        un_txt = (f_un.value or "0").strip().replace(".", "")
+                        un = int(un_txt or 0)
+                        if un < 0:
+                            raise ValueError(f"{l.get('sku')}: unidades negativas")
+                        filas.append(((f_lote.value or "").strip().upper(), (f_venc.value or "").strip(), un))
+                    if g["extra"]:
+                        lote, venc, un = filas[0]
+                        if un > 0:
+                            lineas.append({"extra": True, "sku": l.get("sku"), "lote": lote, "vencimiento": venc, "unidades": un})
+                        continue
+                    filas = [x for x in filas if x[2] > 0] or [filas[0]]
+                    if len(filas) > 1:
+                        lineas.append({"clave": l.get("clave"),
+                                       "partes": [{"lote": a, "vencimiento": b, "unidades": c} for a, b, c in filas]})
+                    else:
+                        a, b, c = filas[0]
+                        lineas.append({"clave": l.get("clave"), "lote_recibido": a, "vencimiento_recibido": b,
+                                       "unidades_recibidas": c})
+            except ValueError as ex:
+                self._notificar(f"Revise las unidades: {ex}", "#D97706")
+                return
+            try:
+                r = self._rpc("wms_corregir_recepcion_pallet_traslado", {
+                    "p_orden_id": int(d.get("orden_id")), "p_lpn": lpn, "p_lineas": lineas,
+                    "p_motivo": txt_motivo.value.strip(), "p_observacion": (txt_obs.value or "").strip(),
+                    "p_usuario": str(getattr(self.page, "usuario_actual", None) or "PC"),
+                }) or {}
+            except Exception as ex:
+                m = _error(ex)
+                if "wms_corregir_recepcion_pallet_traslado" in m and ("PGRST202" in m or "Could not find" in m):
+                    m = "falta ejecutar el script 141 en Supabase"
+                self._notificar(f"No se pudo corregir: {m}", "#B91C1C")
+                return
+            cerrar()
+            self._notificar(f"{lpn} corregido: {_n(r.get('unidades_recibidas')):,} de {_n(r.get('unidades_despachadas')):,} UN · "
+                            f"{'con diferencias' if r.get('resultado') == 'RECIBIDO_CON_DIFERENCIAS' else 'conforme'}".replace(",", "."),
+                            "#047857")
+            self.cargar_bandeja()
+            self._recargar_detalle()
+
+        dlg = ft.AlertDialog(
+            bgcolor=UI["card"],
+            title=ft.Text(f"Corregir recepción · {lpn}", size=18, weight=ft.FontWeight.W_700, color=UI["texto"]),
+            content=ft.Container(width=700, height=520, content=ft.Column([
+                ft.Text("Escriba lo que realmente llegó en este pallet. Se anula la recepción anterior (queda en el kardex y en "
+                        "el historial de la OT) y se graba de nuevo con estos datos. Solo se puede si el pallet sigue en el "
+                        "andén de Concepción. Unidades en 0 = no llegó ese producto.", size=12, color=UI["texto_2"]),
+                lista,
+                txt_obs,
+                txt_motivo,
+            ], spacing=10, scroll=ft.ScrollMode.AUTO)),
+            actions=[
+                ui_boton("Cancelar", None, cerrar, "texto"),
+                ui_boton("Guardar corrección", ft.Icons.SAVE_ROUNDED, confirmar),
             ],
         )
         self.page.show_dialog(dlg)
