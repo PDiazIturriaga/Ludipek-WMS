@@ -1271,16 +1271,21 @@ class MaestraModulo:
             altas desde la lista de faltantes): cuándo, quién, qué empaque y código. Sirve para entregarlo a quien lo pida."""
             try:
                 log = leer_tabla_paginada(lambda: supabase.table("maestra_revision_log")
-                                          .select("sku,unidad_medida,multiplo,accion,despues,usuario,creado_en")
-                                          .in_("accion", ["ALTA", "ALTA_ESCANEO", "EMPAQUE_NUEVO"]))
+                                          .select("sku,unidad_medida,multiplo,accion,campo,antes,despues,usuario,creado_en")
+                                          .in_("accion", ["ALTA", "ALTA_ESCANEO", "EMPAQUE_NUEVO", "FICHA"]))
                 if not log:
                     notificar("Todavía no hay productos agregados desde el celular.", "#D97706")
                     return
                 skus = sorted({str(x.get("sku") or "").upper() for x in log})
                 maestra = []
                 for i in range(0, len(skus), 150):
-                    maestra += supabase.table("maestra_sku").select(
-                        "sku,descripcion,marca,unidad_medida,multiplo,codigo_barras,activo").in_("sku", skus[i:i + 150]).execute().data or []
+                    try:
+                        maestra += supabase.table("maestra_sku").select(
+                            "sku,descripcion,marca,unidad_medida,multiplo,codigo_barras,activo,es_farmacia,requiere_vencimiento,"
+                            "temperatura_almacenamiento,peso_gr,alto_cm,ancho_cm,largo_cm").in_("sku", skus[i:i + 150]).execute().data or []
+                    except Exception:     # sin el script 144
+                        maestra += supabase.table("maestra_sku").select(
+                            "sku,descripcion,marca,unidad_medida,multiplo,codigo_barras,activo").in_("sku", skus[i:i + 150]).execute().data or []
                 por_emp = {(str(m.get("sku")).upper(), str(m.get("unidad_medida") or "").upper(), int(m.get("multiplo") or 1)): m
                            for m in maestra}
                 por_sku = {}
@@ -1289,6 +1294,10 @@ class MaestraModulo:
                 nombres = {"ALTA": "Alta desde lista de faltantes", "ALTA_ESCANEO": "SKU nuevo (escaneado)",
                            "EMPAQUE_NUEVO": "Empaque nuevo de un SKU"}
                 filas = []
+                temp_txt = {"AMBIENTE": "Ambiente", "REFRIGERADO": "Refrigerado 2-8 °C", "CONGELADO": "Congelado"}
+                si_no = lambda v: "Sí" if v is True else ("No" if v is False else "")
+                ficha_log = [x for x in log if x.get("accion") == "FICHA"]
+                log = [x for x in log if x.get("accion") != "FICHA"]
                 for x in sorted(log, key=lambda r: str(r.get("creado_en") or ""), reverse=True):
                     sku = str(x.get("sku") or "").upper()
                     um = str(x.get("unidad_medida") or "").upper()
@@ -1307,17 +1316,32 @@ class MaestraModulo:
                         "Código escaneado": str(x.get("despues") or ""),
                         "Código actual en la maestra": str(m.get("codigo_barras") or ""),
                         "Activo": "Sí" if m.get("activo") else ("No" if m else "Eliminado"),
+                        "Farmacia": si_no(base.get("es_farmacia")),
+                        "Controla vencimiento": si_no(base.get("requiere_vencimiento")),
+                        "Almacenamiento": temp_txt.get(str(base.get("temperatura_almacenamiento") or ""), ""),
+                        "Ficha completa": "Sí" if (base.get("descripcion") and base.get("marca")
+                                                   and base.get("temperatura_almacenamiento") and base.get("es_farmacia") is not None) else "No",
                     })
                 hoja2 = [{"SKU": str(m.get("sku")).upper(), "Descripción": m.get("descripcion"), "Marca": m.get("marca"),
                           "Empaque": m.get("unidad_medida"), "Unidades por empaque": m.get("multiplo"),
-                          "Código de barras": str(m.get("codigo_barras") or ""), "Activo": "Sí" if m.get("activo") else "No"}
+                          "Código de barras": str(m.get("codigo_barras") or ""),
+                          "Farmacia": si_no(m.get("es_farmacia")), "Controla vencimiento": si_no(m.get("requiere_vencimiento")),
+                          "Almacenamiento": temp_txt.get(str(m.get("temperatura_almacenamiento") or ""), ""),
+                          "Peso g": m.get("peso_gr"), "Alto cm": m.get("alto_cm"), "Ancho cm": m.get("ancho_cm"),
+                          "Largo cm": m.get("largo_cm"), "Activo": "Sí" if m.get("activo") else "No"}
                          for m in sorted(maestra, key=lambda r: (str(r.get("sku")), int(r.get("multiplo") or 1)))]
+                hoja3 = [{"Fecha": formatear_fecha_hora_chile(x.get("creado_en")), "Usuario": x.get("usuario"),
+                          "SKU": str(x.get("sku") or "").upper(), "Empaque": x.get("unidad_medida") or "",
+                          "Dato": x.get("campo"), "Antes": x.get("antes"), "Después": x.get("despues")}
+                         for x in sorted(ficha_log, key=lambda r: str(r.get("creado_en") or ""), reverse=True)]
                 os.makedirs("reportes_recepcion", exist_ok=True)
                 ruta = os.path.join("reportes_recepcion", f"Maestra_productos_agregados_{datetime.now():%Y%m%d_%H%M}.xlsx")
                 from openpyxl.styles import Font, PatternFill, Alignment
                 from openpyxl.utils import get_column_letter
                 with pd.ExcelWriter(ruta, engine="openpyxl") as xw:
-                    for nombre, datos in (("Productos agregados", filas), ("Maestra de esos SKU", hoja2)):
+                    for nombre, datos in (("Productos agregados", filas), ("Maestra de esos SKU", hoja2),
+                                          ("Cambios de ficha", hoja3 or [{"Fecha": "", "Usuario": "", "SKU": "", "Empaque": "",
+                                                                          "Dato": "", "Antes": "", "Después": ""}])):
                         pd.DataFrame(datos).to_excel(xw, sheet_name=nombre, index=False)
                         ws = xw.sheets[nombre]
                         for c in ws[1]:

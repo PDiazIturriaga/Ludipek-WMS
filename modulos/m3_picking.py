@@ -2060,7 +2060,9 @@ class PickingModulo:
                         continue
                     marca_c = str(row.get("marca") or row.get("categoria") or "").strip().upper()
                     ubic_fija = str(row.get("ubicacion_picking_fija") or row.get("ubicacion_picking") or "").strip().upper()
-                    if "BOEHRINGER" in marca_c or "FARM" in marca_c or "-FA" in marca_c or "FARM" in ubic_fija or sku_c.endswith("-FA"):
+                    # es_farmacia: marcado en la ficha del producto al darlo de alta (script 144)
+                    if (row.get("es_farmacia") is True or "BOEHRINGER" in marca_c or "FARM" in marca_c or "-FA" in marca_c
+                            or "FARM" in ubic_fija or sku_c.endswith("-FA")):
                         skus_fa.add(sku_c)
                         skus_fa.add(sku_c.split("-")[0].strip())
             except Exception:
