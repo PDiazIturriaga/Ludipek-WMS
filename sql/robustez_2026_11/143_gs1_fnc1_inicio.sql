@@ -4,6 +4,8 @@
 -- El lector del celular antepone al QR/DataMatrix GS1 un carácter de control (FNC1 / GS, se ve como "▯").
 -- Con él, "▯01087131843319081728100010A874F01" no se reconocía como GS1. wms_gs1_leer ahora lo quita.
 -- (wms_codigo_escaneado, Productos nuevos e identificar código usan esta función: no cambian.)
+-- Además, el alta desde la lista de faltantes (wms_maestra_alta_faltante: códigos de unidad, display y caja)
+-- también pasa cada código por wms_codigo_escaneado: nunca se guarda el QR completo con lote y fecha.
 -- No toca datos. Se puede ejecutar más de una vez. Correr completo, sin seleccionar texto.
 -- =====================================================================
 begin;
@@ -53,9 +55,30 @@ begin
 end $$;
 
 grant execute on function public.wms_gs1_leer(text) to anon, authenticated, service_role;
+
+do $$
+declare
+  f constant text := 'public.wms_maestra_alta_faltante(text, text, text, integer, text, integer, text)';
+  v_def text;
+  c text;
+begin
+  v_def := pg_get_functiondef(f::regprocedure);
+  if position('wms_codigo_escaneado' in v_def) > 0 then
+    raise notice 'wms_maestra_alta_faltante ya estaba preparada';
+  else
+    foreach c in array array['p_cod_unidad', 'p_cod_display', 'p_cod_caja'] loop
+      if position(format('upper(btrim(coalesce(%s, '''')))', c) in v_def) = 0 then
+        raise exception 'No encontré la lectura de % en wms_maestra_alta_faltante (¿falta el script 128?)', c;
+      end if;
+      v_def := replace(v_def, format('upper(btrim(coalesce(%s, '''')))', c), format('public.wms_codigo_escaneado(%s)', c));
+    end loop;
+    execute v_def;
+  end if;
+end $$;
 notify pgrst, 'reload schema';
 commit;
 
 -- Verificación (solo lectura): debe salir codigo 8713184331908, lote A874F01, vencimiento 31-10-2028
--- select public.wms_gs1_leer(chr(29) || '01087131843319081728100010A874F01');
+-- select public.wms_gs1_leer(chr(29) || '01087131843319081728100010A874F01'),
+--        position('wms_codigo_escaneado' in pg_get_functiondef('public.wms_maestra_alta_faltante(text, text, text, integer, text, integer, text)'::regprocedure)) > 0 alta_preparada;
 -- FIN 143
