@@ -3439,6 +3439,7 @@ class RecepcionModulo:
                 return
 
             oc_num_limpio = oc_input.replace("OC-", "").replace("PO-", "").replace("OC", "").strip()
+            oc_sql, oc_input_sql = oc_num_limpio.replace("'", "''"), oc_input.replace("'", "''")
 
             if not NETSUITE_CONECTADO:
                 notificar("Módulo conexion_erp no activo. Verifique credenciales de NetSuite.", "#D97706")
@@ -3463,9 +3464,10 @@ class RecepcionModulo:
                 WHERE t.type = 'PurchOrd'
                 AND tl.mainline = 'F'
                 AND (
-                    UPPER(TRIM(t.tranid)) = '{oc_num_limpio}'
-                    OR UPPER(TRIM(t.tranid)) = 'OC{oc_num_limpio}'
-                    OR UPPER(t.memo) LIKE '%{oc_input}%'
+                    UPPER(TRIM(t.tranid)) = '{oc_sql}'
+                    OR UPPER(TRIM(t.tranid)) = 'OC{oc_sql}'
+                    OR UPPER(TRIM(t.tranid)) = 'OC-{oc_sql}'
+                    OR UPPER(t.memo) LIKE '%{oc_input_sql}%'
                 )
                 ORDER BY i.itemid ASC
             """
@@ -3485,6 +3487,23 @@ class RecepcionModulo:
             if df_po is None or df_po.empty:
                 notificar(f"No se encontró la Orden de Compra '{oc_input}' en NetSuite.", "#D97706")
                 return
+
+            # La nota (memo) de OTRAS órdenes puede contener el número buscado (ej. "ref. 2253"): antes se mezclaban
+            # las líneas de todas esas OC y se tomaba el número de la primera fila (por orden de SKU), o sea otra OC.
+            # Ahora: si existe la OC con ese número exacto, solo esa; si solo calza por nota y son varias, se avisa.
+            try:
+                _tran = df_po["numero_oc"].astype(str).str.strip().str.upper()
+                _exacta = df_po[_tran.isin({oc_num_limpio, f"OC{oc_num_limpio}", f"OC-{oc_num_limpio}"})]
+                if not _exacta.empty:
+                    df_po = _exacta
+                else:
+                    _ocs = sorted({x for x in _tran if x and x not in ("NONE", "NAN")})
+                    if len(_ocs) > 1:
+                        notificar(f"'{oc_input}' no es un N° de OC; aparece en la nota de varias OC: {', '.join(_ocs[:8])}. "
+                                  "Ingrese el número exacto de la OC.", "#D97706")
+                        return
+            except Exception:
+                pass
 
             primera_fila = df_po.iloc[0]
             num_oc_real = str(primera_fila.get("numero_oc") or oc_num_limpio).strip().upper()
@@ -3620,13 +3639,17 @@ class RecepcionModulo:
                     cod_asn = f"OC-{num_oc_real} | {nota_po_str}" if nota_po_str else f"OC-{num_oc_real}"
                     bodega_usr = getattr(page, "bodega_actual", "Bodega Santiago")
 
+                    # Exacto: "OC-2253" o "OC-2253 | nota" (antes OC-2253% también tomaba la OC-22530, OC-22531...)
                     res_ex = (
                         supabase.table("asn_cabecera")
                         .select("id")
-                        .or_(f"numero_oc.eq.{num_oc_real},codigo_asn.ilike.OC-{num_oc_real}%")
+                        .or_(f"numero_oc.eq.{num_oc_real},codigo_asn.eq.OC-{num_oc_real}")
                         .limit(1)
                         .execute()
                     )
+                    if not res_ex.data:
+                        res_ex = (supabase.table("asn_cabecera").select("id")
+                                  .like("codigo_asn", f"OC-{num_oc_real} | %").limit(1).execute())
                     if res_ex.data:
                         asn_id_nuevo = res_ex.data[0]["id"]
                         supabase.table("asn_cabecera").update({
