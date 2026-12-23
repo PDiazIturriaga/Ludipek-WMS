@@ -376,26 +376,33 @@ const FARM = { x0: q(13.5), z0: q(26.4), x1: LX - .3, z1: q(28.6), alto: 2.6 };
 // distribución interior según el boceto de farmacia (u: izquierda→derecha, v: fondo→frente, de 0 a 1)
 const farmRect = (u0, v0, u1, v1) => { const f = FARM, ix = f.x0 + .12, iz = f.z0 + .12, w = f.x1 - f.x0 - .24, d = f.z1 - f.z0 - .24;
   return [ix + u0 * w, iz + v0 * d, ix + u1 * w, iz + v1 * d]; };
+// El boceto está dibujado con la puerta a la izquierda (hacia la bodega): girado 90°, su muro izquierdo
+// es el muro del fondo de la farmacia (z0, que mira al pasillo de la bodega) y su parte de abajo queda a la izquierda (x0).
 const FARM_SUB = {
-  E:  { nom: 'E · Estante packing', r: farmRect(0, .03, .08, .32) },
-  A1: { nom: 'A1 · Almacenamiento', r: farmRect(0, .44, .17, .78) },
-  A2: { nom: 'A2 · Almacenamiento', r: farmRect(.36, .10, .60, .80) },
-  A3: { nom: 'A3 · Almacenamiento', r: farmRect(.80, 0, 1, .58) },
-  M:  { nom: 'M · Mesa packing', r: farmRect(.50, .86, .66, 1) },
-  F:  { nom: 'F · Aire acondicionado', r: farmRect(.82, .84, .97, 1) },
+  E:  { nom: 'E · Estante packing', r: farmRect(.61, 0, .92, .13) },
+  A1: { nom: 'A1 · Almacenamiento', r: farmRect(.21, 0, .51, .24) },
+  A2: { nom: 'A2 · Almacenamiento', r: farmRect(.21, .42, .89, .61) },
+  A3: { nom: 'A3 · Almacenamiento', r: farmRect(.49, .78, .85, 1) },
+  M:  { nom: 'M · Mesa packing', r: farmRect(0, .38, .08, .58) },
+  F:  { nom: 'F · Aire acondicionado', r: farmRect(0, .74, .09, .92) },
 };
+const PUERTA_FARM = [FARM.x0 + .35, FARM.x0 + 1.35];   // puerta P en el muro que mira hacia la bodega
+const farmP2 = [];
 const matPataFarm = mat('#64748b');
 (function () {
   const f = FARM, panel = mat('#f1f5f9', { roughness: .7 }), t = .1;
   plano(f.x0, f.z0, f.x1, f.z1, '#1e3a5f', .02);
-  bloque(f.x0, 0, f.z0, f.x1, f.alto, f.z0 + t, panel); bloque(f.x0, 0, f.z0, f.x0 + t, f.alto, f.z1, panel);
-  bloque(f.x1 - t, 0, f.z0, f.x1, f.alto, f.z1, panel);
-  // frente bajo (corte para ver adentro) con la puerta P abajo a la izquierda, como en el boceto
-  bloque(f.x0 + 1.2, 0, f.z1 - t, f.x1, 1.0, f.z1, panel);
+  // muro hacia la bodega (z0) con la puerta P; muros laterales completos; frente bajo (corte para ver adentro)
+  const [p0, p1] = PUERTA_FARM;
+  bloque(f.x0, 0, f.z0, p0, f.alto, f.z0 + t, panel); bloque(p1, 0, f.z0, f.x1, f.alto, f.z0 + t, panel);
+  bloque(p0, 2.1, f.z0, p1, f.alto, f.z0 + t, panel);
+  bloque(f.x0, 0, f.z0, f.x0 + t, f.alto, f.z1, panel); bloque(f.x1 - t, 0, f.z0, f.x1, f.alto, f.z1, panel);
+  bloque(f.x0, 0, f.z1 - t, f.x1, 1.0, f.z1, panel);
   const marco = mat('#64748b');
-  bloque(f.x0 + .1, 0, f.z1 - .14, f.x0 + .18, 2.1, f.z1 + .02, marco); bloque(f.x0 + 1.12, 0, f.z1 - .14, f.x0 + 1.2, 2.1, f.z1 + .02, marco);
-  bloque(f.x0 + .1, 2.02, f.z1 - .14, f.x0 + 1.2, 2.1, f.z1 + .02, marco);
-  etiqueta('P · Puerta', f.x0 + .65, 2.5, f.z1, 'zona');
+  bloque(p0 - .08, 0, f.z0 - .03, p0, 2.18, f.z0 + t + .03, marco); bloque(p1, 0, f.z0 - .03, p1 + .08, 2.18, f.z0 + t + .03, marco);
+  bloque(p0 - .08, 2.1, f.z0 - .03, p1 + .08, 2.18, f.z0 + t + .03, marco);
+  plano(p0, f.z0 - 1.2, p1, f.z0, '#facc15', .02, { transparent: true, opacity: .35 });   // acceso desde la bodega
+  etiqueta('P · Puerta', (p0 + p1) / 2, 2.6, f.z0 - .2, 'zona');
   // pasillos (///): el piso azul libre; cada zona de guardado lleva borde amarillo
   [FARM_SUB.E, FARM_SUB.A1, FARM_SUB.A2, FARM_SUB.A3].forEach(z => { const [x0, z0, x1, z1] = z.r;
     plano(x0 - .06, z0 - .06, x1 + .06, z1 + .06, '#facc15', .022); plano(x0, z0, x1, z1, '#1e3a5f', .026); });
@@ -404,11 +411,11 @@ const matPataFarm = mat('#64748b');
     [[x0 + .05, z0 + .05], [x1 - .1, z0 + .05], [x0 + .05, z1 - .1], [x1 - .1, z1 - .1]].forEach(([x, z]) => bloque(x, 0, z, x + .05, .76, z + .05, matPataFarm));
     etiqueta('M · Mesa packing', (x0 + x1) / 2, 1.4, (z0 + z1) / 2, 'zona'); }
   { const [x0, z0, x1, z1] = FARM_SUB.F.r; bloque(x0, 0, z0, x1, 1.8, z1, mat('#f8fafc', { roughness: .4 }));
-    bloque(x0 + .08, 1.2, z1, x1 - .08, 1.65, z1 + .01, mat('#94a3b8'));
+    bloque(x1, 1.2, z0 + .08, x1 + .01, 1.65, z1 - .08, mat('#94a3b8'));
     etiqueta('F · Aire acondicionado', (x0 + x1) / 2, 2.3, (z0 + z1) / 2, 'zona'); }
   // P2: oficina del segundo piso, en vidrio para ver adentro de farmacia
-  bloque(f.x0, f.alto + .05, f.z0, f.x1, f.alto + 2.7, f.z1, new THREE.MeshStandardMaterial({ color: '#f8fafc', transparent: true, opacity: .32, roughness: .4, depthWrite: false }), false);
-  bloque(f.x0, f.alto, f.z0, f.x1, f.alto + .08, f.z1, new THREE.MeshStandardMaterial({ color: '#e2e8f0', transparent: true, opacity: .4, depthWrite: false }), false);
+  farmP2.push(bloque(f.x0, f.alto + .05, f.z0, f.x1, f.alto + 2.7, f.z1, new THREE.MeshStandardMaterial({ color: '#f8fafc', transparent: true, opacity: .32, roughness: .4, depthWrite: false }), false));
+  farmP2.push(bloque(f.x0, f.alto, f.z0, f.x1, f.alto + .08, f.z1, new THREE.MeshStandardMaterial({ color: '#e2e8f0', transparent: true, opacity: .4, depthWrite: false }), false));
   etiqueta('P2 · Oficina (2.º piso)', (f.x0 + f.x1) / 2, f.alto + 3.3, (f.z0 + f.z1) / 2, 'grupo');
 })();
 // andenes con camión: 2 al fondo y 2 al frente
@@ -594,8 +601,9 @@ const zFarm = { nom: 'Farmacia (P1)', lista: zonasStock['FARMACIA'], tipo: 'zona
     const [x0, z0, x1, z1] = FARM_SUB.E.r, m = mat('#94a3b8', { metalness: .3, roughness: .5 });
     [[x0, z0], [x1, z0], [x0, z1], [x1, z1]].forEach(([x, z]) => bloque(x - .03, 0, z - .03, x + .03, 2.0, z + .03, m));
     for (let n = 0; n < 4; n++) bloque(x0, .3 + n * .55, z0, x1, .33 + n * .55, z1, m);
-    const pn = Math.max(1, Math.floor((z1 - z0) / .42));
-    huecos.E = { cap: pn * 4, usados: 0, pos: i => { const z = z0 + .03 + (i % pn) * .42, y = .33 + Math.floor(i / pn) * .55; return [x0 + .05, y, z, x1 - .05, y + .32, z + .38]; } };
+    const largoX = (x1 - x0) >= (z1 - z0), pn = Math.max(1, Math.floor((largoX ? x1 - x0 : z1 - z0) / .42));
+    huecos.E = { cap: pn * 4, usados: 0, pos: i => { const a = (i % pn) * .42 + .03, y = .33 + Math.floor(i / pn) * .55;
+      return largoX ? [x0 + a, y, z0 + .05, x0 + a + .38, y + .32, z1 - .05] : [x0 + .05, y, z0 + a, x1 - .05, y + .32, z0 + a + .38]; } };
   }
   ['A1', 'A2', 'A3'].forEach(tarima); estanteFarm();
   const poner = (k, it, ref) => { const h = huecos[k]; if (h.usados >= h.cap) return false;
@@ -608,7 +616,7 @@ const zFarm = { nom: 'Farmacia (P1)', lista: zonasStock['FARMACIA'], tipo: 'zona
     loteHit.add(x0, 0, z0, x1, alto, z1, ref);
     if (ref !== zFarm) { ref.centro = new THREE.Vector3((x0 + x1) / 2, 1, (z0 + z1) / 2); zonasPiso.push(ref); }
     const n = ref === zFarm ? '' : ` · ${ref.lista.length} LPN`;
-    etiqueta(FARM_SUB[k].nom.split(' · ')[0] + (k === 'E' ? ' · Estante packing' : '') + n, (x0 + x1) / 2, 2.3, (z0 + z1) / 2, 'zona');
+    etiqueta(FARM_SUB[k].nom.split(' · ')[0] + (k === 'E' ? ' · Estante packing' : '') + n, (x0 + x1) / 2, k === 'E' ? 2.4 : 1.1, (z0 + z1) / 2, 'zona');
   });
   if (hayGeneral || !Object.values(sub).some(z => z !== zFarm && z.lista.length)) zonasPiso.push(zFarm);
   zFarm.centro = new THREE.Vector3((f.x0 + f.x1) / 2, 1, (f.z0 + f.z1) / 2);
@@ -699,7 +707,7 @@ function encuadre() {
 }
 encuadre(); vista('iso', true);
 document.querySelectorAll('[data-cam]').forEach(b => b.onclick = () => {
-  document.querySelectorAll('[data-cam]').forEach(x => x.classList.toggle('on', x === b)); rackFoco = null; pintarRacks(); vista(b.dataset.cam);
+  document.querySelectorAll('[data-cam]').forEach(x => x.classList.toggle('on', x === b)); rackFoco = null; farmP2.forEach(m => m.visible = true); pintarRacks(); vista(b.dataset.cam);
 });
 function enfocarRack(l) {
   rackFoco = l; pintarRacks(); if (!l) return;
@@ -763,6 +771,11 @@ $('#buscar').oninput = e => {
     return `<div data-k="${k}">${p.tipo === 'zona' ? p.nom : p.cod} · ${l[0] ? l[0].sku : 'libre'}</div>`; }).join('');
   res.querySelectorAll('[data-k]').forEach(d => d.onclick = () => irA(hits[+d.dataset.k]));
 };
+function irFarmacia() {   // entra a farmacia: oculta la oficina del 2.º piso para ver adentro
+  rackFoco = 'FARMACIA'; farmP2.forEach(m => m.visible = false); pintarRacks();
+  const c = new THREE.Vector3((FARM.x0 + FARM.x1) / 2, 0, (FARM.z0 + FARM.z1) / 2);
+  volar(new THREE.Vector3(c.x - 1.5, 13.5, c.z + 10.5), c);
+}
 function pintarRacks() {
   const el = $('#racks');
   el.innerHTML = `<div class="rack ${!rackFoco ? 'on' : ''}" data-r=""><span class="l">⌂</span><span class="n" style="color:#0f172a">Toda la bodega</span></div>` +
@@ -770,8 +783,10 @@ function pintarRacks() {
       return `<div class="rack ${rackFoco === l ? 'on' : ''}" data-r="${l}"><span class="l">${l}</span><span class="n">${RACKS[l].grupo}</span><span class="barra"><i style="width:${pc}%"></i></span><span class="p">${r.ocup}/${r.total}</span></div>`; }).join('') +
     Object.entries(bloquesArena).map(([k, b]) => { const pc = b.pos ? Math.round(b.ocup * 100 / b.pos) : 0, col = k === 'ME' ? '#dc2626' : '#b45309';
       return `<div class="rack" data-a="${k}"><span class="l" style="color:${col}">${k}</span><span class="n">${BLOQ[k].nom}</span><span class="barra"><i style="width:${pc}%;background:${col}"></i></span><span class="p">${b.ocup}/${b.pos}</span></div>`; }).join('') +
+    `<div class="rack ${rackFoco === 'FARMACIA' ? 'on' : ''}" data-f="1"><span class="l" style="color:#db2777">FA</span><span class="n">Farmacia (P1)</span><span class="barra"><i style="width:0"></i></span><span class="p">${zFarm.lista.length} LPN</span></div>` +
     `<div class="rack" data-e="1"><span class="l">E</span><span class="n">Ir a Bodega E (otra nave)</span></div>`;
-  el.querySelectorAll('[data-r]').forEach(d => d.onclick = () => { if (d.dataset.r) enfocarRack(d.dataset.r); else { rackFoco = null; pintarRacks(); vista('iso'); } });
+  el.querySelectorAll('[data-r]').forEach(d => d.onclick = () => { farmP2.forEach(m => m.visible = true); if (d.dataset.r) enfocarRack(d.dataset.r); else { rackFoco = null; pintarRacks(); vista('iso'); } });
+  el.querySelectorAll('[data-f]').forEach(d => d.onclick = () => { irFarmacia(); });
   el.querySelectorAll('[data-a]').forEach(d => d.onclick = () => { const b = bloquesArena[d.dataset.a]; const c = new THREE.Vector3((b.x0 + b.x1) / 2, 1, (b.z0 + b.z1) / 2);
     volar(c.clone().add(new THREE.Vector3(-4, 14, 18)), c); });
   el.querySelectorAll('[data-e]').forEach(d => d.onclick = () => { const c = new THREE.Vector3((BE.x0 + BE.x1) / 2, 0, (BE.z0 + BE.z1) / 2);
