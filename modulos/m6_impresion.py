@@ -733,7 +733,7 @@ class ImpresionModulo(PanelesLpnCencosud):
         self.dd_desde_pe = dd("Desde", 150, [], None, visible=False)
         self.dd_hasta_pe = dd("Hasta", 150, [], None, visible=False)
         self.txt_codigos_pe = ft.TextField(
-            label="O escriba ubicaciones puntuales (ej. B-05-01, P1-03, R-06-02, EA-01-04)", width=460, dense=True,
+            label="O escriba ubicaciones puntuales (ej. A-05-01, P1-03, R-06-02, E1-01-04)", width=460, dense=True,
             bgcolor=self.INPUT, color=self.WHITE, border_color=self.BORDER, focused_border_color=self.CYAN,
             label_style=ft.TextStyle(color=self.MUTED, size=11), on_change=self._actualizar_seleccion_peru,
         )
@@ -745,13 +745,13 @@ class ImpresionModulo(PanelesLpnCencosud):
             ft.Row([ft.Container(width=12, height=12, border_radius=3, bgcolor=c), ft.Text(t, size=11, color=self.MUTED)],
                    spacing=5, tight=True)
             for c, t in [("#047857", "Picking (rack nivel 01 y piso P1)"), ("#1E293B", "Reserva (rack nivel 02+)"),
-                         ("#C2410C", "Pisos P2 a P5"), ("#0F766E", "Estante A"), ("#1D4ED8", "Cadena de frío")]
+                         ("#C2410C", "Pisos P2 a P5"), ("#0F766E", "Estante E1"), ("#1D4ED8", "Cadena de frío")]
         ], spacing=14, wrap=True)
         self.panel_peru = self._tarjeta(ft.Column([
             self._titulo_seccion(
                 ft.Icons.LOCATION_ON_ROUNDED,
                 "ETIQUETAS DE UBICACIONES - BODEGA PERÚ CÉNTRICA",
-                "Racks B a E (rack-columna-nivel; el nivel 01 es picking), Estante A (EA), refrigeradoras R01 a R07 (R) y pisos P1 a P5. "
+                "Racks A a D (rack-columna-nivel; el nivel 01 es picking), Estante E1, refrigeradoras R01 a R07 (R) y pisos P1 a P5. "
                 "Picking y pisos: 20 × 10 cm · altura: 10 × 10 cm · estante y refrigeradoras: 10 × 5 cm. Todas con código QR.",
             ),
             ft.Divider(color=self.BORDER, height=2),
@@ -797,7 +797,7 @@ class ImpresionModulo(PanelesLpnCencosud):
         nombres = {}
         for d in self.ubic_peru:
             nombres.setdefault(d["grupo"], d["zona"])
-        orden = lambda g: (0 if g.startswith("RACK_") else 1 if g == "ESTANTE_A" else 2 if g == "FRIO" else 3, g)
+        orden = lambda g: (0 if g.startswith("RACK_") else 1 if g == "ESTANTE_E1" else 2 if g == "FRIO" else 3, g)
         opciones = [("TODAS", f"TODAS LAS UBICACIONES ({len(self.ubic_peru)})")]
         for g in sorted(nombres, key=orden):
             opciones.append((g, f"{nombres[g]} ({sum(1 for d in self.ubic_peru if d['grupo'] == g)})"))

@@ -169,12 +169,12 @@ class PutawayModulo:
                 return ("FARMACIA", "PICKING FARMACIA", 1)
             if ubi == "ESTANTE-GIWI":          # estante provisorio de picking Giwi (script 41)
                 return ("ESTANTE GIWI", "PICKING GIWI", 1)
-            # Perú Céntrica (script 148): refrigeradoras R-01-01, estante A EA-01-01 y pisos P1-01 … P5-05
+            # Perú Céntrica (scripts 148 y 149): refrigeradoras R-01-01, estante E1-01-01 y pisos P1-01 … P5-05
             if "PERU" in obtener_bodega_actual().upper():
                 if re.match(r"^R-\d{2}-\d{2}$", ubi):
                     return ("REFRIGERADORAS", "CADENA DE FRÍO", 1)
-                if re.match(r"^EA-\d{2}-\d{2}$", ubi):
-                    return ("ESTANTE A", "PICKING ESTANTE", 1)
+                if re.match(r"^E(1|A)-\d{2}-\d{2}$", ubi):
+                    return ("ESTANTE E1", "PICKING ESTANTE", 1)
                 m_piso = re.match(r"^(P[1-9])-\d{2}$", ubi)
                 if m_piso:
                     es_p1 = m_piso.group(1) == "P1"

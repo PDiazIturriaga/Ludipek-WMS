@@ -1,5 +1,6 @@
 -- =====================================================================
 -- LUDIPEK WMS · 148 PERÚ CÉNTRICA: UBICACIONES SEGÚN EL LAYOUT (layout_REVISADO_23dic)  (requiere 15, 41, 104, 105)
+-- AVISO 149: los racks B-E pasaron a llamarse A-D y el estante EA pasó a E1 (script 149). NO volver a ejecutar este 148.
 --
 -- Crea las 414 ubicaciones de 'Bodega Peru Centrica':
 --   · Racks B, C, D y E (rack-columna-nivel, igual que Santiago). Solo el nivel 01 es picking.

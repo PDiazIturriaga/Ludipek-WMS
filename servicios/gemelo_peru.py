@@ -1,7 +1,7 @@
 """Gemelo digital profesional de la Bodega Perú Céntrica (motor Three.js / WebGL).
 
 Dibuja la nave A1 de Céntrica según el layout revisado del 23-12 (85,5 × 9,8 m más la rampa):
-racks reforzados B, C y D y rack E, estante A, refrigeradoras R01-R07 (cadena de frío), pisos
+racks reforzados A, B y C y rack D, estante E1, refrigeradoras R01-R07 (cadena de frío), pisos
 P1-P5, fármacos, zonas de despacho, mesas de picking/packing y contenedores de oficina.
 Encima pone los datos vivos del WMS (script 148): cada pallet o caja en su ubicación, coloreado por
 SKU, zona, vencimiento o calidad, con buscador, detalle y ocupación.
@@ -35,10 +35,10 @@ const diasVence = v => { const m = /^(\d{2})[-\/](\d{2})[-\/](\d{4})/.exec(v || 
 // ================================================================ LAYOUT (metros; x = largo de la nave, z = fondo; z = 0 muro de atrás)
 const LX = 85.5, LZ = 9.8;
 const RACK = {   // letra: x inicial, z inicial, columnas, niveles, ancho de columna, fondo, frente (+1 hacia +z, -1 hacia -z)
-  B: { x: 14.5, z: 8.5, cols: 12, nivs: 3, w: 1.257, prof: 1.2, frente: -1, grupo: 'Racks reforzados' },
-  C: { x: 14.5 + 12 * 1.257, z: 8.5, cols: 20, nivs: 4, w: 1.257, prof: 1.2, frente: -1, grupo: 'Racks reforzados' },
-  D: { x: 14.5 + 32 * 1.257, z: 8.5, cols: 24, nivs: 5, w: 1.257, prof: 1.2, frente: -1, grupo: 'Racks reforzados' },
-  E: { x: 62.6, z: 0.37, cols: 20, nivs: 4, w: 1.115, prof: 1.05, frente: 1, grupo: 'Rack E' },
+  A: { x: 14.5, z: 8.5, cols: 12, nivs: 3, w: 1.257, prof: 1.2, frente: -1, grupo: 'Racks reforzados' },
+  B: { x: 14.5 + 12 * 1.257, z: 8.5, cols: 20, nivs: 4, w: 1.257, prof: 1.2, frente: -1, grupo: 'Racks reforzados' },
+  C: { x: 14.5 + 32 * 1.257, z: 8.5, cols: 24, nivs: 5, w: 1.257, prof: 1.2, frente: -1, grupo: 'Racks reforzados' },
+  D: { x: 62.6, z: 0.37, cols: 20, nivs: 4, w: 1.115, prof: 1.05, frente: 1, grupo: 'Rack D' },
 };
 const NIVEL_H = 1.6, ALTO_PAL = 1.25;
 // Pisos: posiciones a lo largo (x), y cuántos pallets caben en cada una: ancho × fondo × alto
@@ -50,7 +50,7 @@ const PISOS = {
   P5: { nom: 'Piso Farmina P5', x0: 14.6, x1: 50.3, z0: 6.0, z1: 8.4, pos: 5, filas: 1, celda: [4, 2, 1] },
 };
 const FRIO = { x0: 14.6, z0: 0.12, ancho: 1.02, fondo: 0.78, alto: 2.05, n: 7, niveles: 5 };      // R-01 … R-07
-const ESTANTE = { x0: 9.3, x1: 13.7, z0: 8.85, z1: 9.5, pos: 3, niveles: 4, alto: 2.2 };           // EA-01-01 …
+const ESTANTE = { x0: 9.3, x1: 13.7, z0: 8.85, z1: 9.5, pos: 3, niveles: 4, alto: 2.2 };           // E1-01-01 …
 const AREAS = {
   farmacos: { x0: 22.0, z0: 0.12, x1: 29.7, z1: 3.0, nom: 'Fármacos' },
   despacho: [{ x0: 1.1, z0: 4.0, x1: 7.9, z1: 5.5 }, { x0: 1.1, z0: 6.4, x1: 7.9, z1: 7.6 }, { x0: 1.1, z0: 8.2, x1: 7.9, z1: 9.5 }],
@@ -65,7 +65,7 @@ const norm = u => String(u || '').trim().toUpperCase();
 function alta(cod, o) { if (!posiciones.has(cod)) posiciones.set(cod, Object.assign({ cod, items: [] }, o)); return posiciones.get(cod); }
 Object.entries(RACK).forEach(([l, r]) => { for (let c = 1; c <= r.cols; c++) for (let n = 1; n <= r.nivs; n++)
   alta(`${l}-${String(c).padStart(2, '0')}-${String(n).padStart(2, '0')}`, { tipo: 'rack', rack: l, col: c, niv: n }); });
-for (let c = 1; c <= ESTANTE.pos; c++) for (let n = 1; n <= ESTANTE.niveles; n++) alta(`EA-${String(c).padStart(2, '0')}-${String(n).padStart(2, '0')}`, { tipo: 'estante', col: c, niv: n });
+for (let c = 1; c <= ESTANTE.pos; c++) for (let n = 1; n <= ESTANTE.niveles; n++) alta(`E1-${String(c).padStart(2, '0')}-${String(n).padStart(2, '0')}`, { tipo: 'estante', col: c, niv: n });
 for (let c = 1; c <= FRIO.n; c++) for (let n = 1; n <= FRIO.niveles; n++) alta(`R-${String(c).padStart(2, '0')}-${String(n).padStart(2, '0')}`, { tipo: 'frio', col: c, niv: n });
 Object.entries(PISOS).forEach(([k, p]) => { for (let i = 1; i <= p.pos * p.filas; i++) alta(`${k}-${String(i).padStart(2, '0')}`, { tipo: 'piso', piso: k, i }); });
 const zonaFarmacos = { cod: 'Fármacos', nom: 'Fármacos', tipo: 'zona', lista: [] };
@@ -202,7 +202,7 @@ function pallet(x0, z0, x1, z1, y0, it, ref, alto = ALTO_PAL) {
   cargas.push({ i: loteCarga.add(x0 + .04, y0 + .14, z0 + .04, x1 - .04, y0 + alto, z1 - .04, ref, '#ead9c0'), it, ref });
 }
 const lpns = lst => [...new Map(lst.map(i => [i.lpn || i.sku, i])).values()];
-// Racks B-E
+// Racks A-D (script 149; antes B-E)
 Object.entries(RACK).forEach(([l, r]) => {
   const L = r.cols * r.w, alto = r.nivs * NIVEL_H + .25, x0 = r.x, z0 = r.z, z1 = r.z + r.prof;
   rosado.push([x0 - .15, z0 - (r.frente < 0 ? .3 : 0), x0 + L + .15, z1 + (r.frente > 0 ? .3 : 0)]);
@@ -214,8 +214,8 @@ Object.entries(RACK).forEach(([l, r]) => {
   r.cols_e = [];
   for (let c = 1; c <= r.cols; c++) r.cols_e.push(etiqueta(String(c).padStart(2, '0'), x0 + (c - .5) * r.w, .05, r.frente > 0 ? z1 + .5 : z0 - .5, 'col', { soloRack: l }));
 });
-etiqueta('Racks reforzados B · C · D', 14.5 + 28 * 1.257, 8.6, 9.1, 'grupo');
-etiqueta('Rack E', 62.6 + 11, 7.4, .9, 'grupo');
+etiqueta('Racks reforzados A · B · C', 14.5 + 28 * 1.257, 8.6, 9.1, 'grupo');
+etiqueta('Rack D', 62.6 + 11, 7.4, .9, 'grupo');
 posiciones.forEach(p => {
   if (p.tipo !== 'rack') return;
   const r = RACK[p.rack], x0 = r.x + (p.col - 1) * r.w + .12, x1 = r.x + p.col * r.w - .12, z0 = r.z + .08, z1 = r.z + r.prof - .08, y0 = (p.niv - 1) * NIVEL_H + .02;
@@ -225,7 +225,7 @@ posiciones.forEach(p => {
   else p.libre = loteLibre.add(x0 + .05, y0 + .02, z0 + .05, x1 - .05, y0 + ALTO_PAL, z1 - .05, p);
 });
 rosado.forEach(([a, b, c, d]) => plano(a, b, c, d, '#f9c9cf', .008));
-// Estante A (picking, todos sus niveles)
+// Estante E1 (picking, todos sus niveles)
 (function () {
   const e = ESTANTE, m = mat('#94a3b8', { metalness: .3, roughness: .5 }), w = (e.x1 - e.x0) / e.pos, hN = e.alto / e.niveles;
   for (let c = 0; c <= e.pos; c++) [[e.z0], [e.z1 - .05]].forEach(([z]) => bloque(e.x0 + c * w - .03, 0, z, e.x0 + c * w + .03, e.alto, z + .05, m));
@@ -240,7 +240,7 @@ rosado.forEach(([a, b, c, d]) => plano(a, b, c, d, '#f9c9cf', .008));
       cargas.push({ i: loteCarga.add(xx + .03, y0, e.z0 + .06, xx + (x1 - x0) / 3 - .03, y0 + hN * .62, e.z1 - .06, p, '#ead9c0'), it, ref: p }); });
     if (!lst.length) p.libre = loteLibre.add(x0, y0 + .01, e.z0 + .05, x1, y0 + hN * .62, e.z1 - .05, p);
   });
-  etiqueta('Estante A', (e.x0 + e.x1) / 2, e.alto + .6, (e.z0 + e.z1) / 2, 'rack', { siempre: true });
+  etiqueta('Estante E1', (e.x0 + e.x1) / 2, e.alto + .6, (e.z0 + e.z1) / 2, 'rack', { siempre: true });
 })();
 // Refrigeradoras R01-R07 (cadena de frío)
 (function () {
@@ -398,7 +398,7 @@ function tocar(e) {
 const pad2 = n => String(n).padStart(2, '0');
 const nombre = p => p.tipo === 'zona' ? `${p.lista.length} LPN`
   : p.tipo === 'rack' ? `Rack ${p.rack} · columna ${pad2(p.col)} · nivel ${pad2(p.niv)} (${p.niv === 1 ? 'picking' : 'reserva'})`
-  : p.tipo === 'estante' ? `Estante A · posición ${pad2(p.col)} · nivel ${pad2(p.niv)} (picking)`
+  : p.tipo === 'estante' ? `Estante E1 · posición ${pad2(p.col)} · nivel ${pad2(p.niv)} (picking)`
   : p.tipo === 'frio' ? `Refrigeradora R${pad2(p.col)} · nivel ${pad2(p.niv)} (cadena de frío · picking)`
   : `${PISOS[p.piso].nom} · posición ${pad2(p.i)} · ${p.cap} pallets${p.piso === 'P1' ? ' (picking)' : ''}`;
 const fila = (a, b) => `<div class="fila"><span>${a}</span><span>${b}</span></div>`;
@@ -445,8 +445,8 @@ $('#buscar').oninput = e => {
 };
 function grupoLista() {
   const g = [];
-  Object.keys(RACK).forEach(l => { const ps = ubic.filter(p => p.tipo === 'rack' && p.rack === l); g.push({ k: l, nom: l === 'E' ? 'Rack E' : 'Rack reforzado ' + l, ocup: ps.filter(p => p.items.length).length, total: ps.length, foco: () => enfocarRack(l) }); });
-  const est = ubic.filter(p => p.tipo === 'estante'); g.push({ k: 'EA', nom: 'Estante A', ocup: est.filter(p => p.items.length).length, total: est.length, foco: () => enfocar(ESTANTE.x0, ESTANTE.x1, ESTANTE.alto, ESTANTE.z0, -1) });
+  Object.keys(RACK).forEach(l => { const ps = ubic.filter(p => p.tipo === 'rack' && p.rack === l); g.push({ k: l, nom: l === 'D' ? 'Rack D' : 'Rack reforzado ' + l, ocup: ps.filter(p => p.items.length).length, total: ps.length, foco: () => enfocarRack(l) }); });
+  const est = ubic.filter(p => p.tipo === 'estante'); g.push({ k: 'E1', nom: 'Estante E1', ocup: est.filter(p => p.items.length).length, total: est.length, foco: () => enfocar(ESTANTE.x0, ESTANTE.x1, ESTANTE.alto, ESTANTE.z0, -1) });
   const fr = ubic.filter(p => p.tipo === 'frio'); g.push({ k: 'R', nom: 'Refrigeradoras', ocup: fr.filter(p => p.items.length).length, total: fr.length, foco: () => enfocar(FRIO.x0, FRIO.x0 + FRIO.n * FRIO.ancho, FRIO.alto, FRIO.z0 + FRIO.fondo, 1) });
   Object.entries(PISOS).forEach(([k, P]) => { const b = bloquesPiso[k]; g.push({ k, nom: P.nom, ocup: b.pallets, total: b.cap, foco: () => enfocar(P.x0, P.x1, 3, (P.z0 + P.z1) / 2, P.z0 > 5 ? -1 : 1) }); });
   return g;

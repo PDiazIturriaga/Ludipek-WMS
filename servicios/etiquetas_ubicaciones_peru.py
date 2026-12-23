@@ -1,9 +1,9 @@
-"""Etiquetas de ubicación de la Bodega Perú Céntrica (script 148).
+"""Etiquetas de ubicación de la Bodega Perú Céntrica (scripts 148 y 149: racks A-D y estante E1).
 
 Formatos (todas con QR del código WMS, que es lo que lee el celular):
   · Rack nivel 01 (picking) y pisos P1-P5 ......... 200 × 100 mm (de pie, a la vista del operador)
   · Rack nivel 02 en adelante (reserva) ............ 100 × 100 mm (viga, se lee desde el piso)
-  · Estante A y refrigeradoras R01-R07 ............. 100 × 50 mm (borde de bandeja o puerta)
+  · Estante E1 y refrigeradoras R01-R07 ............ 100 × 50 mm (borde de bandeja o puerta)
   · Cartel de zona (uno por rack, piso, estante o cadena de frío) ... A4 horizontal, opcional
 La franja inferior va en el color del tipo de ubicación para distinguirlo de lejos:
 picking verde, reserva gris oscuro, piso naranjo, estante turquesa, cadena de frío azul.
@@ -21,8 +21,8 @@ COLOR = {"PICKING": (4, 120, 87), "RESERVA": (30, 41, 59), "PISO": (194, 65, 12)
          "FRIO": (29, 78, 216), "OTRA": (30, 30, 30)}
 PISOS = {"P1": ("PISO INABA P1", 6), "P2": ("PISO INABA P2", 4), "P3": ("PISO INABA P3", 6),
          "P4": ("PISO P4 · RAMPA", 8), "P5": ("PISO FARMINA P5", 8)}
-_RACK = re.compile(r"^([B-Z])-(\d{2})-(\d{2})$")
-_EST = re.compile(r"^EA-(\d{2})-(\d{2})$")
+_RACK = re.compile(r"^([A-Z])-(\d{2})-(\d{2})$")
+_EST = re.compile(r"^E1-(\d{2})-(\d{2})$")
 _FRIO = re.compile(r"^R-(\d{2})-(\d{2})$")
 _PISO = re.compile(r"^(P[1-9])-(\d{2})$")
 
@@ -39,9 +39,9 @@ def describir_ubicacion_peru(codigo: str, capacidad=None) -> dict:
     m = _EST.match(c)
     if m:
         p, n = int(m.group(1)), int(m.group(2))
-        return {"codigo": c, "grupo": "ESTANTE_A", "zona": "ESTANTE A", "tipo": "ESTANTE", "formato": "BANDEJA",
-                "columna": p, "nivel": n, "titulo": f"ESTANTE A · POSICIÓN {p:02d}", "detalle": f"NIVEL {n:02d}",
-                "pie": "ESTANTE A · PICKING"}
+        return {"codigo": c, "grupo": "ESTANTE_E1", "zona": "ESTANTE E1", "tipo": "ESTANTE", "formato": "BANDEJA",
+                "columna": p, "nivel": n, "titulo": f"ESTANTE E1 · POSICIÓN {p:02d}", "detalle": f"NIVEL {n:02d}",
+                "pie": "ESTANTE E1 · PICKING"}
     m = _PISO.match(c)
     if m:
         z, k = m.group(1), int(m.group(2))
@@ -173,7 +173,7 @@ def _carteles(items_por_grupo: dict, ruta: Path):
             titulo, sub = d0["zona"], f"COLUMNAS {cols[0]:02d} A {cols[-1]:02d} · {_niveles(nivs)} · NIVEL 01 ES PICKING"
         elif grupo == "FRIO":
             titulo, sub = "CADENA DE FRÍO", f"REFRIGERADORAS R{cols[0]:02d} A R{cols[-1]:02d} · {_niveles(nivs)} · TODO ES PICKING"
-        elif grupo == "ESTANTE_A":
+        elif grupo == "ESTANTE_E1":
             titulo, sub = "ESTANTE A", f"POSICIONES {cols[0]:02d} A {cols[-1]:02d} · {_niveles(nivs)} · TODO ES PICKING"
         else:
             titulo = d0["zona"]
@@ -215,7 +215,7 @@ def generar_pdfs_ubicaciones_peru(codigos, carpeta_salida: str, capacidades: dic
         ruta = salida / f"Etiquetas_CENTRICA_{grupo}{sufijo[formato]}.pdf"
         pdf.output(str(ruta)); archivos.append(str(ruta))
     if carteles and por_zona:
-        orden = sorted(por_zona, key=lambda g: (0 if g.startswith("RACK_") else 1 if g == "ESTANTE_A" else 2 if g == "FRIO" else 3, g))
+        orden = sorted(por_zona, key=lambda g: (0 if g.startswith("RACK_") else 1 if g == "ESTANTE_E1" else 2 if g == "FRIO" else 3, g))
         ruta = salida / "Carteles_zona_CENTRICA.pdf"
         _carteles({g: sorted(por_zona[g], key=lambda d: (d["columna"], d["nivel"])) for g in orden if g != "OTRAS"}, ruta)
         archivos.append(str(ruta))
