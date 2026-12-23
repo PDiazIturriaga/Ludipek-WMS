@@ -1019,10 +1019,15 @@ class PutawayModulo:
         def abrir_gemelo_3d(e=None):
             """Genera la página 3D con los datos actuales y la abre en una pestaña nueva."""
             from servicios.gemelo_3d import generar_html_gemelo
-            if not stock_en_racks and not ubicaciones_bodega:
-                sincronizar_datos_supabase()
             bodega_act = obtener_bodega_actual()
-            html = generar_html_gemelo(bodega_act, ubicaciones_bodega, stock_en_racks, lpns_en_anden)
+            if (not stock_en_racks and not ubicaciones_bodega) or ultima_bodega_sincronizada != bodega_act:
+                sincronizar_datos_supabase()
+            if bodega_act == "Bodega Concepcion":
+                # Concepción guarda en piso (A-01 … M-04 y columnas 05 … 15): plano de planta según su layout
+                from servicios.gemelo_ccp import generar_html_layout_ccp
+                html = generar_html_layout_ccp(bodega_act, ubicaciones_bodega, stock_en_racks, lpns_en_anden)
+            else:
+                html = generar_html_gemelo(bodega_act, ubicaciones_bodega, stock_en_racks, lpns_en_anden)
             nombre = f"gemelo_3d_{bodega_act.replace(' ', '_').lower()}.html"
             raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
             for carpeta in {os.path.join(os.getcwd(), "assets", "descargas"), os.path.join(raiz, "assets", "descargas")}:
