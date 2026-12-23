@@ -19,6 +19,15 @@ from datetime import datetime
 import pandas as pd
 
 PALABRAS_PERU = ("CENTRICA", "TRUJILLO", "PERU", "LIMA", "CALLAO")
+# Material POP / trade marketing: por ahora el WMS no lo controla (hoja aparte, no cuenta como faltante)
+_POP = re.compile(r"FOLLETO|FLYER|BOLSA|GANCHERA|CARTEL|STOPPER|MUESTRA|POST IT|CINTA|CAJA |MANTA|EXHIBIDOR|PROTECTOR|"
+                  r"FLEJERA|VIBRIN|BANDERITA|CUBOS|DIPTICO|TRIPTICO|SOBREMESON|COUNTER|RULETA|POSTER|AFICHE|PENDON|"
+                  r"LETRERO|STICKER|ADHESIVO|LLAVERO|TAZON|POLERA|GORRO|DELANTAL|CATALOGO|TARJETA|TOTEM|HABLADOR|PRECIO")
+_NO_STOCK = {"MELICE"}
+
+
+def es_material_pop(nombre, clase) -> bool:
+    return _txt(clase).upper() == "TRADE MARKETING" or bool(_POP.search(_sin_acentos(_txt(nombre).upper())))
 
 
 def _txt(v) -> str:
@@ -165,14 +174,23 @@ def cruzar(articulos: list, stock: dict, maestra: list) -> dict:
     def act(filas):
         return [f for f in filas if f.get("activo") is not False]
 
-    faltan, no_ns, inactivos, codigos, lotes, nombres = [], [], [], [], [], []
+    faltan, no_ns, inactivos, codigos, lotes, nombres, pop = [], [], [], [], [], [], []
     tipos_inv = {"INVTPART", "ASSEMBLY", "INVENTORYITEM", ""}
 
     for sku, a in ns.items():
         tipo = _txt(a.get("tipo")).upper()
         filas = wms.get(sku)
+        # Fecha corta (scripts 139): "USA603 FC" en NetSuite = lotes FC del SKU base USA603 en el WMS (no falta)
+        m_fc = re.match(r"^([A-Z]+\d+[A-Z]?)[\s-]*FC$", sku)
+        if not filas and m_fc and m_fc.group(1) in wms:
+            continue
         if not filas:
-            if not _si(a.get("inactivo")) and tipo in tipos_inv:
+            if sku in _NO_STOCK or sku.startswith("("):
+                continue
+            if not _si(a.get("inactivo")) and tipo in tipos_inv and es_material_pop(a.get("nombre"), a.get("clase")):
+                pop.append({"SKU": sku, "Nombre NetSuite": _txt(a.get("nombre")), "Clase": _txt(a.get("clase")),
+                            "Stock Chile": a["stock_cl"], "Stock Perú": a["stock_pe"]})
+            elif not _si(a.get("inactivo")) and tipo in tipos_inv:
                 faltan.append({"SKU": sku, "Nombre NetSuite": _txt(a.get("nombre")), "Código de barras NetSuite": _txt(a.get("upc")),
                                "Controla lote": "Sí" if _si(a.get("lote")) else ("No" if _txt(a.get("lote")) else ""),
                                "Clase": _txt(a.get("clase")), "Stock Chile": a["stock_cl"], "Stock Perú": a["stock_pe"],
@@ -243,6 +261,7 @@ def cruzar(articulos: list, stock: dict, maestra: list) -> dict:
         "Código de barras": orden(codigos),
         "Control de lote": orden(lotes),
         "Nombre distinto": orden(nombres),
+        "Material POP": orden(pop),
         "_totales": {"articulos_ns": len(ns), "skus_wms": sum(1 for f in wms.values() if act(f)),
                      "stock": stock.get("_diag", {})},
     }
@@ -274,6 +293,7 @@ def excel_cruce(res: dict, carpeta: str = "reportes_recepcion") -> str:
         "Código de barras": "El código de la unidad no coincide entre NetSuite y el WMS, o falta en uno.",
         "Control de lote": "NetSuite controla lote y el WMS no pide vencimiento, o al revés.",
         "Nombre distinto": "Mismo SKU con otro nombre (revisar; el WMS puede usar un nombre propio).",
+        "Material POP": "Material de trade marketing (folletos, bolsas, gancheras…): por ahora fuera del WMS. Solo informativo.",
     }
     lado = Side(style="thin", color="D9D9D9")
     borde = Border(left=lado, right=lado, top=lado, bottom=lado)

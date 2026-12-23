@@ -36,7 +36,22 @@ def generar_html_gemelo(bodega: str, ubicaciones: list, stock: list, anden: list
             for x in anden
         ],
     }
-    return PLANTILLA.replace("__DATOS__", json.dumps(datos, ensure_ascii=False).replace("</", "<\\/"))
+    basico = PLANTILLA.replace("__DATOS__", json.dumps(datos, ensure_ascii=False).replace("</", "<\\/"))
+    if "CENTRICA" in str(bodega or "").upper().replace("É", "E"):
+        # Perú Céntrica: gemelo profesional con el layout de la nave A1 (script 148); respaldo: el básico
+        try:
+            from servicios.gemelo_peru import envolver_con_respaldo as envolver_peru
+            return envolver_peru(datos, basico)
+        except Exception as ex:
+            print(f"[WARN] Gemelo Perú: {ex}")
+    if "SANTIAGO" in str(bodega or "").upper():
+        # Santiago: gemelo profesional (Three.js) con su layout; si no carga, abre este mismo gemelo básico
+        try:
+            from servicios.gemelo_pro import envolver_con_respaldo
+            return envolver_con_respaldo(datos, basico)
+        except Exception as ex:
+            print(f"[WARN] Gemelo profesional: {ex}")
+    return basico
 
 
 PLANTILLA = r"""<!doctype html>

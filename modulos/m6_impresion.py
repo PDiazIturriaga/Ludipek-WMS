@@ -11,6 +11,7 @@ from servicio_ubicaciones_etiquetas import (
     generar_pdfs_ubicaciones_stgo,
     describir_ubicacion_stgo,
 )
+from servicios.etiquetas_ubicaciones_peru import describir_ubicacion_peru, generar_pdfs_ubicaciones_peru
 from modulos.m6_lpn_cencosud import PanelesLpnCencosud
 
 
@@ -250,11 +251,16 @@ class ImpresionModulo(PanelesLpnCencosud):
         )
 
         self._construir_panel_santiago()
-        es_ccp = "CONCEPCION" in obtener_bodega_activa(self.page).upper().replace("Ó", "O")
-        self.cont_ubicaciones = ft.Container(content=self.panel_ccp if es_ccp else self.panel_stgo, expand=True)
+        self._construir_panel_peru()
+        bod_act = obtener_bodega_activa(self.page).upper().replace("Ó", "O").replace("É", "E")
+        es_ccp = "CONCEPCION" in bod_act
+        es_peru = "CENTRICA" in bod_act
+        self.cont_ubicaciones = ft.Container(content=self.panel_peru if es_peru else (self.panel_ccp if es_ccp else self.panel_stgo),
+                                             expand=True)
         self.pestanas_bodega = ui_pestanas(
-            [("Bodega Santiago", ft.Icons.WAREHOUSE_ROUNDED), ("Bodega Concepción", ft.Icons.LOCATION_CITY_ROUNDED)],
-            self._cambiar_bodega_ubicaciones, 1 if es_ccp else 0,
+            [("Bodega Santiago", ft.Icons.WAREHOUSE_ROUNDED), ("Bodega Concepción", ft.Icons.LOCATION_CITY_ROUNDED),
+             ("Perú · Céntrica", ft.Icons.PUBLIC_ROUNDED)],
+            self._cambiar_bodega_ubicaciones, 2 if es_peru else (1 if es_ccp else 0),
         )
         self.sub_ubicaciones = ft.Column(
             [
@@ -707,10 +713,190 @@ class ImpresionModulo(PanelesLpnCencosud):
             self.page.update()
             self._notificar(f"Error generando etiquetas de ubicaciones: {ex}", "#B91C1C")
 
+    # ==================================================================
+    # UBICACIONES BODEGA PERÚ CÉNTRICA (script 148, desde bodega_ubicaciones)
+    # ==================================================================
+    def _construir_panel_peru(self):
+        self.ubic_peru = []          # [describir_ubicacion_peru(...)]
+        self.cap_peru = {}           # código -> capacidad en pallets (pisos)
+
+        def dd(label, width, opciones, value=None, visible=True):
+            return ft.Dropdown(
+                label=label, width=width, value=value, dense=True, visible=visible,
+                bgcolor=self.INPUT, color=self.WHITE, border_color=self.BORDER, focused_border_color=self.CYAN,
+                text_style=ft.TextStyle(color=self.WHITE, size=12),
+                options=[self._opcion(k, t) for k, t in opciones], on_select=self._actualizar_seleccion_peru,
+            )
+        self.dd_zona_pe = dd("Rack o zona", 260, [("TODAS", "TODAS LAS UBICACIONES")], "TODAS")
+        self.dd_nivel_pe = dd("Nivel", 190, [("TODOS", "TODOS LOS NIVELES"), ("PICKING", "SOLO PICKING (01)"),
+                                             ("RESERVA", "SOLO RESERVA (02+)")], "TODOS", visible=False)
+        self.dd_desde_pe = dd("Desde", 150, [], None, visible=False)
+        self.dd_hasta_pe = dd("Hasta", 150, [], None, visible=False)
+        self.txt_codigos_pe = ft.TextField(
+            label="O escriba ubicaciones puntuales (ej. B-05-01, P1-03, R-06-02, EA-01-04)", width=460, dense=True,
+            bgcolor=self.INPUT, color=self.WHITE, border_color=self.BORDER, focused_border_color=self.CYAN,
+            label_style=ft.TextStyle(color=self.MUTED, size=11), on_change=self._actualizar_seleccion_peru,
+        )
+        self.chk_carteles_pe = ft.Checkbox(label="Incluir carteles de zona (A4, uno por rack, piso, estante y cadena de frío)",
+                                           value=True, label_style=ft.TextStyle(color=self.WHITE, size=12))
+        self.lbl_sel_pe = ft.Text("Cargando ubicaciones de Perú Céntrica…", size=11, color=self.CYAN, weight=ft.FontWeight.BOLD)
+        self.lbl_res_pe = ft.Text("Elija qué imprimir y presione GENERAR ETIQUETAS PDF.", size=11, color=self.MUTED)
+        leyenda = ft.Row([
+            ft.Row([ft.Container(width=12, height=12, border_radius=3, bgcolor=c), ft.Text(t, size=11, color=self.MUTED)],
+                   spacing=5, tight=True)
+            for c, t in [("#047857", "Picking (rack nivel 01 y piso P1)"), ("#1E293B", "Reserva (rack nivel 02+)"),
+                         ("#C2410C", "Pisos P2 a P5"), ("#0F766E", "Estante A"), ("#1D4ED8", "Cadena de frío")]
+        ], spacing=14, wrap=True)
+        self.panel_peru = self._tarjeta(ft.Column([
+            self._titulo_seccion(
+                ft.Icons.LOCATION_ON_ROUNDED,
+                "ETIQUETAS DE UBICACIONES - BODEGA PERÚ CÉNTRICA",
+                "Racks B a E (rack-columna-nivel; el nivel 01 es picking), Estante A (EA), refrigeradoras R01 a R07 (R) y pisos P1 a P5. "
+                "Picking y pisos: 20 × 10 cm · altura: 10 × 10 cm · estante y refrigeradoras: 10 × 5 cm. Todas con código QR.",
+            ),
+            ft.Divider(color=self.BORDER, height=2),
+            ft.Container(
+                padding=12, bgcolor="#202728", border_radius=8, border=ft.Border.all(1, self.BORDER),
+                content=ft.Column([
+                    ft.Text("SELECCIÓN DE ETIQUETAS", size=11, color=self.WHITE, weight=ft.FontWeight.BOLD),
+                    ft.Row([self.dd_zona_pe, self.dd_nivel_pe, self.dd_desde_pe, self.dd_hasta_pe], wrap=True, spacing=8, run_spacing=8),
+                    self.txt_codigos_pe,
+                    self.chk_carteles_pe,
+                    self.lbl_sel_pe,
+                    leyenda,
+                ], spacing=8),
+            ),
+            ft.Row([
+                boton_primario("GENERAR ETIQUETAS PDF", ft.Icons.PICTURE_AS_PDF_OUTLINED, self._generar_etiquetas_peru, "#0284C7"),
+                boton_primario("RECARGAR UBICACIONES", ft.Icons.REFRESH_ROUNDED, lambda e: self._cargar_ubicaciones_peru(), "#475569"),
+            ], wrap=True),
+            ft.Container(
+                padding=10, bgcolor="#172022", border_radius=7, border=ft.Border.all(1, self.BORDER),
+                content=ft.Row([
+                    ft.Icon(ft.Icons.INFO_OUTLINE_ROUNDED, size=18, color=self.CYAN),
+                    ft.Column([ft.Text("RESULTADO", size=10, color=self.MUTED, weight=ft.FontWeight.BOLD), self.lbl_res_pe],
+                              spacing=2, expand=True),
+                ], spacing=8),
+            ),
+        ], spacing=10))
+
+    def _cargar_ubicaciones_peru(self):
+        try:
+            filas = leer_tabla_paginada(lambda: supabase.table("bodega_ubicaciones")
+                                        .select("*").eq("bodega", "Bodega Peru Centrica"))
+        except Exception as ex:
+            self.lbl_sel_pe.value = f"No se pudieron leer las ubicaciones: {ex}"
+            self.lbl_sel_pe.color = self.RED
+            self.page.update()
+            return
+        vigentes = [f for f in filas if f.get("codigo_ubicacion") and not str(f.get("codigo_ubicacion")).upper().startswith("ZONA")
+                    and not str(f.get("estado") or "").lower().startswith("deshabilit")]
+        self.cap_peru = {str(f["codigo_ubicacion"]).strip().upper(): f.get("capacidad_pallets") for f in vigentes}
+        self.ubic_peru = [describir_ubicacion_peru(c, self.cap_peru.get(c)) for c in sorted(self.cap_peru)]
+        self.ubic_peru = [d for d in self.ubic_peru if d["grupo"] != "OTRAS"]
+        nombres = {}
+        for d in self.ubic_peru:
+            nombres.setdefault(d["grupo"], d["zona"])
+        orden = lambda g: (0 if g.startswith("RACK_") else 1 if g == "ESTANTE_A" else 2 if g == "FRIO" else 3, g)
+        opciones = [("TODAS", f"TODAS LAS UBICACIONES ({len(self.ubic_peru)})")]
+        for g in sorted(nombres, key=orden):
+            opciones.append((g, f"{nombres[g]} ({sum(1 for d in self.ubic_peru if d['grupo'] == g)})"))
+        self.dd_zona_pe.options = [self._opcion(k, t) for k, t in opciones]
+        if self.dd_zona_pe.value not in [k for k, _ in opciones]:
+            self.dd_zona_pe.value = "TODAS"
+        if not self.ubic_peru:
+            self.lbl_sel_pe.value = "Céntrica todavía no tiene ubicaciones: ejecute el script 148 en Supabase."
+            self.lbl_sel_pe.color = self.AMBER
+            self.page.update()
+            return
+        self._actualizar_seleccion_peru()
+
+    def _codigos_escritos_peru(self) -> list:
+        texto = (self.txt_codigos_pe.value or "").upper().replace(";", ",").replace("\n", ",")
+        return [c.strip().replace(" ", "") for c in texto.split(",") if c.strip()]
+
+    def _actualizar_seleccion_peru(self, e=None):
+        zona = self.dd_zona_pe.value or "TODAS"
+        es_rack = zona.startswith("RACK_")
+        self.dd_nivel_pe.visible = es_rack or zona == "TODAS"
+        self.dd_desde_pe.visible = self.dd_hasta_pe.visible = zona != "TODAS"
+        etiqueta = "refrigeradora" if zona == "FRIO" else ("columna" if es_rack else "posición")
+        self.dd_desde_pe.label, self.dd_hasta_pe.label = f"Desde {etiqueta}", f"Hasta {etiqueta}"
+        if self.dd_desde_pe.visible:
+            claves = [f"{n:02d}" for n in sorted({d["columna"] for d in self.ubic_peru if d["grupo"] == zona})]
+            if [o.key for o in (self.dd_desde_pe.options or [])] != claves:
+                opts = [self._opcion(c, f"{etiqueta.upper()} {c}") for c in claves]
+                self.dd_desde_pe.options = opts
+                self.dd_hasta_pe.options = [self._opcion(c, f"{etiqueta.upper()} {c}") for c in claves]
+                self.dd_desde_pe.value = claves[0] if claves else None
+                self.dd_hasta_pe.value = claves[-1] if claves else None
+        sel = self._seleccion_peru()
+        if self._codigos_escritos_peru():
+            existentes = {d["codigo"] for d in self.ubic_peru}
+            no_existen = [c for c in self._codigos_escritos_peru() if c not in existentes]
+            self.lbl_sel_pe.value = (f"Se generarán {len(sel)} etiqueta(s) de las ubicaciones escritas."
+                                     + (f" No existen en la maestra: {', '.join(no_existen[:6])}" if no_existen else ""))
+            self.lbl_sel_pe.color = self.AMBER if no_existen else self.CYAN
+        else:
+            pick = sum(1 for d in sel if d["tipo"] in ("PICKING", "ESTANTE", "FRIO"))
+            self.lbl_sel_pe.value = (f"Se generarán {len(sel)} etiqueta(s): {pick} de picking y {len(sel) - pick} de reserva o piso."
+                                     if sel else "No hay ubicaciones para esta selección.")
+            self.lbl_sel_pe.color = self.CYAN if sel else self.AMBER
+        self.page.update()
+
+    def _seleccion_peru(self) -> list:
+        escritos = self._codigos_escritos_peru()
+        if escritos:
+            existentes = {d["codigo"]: d for d in self.ubic_peru}
+            return [existentes[c] for c in dict.fromkeys(escritos) if c in existentes]
+        zona = self.dd_zona_pe.value or "TODAS"
+        sel = list(self.ubic_peru) if zona == "TODAS" else [d for d in self.ubic_peru if d["grupo"] == zona]
+        if self.dd_desde_pe.visible and self.dd_desde_pe.value and self.dd_hasta_pe.value:
+            a, b = sorted((int(self.dd_desde_pe.value), int(self.dd_hasta_pe.value)))
+            sel = [d for d in sel if a <= d["columna"] <= b]
+        nivel = self.dd_nivel_pe.value or "TODOS"
+        if self.dd_nivel_pe.visible and nivel != "TODOS":
+            sel = [d for d in sel if d["grupo"].startswith("RACK_") and d["tipo"] == nivel]
+        return sel
+
+    async def _generar_etiquetas_peru(self, e=None):
+        sel = self._seleccion_peru()
+        if not sel:
+            self._notificar("No hay ubicaciones para la selección indicada.", "#D97706")
+            return
+        try:
+            marca = datetime.now().strftime("%Y%m%d_%H%M%S")
+            nombre = "PUNTUALES" if self._codigos_escritos_peru() else (self.dd_zona_pe.value or "TODAS")
+            carpeta = Path("reportes_ubicaciones") / f"CENTRICA_{nombre}_{marca}"
+            archivos = generar_pdfs_ubicaciones_peru([d["codigo"] for d in sel], str(carpeta), self.cap_peru,
+                                                     carteles=bool(self.chk_carteles_pe.value))
+            if not archivos:
+                raise RuntimeError("El generador no produjo archivos PDF.")
+            ruta_zip = shutil.make_archive(str(carpeta), "zip", root_dir=str(carpeta))
+            destino = await self.file_picker.save_file(
+                dialog_title="Guardar etiquetas de ubicaciones",
+                file_name=Path(ruta_zip).name,
+                file_type=ft.FilePickerFileType.CUSTOM,
+                allowed_extensions=["zip"],
+                src_bytes=Path(ruta_zip).read_bytes(),
+            )
+            detalle = f"Guardado en: {destino}" if destino else "Descarga enviada al navegador. Revise Descargas."
+            self.lbl_res_pe.value = f"Listo: {len(sel)} etiquetas en {len(archivos)} PDF (uno por rack o zona y formato). {detalle}"
+            self.lbl_res_pe.color = self.GREEN
+            self.page.update()
+            self._notificar(f"Se generaron {len(sel)} etiquetas de Perú Céntrica.", "#047857")
+        except Exception as ex:
+            self.lbl_res_pe.value = f"Error: {ex}"
+            self.lbl_res_pe.color = self.RED
+            self.page.update()
+            self._notificar(f"Error generando etiquetas de ubicaciones: {ex}", "#B91C1C")
+
     def _cambiar_bodega_ubicaciones(self, idx: int):
-        self.cont_ubicaciones.content = self.panel_ccp if idx == 1 else self.panel_stgo
+        self.cont_ubicaciones.content = self.panel_peru if idx == 2 else (self.panel_ccp if idx == 1 else self.panel_stgo)
         if idx == 0 and not self.ubic_stgo:
             self._cargar_ubicaciones_stgo()
+        if idx == 2 and not self.ubic_peru:
+            self._cargar_ubicaciones_peru()
         self.page.update()
 
     def sel_sub_imp(self, idx: int):
@@ -732,4 +918,6 @@ class ImpresionModulo(PanelesLpnCencosud):
             print(f"[WARN] Centro de impresión: {ex}")
         if indice == 2 and self.cont_ubicaciones.content is self.panel_stgo and not self.ubic_stgo:
             self._cargar_ubicaciones_stgo()
+        if indice == 2 and self.cont_ubicaciones.content is self.panel_peru and not self.ubic_peru:
+            self._cargar_ubicaciones_peru()
         self.page.update()
