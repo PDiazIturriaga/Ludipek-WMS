@@ -2,7 +2,7 @@
 
 Dibuja la nave según el boceto de bodega (23-12): racks A a H a lo largo de la nave, rack C con su
 continuación a piso (C2), rack D en dos tramos (D1 col. 1-8, D2 col. 9+), marketing, arena marketing,
-merma arena, casilleros, casino, mesas de packing, estantes Giwi, pre-despacho, oficina, farmacia (P1)
+merma arena, casilleros, casino, mesas de packing, estantes Giwi, pre-despacho, oficina, farmacia (P1: A1-A3, estante packing, mesa, aire y puerta)
 con oficina arriba (P2), 4 andenes, y la Bodega E (otra nave del sitio) con su arena y mermas
 con sombras y perspectiva real, y pone encima los datos vivos del WMS: cada pallet en su
 posición, coloreado por SKU, zona, vencimiento o calidad, buscador, detalle y ocupación.
@@ -373,15 +373,39 @@ edificio(12.7, 0.04, 17.0, 1.64, 3, 'Casino');
 edificio(0.94, 26.5, 8.2, 29.2, 3, 'Oficina');
 // Farmacia (P1): módulo de oficina con piso azul, cajas apiladas y tarimas; P2 encima (oficina)
 const FARM = { x0: q(13.5), z0: q(26.4), x1: LX - .3, z1: q(28.6), alto: 2.6 };
+// distribución interior según el boceto de farmacia (u: izquierda→derecha, v: fondo→frente, de 0 a 1)
+const farmRect = (u0, v0, u1, v1) => { const f = FARM, ix = f.x0 + .12, iz = f.z0 + .12, w = f.x1 - f.x0 - .24, d = f.z1 - f.z0 - .24;
+  return [ix + u0 * w, iz + v0 * d, ix + u1 * w, iz + v1 * d]; };
+const FARM_SUB = {
+  E:  { nom: 'E · Estante packing', r: farmRect(0, .03, .08, .32) },
+  A1: { nom: 'A1 · Almacenamiento', r: farmRect(0, .44, .17, .78) },
+  A2: { nom: 'A2 · Almacenamiento', r: farmRect(.36, .10, .60, .80) },
+  A3: { nom: 'A3 · Almacenamiento', r: farmRect(.80, 0, 1, .58) },
+  M:  { nom: 'M · Mesa packing', r: farmRect(.50, .86, .66, 1) },
+  F:  { nom: 'F · Aire acondicionado', r: farmRect(.82, .84, .97, 1) },
+};
+const matPataFarm = mat('#64748b');
 (function () {
   const f = FARM, panel = mat('#f1f5f9', { roughness: .7 }), t = .1;
   plano(f.x0, f.z0, f.x1, f.z1, '#1e3a5f', .02);
   bloque(f.x0, 0, f.z0, f.x1, f.alto, f.z0 + t, panel); bloque(f.x0, 0, f.z0, f.x0 + t, f.alto, f.z1, panel);
   bloque(f.x1 - t, 0, f.z0, f.x1, f.alto, f.z1, panel);
-  bloque(f.x0, 0, f.z1 - t, f.x0 + 1.2, f.alto, f.z1, panel); bloque(f.x0 + 2.4, 0, f.z1 - t, f.x1, 1.0, f.z1, panel);      // frente bajo (corte)
-  bloque(f.x0 + .3, 0, f.z0 + .3, f.x0 + 2.4, .14, f.z0 + 1.4, mat('#d6b98c'));                                          // tarima
-  bloque(f.x1 - 1.1, 0, f.z0 + .15, f.x1 - .2, 1.9, f.z0 + .65, mat('#4b5563'));                                         // gabinete
-  bloque(f.x0 + 3, .75, f.z1 - 1.0, f.x0 + 4.2, .8, f.z1 - .4, mat('#f9a8d4'));                                          // mesa
+  // frente bajo (corte para ver adentro) con la puerta P abajo a la izquierda, como en el boceto
+  bloque(f.x0 + 1.2, 0, f.z1 - t, f.x1, 1.0, f.z1, panel);
+  const marco = mat('#64748b');
+  bloque(f.x0 + .1, 0, f.z1 - .14, f.x0 + .18, 2.1, f.z1 + .02, marco); bloque(f.x0 + 1.12, 0, f.z1 - .14, f.x0 + 1.2, 2.1, f.z1 + .02, marco);
+  bloque(f.x0 + .1, 2.02, f.z1 - .14, f.x0 + 1.2, 2.1, f.z1 + .02, marco);
+  etiqueta('P · Puerta', f.x0 + .65, 2.5, f.z1, 'zona');
+  // pasillos (///): el piso azul libre; cada zona de guardado lleva borde amarillo
+  [FARM_SUB.E, FARM_SUB.A1, FARM_SUB.A2, FARM_SUB.A3].forEach(z => { const [x0, z0, x1, z1] = z.r;
+    plano(x0 - .06, z0 - .06, x1 + .06, z1 + .06, '#facc15', .022); plano(x0, z0, x1, z1, '#1e3a5f', .026); });
+  // M · mesa de packing (rosada) y F · aire acondicionado
+  { const [x0, z0, x1, z1] = FARM_SUB.M.r; bloque(x0, .76, z0, x1, .82, z1, mat('#f9a8d4'));
+    [[x0 + .05, z0 + .05], [x1 - .1, z0 + .05], [x0 + .05, z1 - .1], [x1 - .1, z1 - .1]].forEach(([x, z]) => bloque(x, 0, z, x + .05, .76, z + .05, matPataFarm));
+    etiqueta('M · Mesa packing', (x0 + x1) / 2, 1.4, (z0 + z1) / 2, 'zona'); }
+  { const [x0, z0, x1, z1] = FARM_SUB.F.r; bloque(x0, 0, z0, x1, 1.8, z1, mat('#f8fafc', { roughness: .4 }));
+    bloque(x0 + .08, 1.2, z1, x1 - .08, 1.65, z1 + .01, mat('#94a3b8'));
+    etiqueta('F · Aire acondicionado', (x0 + x1) / 2, 2.3, (z0 + z1) / 2, 'zona'); }
   // P2: oficina del segundo piso, en vidrio para ver adentro de farmacia
   bloque(f.x0, f.alto + .05, f.z0, f.x1, f.alto + 2.7, f.z1, new THREE.MeshStandardMaterial({ color: '#f8fafc', transparent: true, opacity: .32, roughness: .4, depthWrite: false }), false);
   bloque(f.x0, f.alto, f.z0, f.x1, f.alto + .08, f.z1, new THREE.MeshStandardMaterial({ color: '#e2e8f0', transparent: true, opacity: .4, depthWrite: false }), false);
@@ -409,9 +433,6 @@ anden(8.6, 10.75, LZ + .5, 1, 'Andén 3'); anden(11.3, 13.0, LZ + .5, 1, 'Andén
   bloque(x + .2, .08, z - 1.3, x + .35, .16, z, ng); bloque(x + .85, .08, z - 1.3, x + 1, .16, z, ng);
   etiqueta('Grúa horquilla', x + .6, 3.6, z + 1, 'grupo');
 })(q(8.8), q(20.6));
-// red húmeda (gabinete rojo) en el corte del rack A
-bloque(q(15.6), 0, q(11.25), q(16.7), 1.9, q(11.75), mat('#dc2626', { roughness: .5 }));
-etiqueta('Red húmeda', q(16.1), 2.5, q(11.5), 'grupo');
 // mesas de packing P1-P6: 3 columnas de 2
 const matMesa = mat('#e5e7eb'), matPata = mat('#64748b');
 [[1.7, 'P1', 'P2'], [4.7, 'P3', 'P4'], [7.2, 'P5', 'P6']].forEach(([x, a, b]) => {
@@ -425,8 +446,8 @@ const matMesa = mat('#e5e7eb'), matPata = mat('#64748b');
 etiqueta('Mesas de packing', q(4.7), 2.4, q(19.8), 'grupo');
 // dos escritorios (café)
 const matEsc = mat('#8b5a2b', { roughness: .6 }), matEscP = mat('#5b3a1a');
-[20.55, 21.75].forEach(zc => {                          // 1,6 × 0,8 m cada uno
-  const x0 = q(1.5), x1 = x0 + 1.6, z0 = q(zc) - .4, z1 = q(zc) + .4; bloque(x0, .72, z0, x1, .77, z1, matEsc);
+[-.8, 0].forEach(dz => {                                // 1,6 × 0,8 m cada uno, juntos y enfrentados
+  const x0 = q(1.5), x1 = x0 + 1.6, z0 = q(21.15) + dz, z1 = z0 + .8; bloque(x0, .72, z0, x1, .77, z1, matEsc);
   bloque(x0 + .05, 0, z0 + .05, x0 + .45, .72, z1 - .05, matEscP); bloque(x1 - .08, 0, z0 + .05, x1 - .03, .72, z1 - .05, matEscP);
 });
 etiqueta('Escritorios', q(1.5) + .8, 1.5, q(21.15), 'grupo');
@@ -464,6 +485,10 @@ letras.forEach(l => {
   plano(r.lado > 0 ? x1 + .25 : x0 - .37, zmin, r.lado > 0 ? x1 + .37 : x0 - .25, zmax, '#facc15', .015);   // línea amarilla frente al rack
 });
 rosado.forEach(([a, b, c, d]) => plano(a, b, c, d, '#f9c9cf', .008));
+// red húmeda (gabinete rojo) en el corte del rack A: dentro de la huella del rack, sin pasar la línea amarilla
+{ const xr0 = RACKS.A ? RACKS.A.x0 + .05 : q(15.6), xr1 = RACKS.A ? Math.min(RACKS.A.x1, xr0 + 1.0) : q(16.7);
+  bloque(xr0, 0, q(11.25), xr1, 1.9, q(11.75), mat('#dc2626', { roughness: .5 }));
+  etiqueta('Red húmeda', (xr0 + xr1) / 2, 2.5, q(11.5), 'grupo'); }
 // letreros de grupo
 const yaGrupo = {};
 letras.forEach(l => { const r = RACKS[l]; if (!r || yaGrupo[r.grupo]) return; yaGrupo[r.grupo] = true;
@@ -548,16 +573,46 @@ const capG = estante(.2, q(14.9), .9, q(20.1), zGiwi.lista, 0, zGiwi);
 estante(q(8.9), q(14.95), q(8.9) + .7, q(19.75), zGiwi.lista, capG, zGiwi);
 zGiwi.centro = new THREE.Vector3(.6, 1.2, q(17.5));
 etiqueta(`Estante Giwi · ${zGiwi.lista.length} LPN`, .6, 2.9, q(17.5), 'grupo'); etiqueta('Estante Giwi', q(8.9) + .35, 2.9, q(17.4), 'grupo');
-// Farmacia: cajas dentro del módulo P1
-const zFarm = { nom: 'Farmacia (P1)', lista: zonasStock['FARMACIA'], tipo: 'zona', cod: 'FARMACIA', color: '#ec4899' }; zonasPiso.push(zFarm);
+// Farmacia: A1, A2, A3 (tarimas con cajas) y E (estante packing). Si el WMS ya tiene ubicaciones
+// FARMACIA-A1/A2/A3/E, cada caja va a la suya; lo que está en la zona única FARMACIA se reparte A2→A1→A3→E.
+const zFarm = { nom: 'Farmacia (P1)', lista: zonasStock['FARMACIA'], tipo: 'zona', cod: 'FARMACIA', color: '#ec4899' };
 (function () {
-  const f = FARM, n = Math.min(zFarm.lista.length, 60), porFila = Math.floor((f.x1 - f.x0 - .6) / .5);
-  for (let k = 0; k < n; k++) { const col = k % porFila, capa = Math.floor(k / (porFila * 2)), fila = Math.floor(k / porFila) % 2;
-    const x = f.x0 + .3 + col * .5, z = f.z0 + .25 + fila * .5, y = (fila === 0 && col < 4 ? .14 : 0) + capa * .45;
-    cargas.push({ i: loteCarga.add(x, y, z, x + .45, y + .43, z + .45, zFarm, '#ead9c0'), it: zFarm.lista[k], ref: zFarm, zcol: '#ec4899' }); }
-  loteHit.add(f.x0, 0, f.z0, f.x1, f.alto, f.z1, zFarm);
+  const f = FARM, ubis = new Set(D.ubicaciones.map(norm)), sub = {}, general = [];
+  ['A1', 'A2', 'A3', 'E'].forEach(k => { sub[k] = { nom: 'Farmacia · ' + FARM_SUB[k].nom, lista: [], tipo: 'zona', cod: 'FARMACIA-' + k, color: '#ec4899' }; });
+  zFarm.lista.forEach(it => { const m = /^FARMACIA[-\s]?(A[1-3]|EP?)$/.exec(norm(it.u)); if (m) sub[m[1].startsWith('E') ? 'E' : m[1]].lista.push(it); else general.push(it); });
+  const hayGeneral = general.length > 0 || ubis.has('FARMACIA');
+  const refDe = k => (sub[k].lista.length || ubis.has('FARMACIA-' + k) || ubis.has('FARMACIA-EP') && k === 'E') ? sub[k] : zFarm;
+  const huecos = {};
+  function tarima(k) {   // tarima de madera; cajas de 45 cm en grilla, hasta 4 capas
+    const [x0, z0, x1, z1] = FARM_SUB[k].r;
+    bloque(x0, 0, z0, x1, .14, z1, mat('#d6b98c'));
+    const n1 = Math.max(1, Math.floor((x1 - x0 - .06) / .5)), n2 = Math.max(1, Math.floor((z1 - z0 - .06) / .5));
+    huecos[k] = { cap: n1 * n2 * 4, usados: 0, pos: i => { const c = i % n1, fl = Math.floor(i / n1) % n2, y = .14 + Math.floor(i / (n1 * n2)) * .45;
+      const x = x0 + .04 + c * .5, z = z0 + .04 + fl * .5; return [x, y, z, x + .45, y + .43, z + .45]; } };
+  }
+  function estanteFarm() {  // estante metálico de 4 niveles a lo largo del muro izquierdo
+    const [x0, z0, x1, z1] = FARM_SUB.E.r, m = mat('#94a3b8', { metalness: .3, roughness: .5 });
+    [[x0, z0], [x1, z0], [x0, z1], [x1, z1]].forEach(([x, z]) => bloque(x - .03, 0, z - .03, x + .03, 2.0, z + .03, m));
+    for (let n = 0; n < 4; n++) bloque(x0, .3 + n * .55, z0, x1, .33 + n * .55, z1, m);
+    const pn = Math.max(1, Math.floor((z1 - z0) / .42));
+    huecos.E = { cap: pn * 4, usados: 0, pos: i => { const z = z0 + .03 + (i % pn) * .42, y = .33 + Math.floor(i / pn) * .55; return [x0 + .05, y, z, x1 - .05, y + .32, z + .38]; } };
+  }
+  ['A1', 'A2', 'A3'].forEach(tarima); estanteFarm();
+  const poner = (k, it, ref) => { const h = huecos[k]; if (h.usados >= h.cap) return false;
+    const b = h.pos(h.usados++); cargas.push({ i: loteCarga.add(...b, ref, '#ead9c0'), it, ref, zcol: '#ec4899' }); return true; };
+  ['A1', 'A2', 'A3', 'E'].forEach(k => sub[k].lista.forEach(it => poner(k, it, sub[k])));
+  const orden = ['A2', 'A1', 'A3'];   // la zona única se reparte en las tres tarimas (y si no cabe, al estante)
+  general.forEach((it, n) => { for (const k of [...orden.slice(n % 3), ...orden.slice(0, n % 3), 'E']) if (poner(k, it, zFarm)) break; });
+  ['A1', 'A2', 'A3', 'E'].forEach(k => {
+    const [x0, z0, x1, z1] = FARM_SUB[k].r, ref = refDe(k), alto = k === 'E' ? 2.0 : 2.0;
+    loteHit.add(x0, 0, z0, x1, alto, z1, ref);
+    if (ref !== zFarm) { ref.centro = new THREE.Vector3((x0 + x1) / 2, 1, (z0 + z1) / 2); zonasPiso.push(ref); }
+    const n = ref === zFarm ? '' : ` · ${ref.lista.length} LPN`;
+    etiqueta(FARM_SUB[k].nom.split(' · ')[0] + (k === 'E' ? ' · Estante packing' : '') + n, (x0 + x1) / 2, 2.3, (z0 + z1) / 2, 'zona');
+  });
+  if (hayGeneral || !Object.values(sub).some(z => z !== zFarm && z.lista.length)) zonasPiso.push(zFarm);
   zFarm.centro = new THREE.Vector3((f.x0 + f.x1) / 2, 1, (f.z0 + f.z1) / 2);
-  etiqueta(`P1 · Farmacia · ${zFarm.lista.length} LPN`, zFarm.centro.x, 2.1, zFarm.centro.z, 'grupo');
+  etiqueta(`P1 · Farmacia · ${zFarm.lista.length} LPN`, zFarm.centro.x, 2.9, zFarm.centro.z, 'grupo');
 })();
 
 // --- Bodega E (otra nave del sitio): almacenamiento A1, mermas y 2 andenes
