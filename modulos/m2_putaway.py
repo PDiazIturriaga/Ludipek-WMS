@@ -651,7 +651,12 @@ class PutawayModulo:
         lbl_sel_monitor = ft.Text("", size=12.5, weight=ft.FontWeight.W_600, color=UI["texto"])
         lbl_sel_cons = ft.Text("", size=12.5, weight=ft.FontWeight.W_600, color=UI["texto"])
 
+        botones_baja_masiva = []
+
         def crear_barra_seleccion(lbl):
+            btn_baja = ui_boton("Dar de baja", ft.Icons.DELETE_FOREVER_OUTLINED, lambda e: abrir_baja_masiva(), "peligro",
+                                tooltip="Solo administradores: los pallets salen del stock con su motivo en el kardex")
+            botones_baja_masiva.append(btn_baja)
             return ft.Container(
                 visible=False, padding=ft.Padding.symmetric(horizontal=12, vertical=6), border_radius=8,
                 bgcolor=ft.Colors.with_opacity(0.12, UI["acento"]), border=ft.Border.all(1, ft.Colors.with_opacity(0.5, UI["acento"])),
@@ -659,6 +664,7 @@ class PutawayModulo:
                     ft.Row([ft.Icon(ft.Icons.CHECK_BOX_ROUNDED, size=18, color=UI["acento"]), lbl], spacing=8, tight=True),
                     ft.Row([
                         ui_boton("Quitar selección", None, lambda e: limpiar_seleccion(), "texto"),
+                        btn_baja,
                         ui_boton("Mover seleccionados", ft.Icons.MOVE_UP_ROUNDED, lambda e: abrir_mover_masivo()),
                     ], spacing=6, tight=True),
                 ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN, vertical_alignment=ft.CrossAxisAlignment.CENTER, wrap=True),
@@ -674,6 +680,8 @@ class PutawayModulo:
             for lbl, barra in ((lbl_sel_monitor, barra_sel_monitor), (lbl_sel_cons, barra_sel_cons)):
                 lbl.value = txt
                 barra.visible = n > 0
+            for b in botones_baja_masiva:
+                b.visible = es_administrador()
             for clave, chk_t in (("monitor", chk_todos_monitor), ("cons", chk_todos_cons)):
                 vis = [x for x in visibles_tabla[clave] if x["lpn"] and x["lpn"] != "S/LPN"]
                 chk_t.value = bool(vis) and all(x["lpn"] in seleccion_mover for x in vis)
@@ -851,6 +859,99 @@ class PutawayModulo:
                     ft.Text("Mueve dentro de esta bodega y queda en el kardex con su usuario. "
                             "Para mandar a otra bodega se usa el traslado (OT).", size=11, color=UI["texto_3"]),
                     lbl_estado, col_resultado,
+                ], spacing=10, tight=True)),
+                actions=[btn_cancel, btn_ok],
+                actions_alignment=ft.MainAxisAlignment.END,
+            )
+            self.page.show_dialog(dlg)
+
+        def abrir_baja_masiva():
+            """Baja de varios pallets a la vez (solo administradores), con el mismo motivo para todos.
+            Cada uno pasa por wms_eliminar_pallet: kardex BAJA_PALLET con motivo y usuario."""
+            if not es_administrador():
+                notificar("Solo un administrador puede dar de baja pallets.", "#B91C1C")
+                return
+            items = list(seleccion_mover.values())
+            if not items:
+                notificar("Marque al menos un pallet.", "#B45309")
+                return
+            un_total = sum(int(x.get("unidades") or 0) for x in items)
+            n_anden = sum(1 for x in items if x["rack"] == "RECEPCION")
+            dd_motivo = dropdown_dark("Motivo (para todos)", width=480, value=MOTIVOS_BAJA[0],
+                                      options=[ft.DropdownOption(key=m, text=m) for m in MOTIVOS_BAJA])
+            txt_detalle = texto_dark("Detalle (N° de OV, guía, cliente…)", width=480)
+            chk_confirma = ft.Checkbox(label=f"Confirmo la baja de {len(items)} pallet(s) · {un_total:,} UN".replace(",", "."),
+                                       value=False, label_style=ft.TextStyle(size=12.5, color=UI["texto"]))
+            lbl_error = ft.Text("", size=12, color=UI["peligro"])
+            lbl_estado = ft.Text("", size=12, color=UI["texto_2"])
+            col_resultado = ft.Column(spacing=4, tight=True, scroll=ft.ScrollMode.AUTO, height=0)
+            muestra = ", ".join(x["lpn"] for x in items[:8]) + (f" y {len(items) - 8} más" if len(items) > 8 else "")
+
+            def cerrar(e=None):
+                try:
+                    self.page.pop_dialog()
+                except Exception:
+                    pass
+
+            def confirmar(e=None):
+                motivo = str(dd_motivo.value or "").strip()
+                detalle = (txt_detalle.value or "").strip()
+                if motivo == "Otro" and len(detalle) < 4:
+                    lbl_error.value = "Escriba el detalle del motivo."
+                    self.page.update()
+                    return
+                if not chk_confirma.value:
+                    lbl_error.value = "Marque la confirmación: la baja saca los pallets del stock."
+                    self.page.update()
+                    return
+                lbl_error.value = ""
+                texto_motivo = motivo + (f" · {detalle}" if detalle else "")
+                btn_ok.disabled = True
+                btn_cancel.disabled = True
+                usuario = str(getattr(self.page, "usuario_actual", "") or "")
+                bodega = obtener_bodega_actual()
+                ok, fallos, un_ok = [], [], 0
+                for i, it in enumerate(items, 1):
+                    lbl_estado.value = f"Dando de baja {i} de {len(items)} · {it['lpn']}…"
+                    self.page.update()
+                    try:
+                        r = supabase.rpc("wms_eliminar_pallet", {
+                            "p_bodega": bodega, "p_lpn": it["lpn"],
+                            "p_ubicacion": "ANDEN" if it["rack"] == "RECEPCION" else it["ubicacion"],
+                            "p_motivo": texto_motivo, "p_usuario": usuario,
+                        }).execute().data or {}
+                        ok.append(it["lpn"])
+                        un_ok += int((r or {}).get("unidades") or 0)
+                    except Exception as ex:
+                        msg = str(getattr(ex, "message", None) or ex).replace("WMS: ", "")
+                        fallos.append((it["lpn"], msg[:160]))
+                for lpn_ok in ok:
+                    seleccion_mover.pop(lpn_ok, None)
+                lbl_estado.value = f"{len(ok)} de {len(items)} pallet(s) dados de baja · {un_ok:,} UN".replace(",", ".")
+                lbl_estado.color = UI["exito"] if ok and not fallos else (UI["alerta"] if ok else UI["peligro"])
+                col_resultado.controls = [ft.Text(f"No se dio de baja {l}: {m}", size=11.5, color=UI["peligro"]) for l, m in fallos]
+                col_resultado.height = min(180, 22 * len(fallos)) if fallos else 0
+                btn_ok.visible = False
+                btn_cancel.disabled = False
+                btn_cancel.content = ft.Text("Cerrar")
+                self.page.update()
+                if ok:
+                    cargar_inventario_ubicaciones()
+
+            btn_cancel = ui_boton("Cancelar", None, cerrar, "texto")
+            btn_ok = ui_boton(f"Dar de baja {len(items)} pallet(s)", ft.Icons.DELETE_FOREVER_OUTLINED, confirmar, "peligro")
+            dlg = ft.AlertDialog(
+                bgcolor=UI["card"], modal=True,
+                title_text_style=ft.TextStyle(color=UI["texto"], size=18, weight=ft.FontWeight.BOLD),
+                content_text_style=ft.TextStyle(color=UI["texto"], size=13),
+                title=ft.Text("Dar de baja pallets seleccionados"),
+                content=ft.Container(width=520, content=ft.Column([
+                    ft.Text(f"{len(items)} pallet(s) · {un_total:,} UN".replace(",", ".")
+                            + (f" · {n_anden} en el andén" if n_anden else ""), size=14, weight=ft.FontWeight.W_700, color=UI["texto"]),
+                    ft.Text(muestra, size=11.5, color=UI["texto_2"]),
+                    ft.Text("Los pallets salen del stock y queda registrado en el kardex (BAJA_PALLET) con el motivo y su usuario.",
+                            size=11.5, color=UI["texto_2"]),
+                    dd_motivo, txt_detalle, chk_confirma, lbl_error, lbl_estado, col_resultado,
                 ], spacing=10, tight=True)),
                 actions=[btn_cancel, btn_ok],
                 actions_alignment=ft.MainAxisAlignment.END,
