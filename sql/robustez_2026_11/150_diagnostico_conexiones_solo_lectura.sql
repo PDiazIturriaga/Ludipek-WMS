@@ -41,8 +41,8 @@ create temp table dx_tablas (nombre text, usa text);
 insert into dx_tablas values
   ('asn_cabecera', 'CELULAR y PC'),
   ('asn_detalle', 'CELULAR y PC'),
-  ('auditoria_ciclico_sku', 'CELULAR y PC'),
-  ('auditoria_ubicaciones_vacias', 'CELULAR y PC'),
+  ('auditoria_ciclico_sku', 'CELULAR-ESCRIBE y PC'),
+  ('auditoria_ubicaciones_vacias', 'CELULAR-ESCRIBE y PC'),
   ('bodega_inventario_ubicacion', 'CELULAR y PC'),
   ('bodega_ubicaciones', 'CELULAR y PC'),
   ('historial_movimientos', 'CELULAR y PC'),
@@ -447,7 +447,7 @@ insert into dx_llamadas values
   ('wms_deshacer_conciliacion', 'PC m1_conciliacion.py:615', array['p_id', 'p_usuario']::text[]),
   ('wms_despacho_anular', 'PC m11_despachos.py:613', array['p_id', 'p_usuario']::text[]),
   ('wms_despacho_cerrar', 'PC m11_despachos.py:584', array['p_descontar', 'p_id', 'p_usuario']::text[]),
-  ('wms_despacho_crear', 'PC m11_despachos.py:320', array['p_bodega', 'p_contenedor', 'p_destino', 'p_id', 'p_referencia', 'p_usuario']::text[]),
+  ('wms_despacho_crear', 'PC m11_despachos.py:320', array['p_bodega', 'p_contenedor', 'p_destino', 'p_referencia', 'p_usuario']::text[]),
   ('wms_despacho_descontar', 'PC m11_despachos.py:602', array['p_id', 'p_usuario']::text[]),
   ('wms_despacho_detalle', 'CELULAR rf_despacho_exportacion.dart:56', array['p_id']::text[]),
   ('wms_despacho_detalle', 'PC m11_despachos.py:339', array['p_id']::text[]),
@@ -461,7 +461,7 @@ insert into dx_llamadas values
   ('wms_despacho_quitar_lpn', 'PC m11_despachos.py:560', array['p_id', 'p_lpn', 'p_usuario']::text[]),
   ('wms_despacho_reabrir', 'PC m11_despachos.py:387', array['p_id', 'p_usuario']::text[]),
   ('wms_despachos_lista', 'CELULAR rf_despacho_exportacion.dart:44', array['p_bodega', 'p_dias']::text[]),
-  ('wms_despachos_lista', 'PC m11_despachos.py:281', array['p_bodega', 'p_dias', 'p_id', 'p_usuario']::text[]),
+  ('wms_despachos_lista', 'PC m11_despachos.py:281', array['p_bodega', 'p_dias']::text[]),
   ('wms_dev_resumen', 'PC m9_desarrollador.py:403', array['p_dias']::text[]),
   ('wms_eliminar_pallet', 'PC m2_putaway.py:604', array['p_bodega', 'p_lpn', 'p_motivo', 'p_ubicacion', 'p_usuario']::text[]),
   ('wms_eliminar_stock_duplicado', 'CELULAR rf_almacenamiento.dart:799', array['p_inventario_id', 'p_motivo', 'p_usuario']::text[]),
@@ -709,17 +709,11 @@ insert into dx_columnas values
   ('historial_movimientos', 'tipo_movimiento', 'CELULAR rf_ubicaciones_vacias.dart:260'),
   ('historial_movimientos', 'ubicacion_destino', 'CELULAR rf_ubicaciones_vacias.dart:260'),
   ('maestra_revision_log', 'accion', 'PC m5_maestra.py:1301'),
-  ('maestra_revision_log', 'activo', 'PC m5_maestra.py:1301'),
   ('maestra_revision_log', 'antes', 'PC m5_maestra.py:1301'),
   ('maestra_revision_log', 'campo', 'PC m5_maestra.py:1301'),
-  ('maestra_revision_log', 'codigo_barras', 'PC m5_maestra.py:1301'),
   ('maestra_revision_log', 'creado_en', 'PC m5_maestra.py:1301'),
-  ('maestra_revision_log', 'descripcion', 'PC m5_maestra.py:1301'),
   ('maestra_revision_log', 'despues', 'PC m5_maestra.py:1301'),
-  ('maestra_revision_log', 'es_farmacia', 'PC m5_maestra.py:1301'),
-  ('maestra_revision_log', 'marca', 'PC m5_maestra.py:1301'),
   ('maestra_revision_log', 'multiplo', 'PC m5_maestra.py:1301'),
-  ('maestra_revision_log', 'requiere_vencimiento', 'PC m5_maestra.py:1301'),
   ('maestra_revision_log', 'sku', 'PC m5_maestra.py:1301'),
   ('maestra_revision_log', 'unidad_medida', 'PC m5_maestra.py:1301'),
   ('maestra_revision_log', 'usuario', 'PC m5_maestra.py:1301'),
@@ -924,11 +918,11 @@ values
  'El celular recibe "permission denied". Falta el grant execute ... to anon, authenticated.'),
 (807, 'CONEXION', 'Tablas que el celular lee directo con RLS activo y sin política de lectura', 'ALTO',
  $q$select count(*) from dx_tablas t join pg_class c on c.oid = to_regclass('public.' || t.nombre)
-      where t.usa like '%CELULAR%' and c.relrowsecurity
+      where t.usa ~ '(^| )CELULAR( |$)' and c.relrowsecurity
         and not exists (select 1 from pg_policies p where p.schemaname = 'public' and p.tablename = t.nombre
                         and p.cmd in ('SELECT', 'ALL') and p.roles && array['anon', 'authenticated', 'public']::name[])$q$,
  $q$select t.nombre from dx_tablas t join pg_class c on c.oid = to_regclass('public.' || t.nombre)
-      where t.usa like '%CELULAR%' and c.relrowsecurity
+      where t.usa ~ '(^| )CELULAR( |$)' and c.relrowsecurity
         and not exists (select 1 from pg_policies p where p.schemaname = 'public' and p.tablename = t.nombre
                         and p.cmd in ('SELECT', 'ALL') and p.roles && array['anon', 'authenticated', 'public']::name[]) order by 1$q$,
  'El celular la ve VACÍA sin dar error. Crear la política de lectura o pasar esa consulta a una función.'),
@@ -1000,19 +994,25 @@ values
  $q$with st as (select bodega, lpn, min(upper(codigo_ubicacion)) ubi from public.bodega_inventario_ubicacion
                where cantidad_unidades > 0 and coalesce(lpn, '') <> '' group by bodega, lpn having count(distinct upper(codigo_ubicacion)) = 1),
         ult as (select distinct on (h.bodega, h.lpn) h.bodega, h.lpn, upper(h.ubicacion_destino) dest from public.historial_movimientos h
-               where coalesce(h.lpn, '') <> '' and coalesce(h.ubicacion_destino, '') <> '' order by h.bodega, h.lpn, h.fecha desc, h.id desc)
+               where coalesce(h.lpn, '') <> '' and coalesce(h.ubicacion_destino, '') <> ''
+                 and h.tipo_movimiento not ilike 'SALIDA_PICKING%' and h.tipo_movimiento not ilike 'CORRECCION_UNIDADES%'
+                 and exists (select 1 from public.bodega_ubicaciones u where u.bodega = h.bodega and upper(u.codigo_ubicacion) = upper(h.ubicacion_destino))
+               order by h.bodega, h.lpn, h.fecha desc, h.id desc)
     select count(*) from st join ult using (bodega, lpn)
      where ult.dest <> st.ubi and not public.wms_es_ubicacion_picking(st.ubi) and not public.wms_es_ubicacion_picking(ult.dest)$q$,
  $q$with st as (select bodega, lpn, min(upper(codigo_ubicacion)) ubi from public.bodega_inventario_ubicacion
                where cantidad_unidades > 0 and coalesce(lpn, '') <> '' group by bodega, lpn having count(distinct upper(codigo_ubicacion)) = 1),
         ult as (select distinct on (h.bodega, h.lpn) h.bodega, h.lpn, upper(h.ubicacion_destino) dest, h.tipo_movimiento tipo, h.fecha
                   from public.historial_movimientos h
-               where coalesce(h.lpn, '') <> '' and coalesce(h.ubicacion_destino, '') <> '' order by h.bodega, h.lpn, h.fecha desc, h.id desc)
+               where coalesce(h.lpn, '') <> '' and coalesce(h.ubicacion_destino, '') <> ''
+                 and h.tipo_movimiento not ilike 'SALIDA_PICKING%' and h.tipo_movimiento not ilike 'CORRECCION_UNIDADES%'
+                 and exists (select 1 from public.bodega_ubicaciones u where u.bodega = h.bodega and upper(u.codigo_ubicacion) = upper(h.ubicacion_destino))
+               order by h.bodega, h.lpn, h.fecha desc, h.id desc)
     select lpn || ': stock en ' || st.ubi || ', Kardex dice ' || ult.dest || ' (' || ult.tipo || ' ' || to_char(ult.fecha, 'DD-MM') || ')'
       from st join ult using (bodega, lpn)
      where ult.dest <> st.ubi and not public.wms_es_ubicacion_picking(st.ubi) and not public.wms_es_ubicacion_picking(ult.dest)
      order by ult.fecha desc$q$,
- 'El stock se movió sin pasar por el Kardex (o al revés). Revisar qué pantalla lo hizo y corregir con un movimiento.'),
+ 'El pallet se movió sin que el Kardex registre su LPN (o al revés). Ver con la consulta 151 qué movimiento lo dejó ahí.'),
 (819, 'DATOS', 'Pallets con stock que no tienen NINGÚN movimiento en el Kardex', 'MEDIO',
  $q$select count(*) from (select distinct bodega, lpn from public.bodega_inventario_ubicacion where cantidad_unidades > 0 and coalesce(lpn, '') <> '') s
     where not exists (select 1 from public.historial_movimientos h where h.bodega = s.bodega and h.lpn = s.lpn)$q$,
