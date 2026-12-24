@@ -951,7 +951,11 @@ def main(page: ft.Page):
                         size=12, weight=ft.FontWeight.W_700),
             ], spacing=8, alignment=ft.MainAxisAlignment.CENTER),
         )
-    page.theme_mode = ft.ThemeMode.LIGHT
+    # Tema oscuro en toda la app: los controles sin color propio (tablas, campos, listas, interruptores) ya no
+    # salen en gris oscuro sobre fondo oscuro. La tarjeta blanca del login conserva su tema claro.
+    page.theme_mode = ft.ThemeMode.DARK
+    page.dark_theme = TEMA_OSCURO_WMS
+    page.theme = TEMA_OSCURO_WMS
     page.padding = 0
     page.window.maximized = True
     page.overlay.clear()
@@ -1203,6 +1207,8 @@ def main(page: ft.Page):
             padding=40,
             width=400,
             bgcolor=ft.Colors.WHITE,
+            theme_mode=ft.ThemeMode.LIGHT,
+            theme=ft.Theme(color_scheme_seed="#507572"),
             border_radius=16,
             shadow=ft.BoxShadow(blur_radius=30, color="#73000000", spread_radius=5, offset=ft.Offset(0, 10)),
             content=ft.Column(
@@ -1354,6 +1360,7 @@ def main(page: ft.Page):
                     ("1. Resumen operativo", _ico("VIEW_IN_AR_OUTLINED", "DASHBOARD_OUTLINED")),
                     ("2. Flujo y productividad", _ico("PRECISION_MANUFACTURING_OUTLINED", "BOLT_ROUNDED")),
                     ("3. Inventario y vencimientos", _ico("CATEGORY_OUTLINED", "PIE_CHART_OUTLINE_ROUNDED")),
+                    ("4. Consola de operación", _ico("MONITOR_HEART_OUTLINED", "SPACE_DASHBOARD_OUTLINED", "DASHBOARD_OUTLINED")),
                 ],
             ),
             (

@@ -1708,26 +1708,28 @@ def mostrar_aviso_ingreso_modal_global(page, lpn_str: str, sku_str: str, unid_st
     from datetime import datetime
     dialogo_ingreso = ft.AlertDialog(
         modal=False,
+        bgcolor="#232B2D",
         title=ft.Row(
             [
-                ft.Icon(ft.Icons.NOTIFICATIONS_ACTIVE_ROUNDED, color="#1E3A8A"),
-                ft.Text("AVISO OFICIAL DE INGRESO EN ANDEN", size=15, weight=ft.FontWeight.BOLD),
+                ft.Icon(ft.Icons.NOTIFICATIONS_ACTIVE_ROUNDED, color="#38BDF8"),
+                ft.Text("AVISO OFICIAL DE INGRESO EN ANDEN", size=15, weight=ft.FontWeight.BOLD, color="#F1F5F9"),
             ],
             spacing=10,
         ),
         content=ft.Container(
             width=420,
             padding=12,
-            bgcolor="#F8FAFC",
+            bgcolor="#1D2426",
             border_radius=6,
+            border=ft.Border.all(1, "#334044"),
             content=ft.Column(
                 [
-                    ft.Text(f"IDENTIFICADOR LPN: {lpn_str}", weight=ft.FontWeight.BOLD, size=14),
-                    ft.Text(f"ARTICULO (SKU): {sku_str}", size=13),
-                    ft.Text(f"CANTIDAD INGRESADA: {unid_str} UNIDADES", size=13, weight=ft.FontWeight.W_600),
-                    ft.Text(f"LOTE REGISTRADO: {lote_str}", size=13),
-                    ft.Text(f"DICTAMEN CALIDAD (QA): {qa_str}", size=13, weight=ft.FontWeight.BOLD),
-                    ft.Text(f"TIMESTAMP: {datetime.now().strftime('%d-%m-%Y %H:%M:%S')}", size=11, color="#64748B"),
+                    ft.Text(f"IDENTIFICADOR LPN: {lpn_str}", weight=ft.FontWeight.BOLD, size=14, color="#F1F5F9"),
+                    ft.Text(f"ARTICULO (SKU): {sku_str}", size=13, color="#F1F5F9"),
+                    ft.Text(f"CANTIDAD INGRESADA: {unid_str} UNIDADES", size=13, weight=ft.FontWeight.W_600, color="#F1F5F9"),
+                    ft.Text(f"LOTE REGISTRADO: {lote_str}", size=13, color="#F1F5F9"),
+                    ft.Text(f"DICTAMEN CALIDAD (QA): {qa_str}", size=13, weight=ft.FontWeight.BOLD, color="#F1F5F9"),
+                    ft.Text(f"TIMESTAMP: {datetime.now().strftime('%d-%m-%Y %H:%M:%S')}", size=11, color="#8B9AAE"),
                 ],
                 tight=True,
                 spacing=6,
@@ -1932,13 +1934,27 @@ UI = {
     "borde": "#334044",
     "texto": "#F1F5F9",
     "texto_2": "#94A3B8",
-    "texto_3": "#64748B",
+    "texto_3": "#8B9AAE",      # antes #64748B (3,0:1 sobre las tarjetas: no se leía); ahora 5,0:1
     "primario": "#0284C7",
     "acento": "#38BDF8",
     "exito": "#10B981",
     "alerta": "#F59E0B",
     "peligro": "#DC2626",
 }
+
+
+# Tema oscuro de toda la app (antes el tema era claro y los controles sin color propio —texto de tablas,
+# campos, listas, interruptores, casillas, botones de texto— salían en gris oscuro sobre fondo oscuro).
+TEMA_OSCURO_WMS = ft.Theme(
+    color_scheme=ft.ColorScheme(
+        primary="#38BDF8", on_primary="#06202B", secondary="#38BDF8", on_secondary="#06202B",
+        surface="#232B2D", on_surface="#F1F5F9", on_surface_variant="#A3B1C2",
+        surface_container_highest="#2A3436", surface_container_high="#273032", surface_container="#232B2D",
+        surface_container_low="#1D2426", surface_container_lowest="#1B2122",
+        outline="#4A5A5E", outline_variant="#334044", error="#F87171", on_error="#2A0A0A",
+        inverse_surface="#F1F5F9", on_inverse_surface="#0F172A"),
+    divider_color="#334044", hint_color="#8B9AAE",
+)
 
 
 def ui_boton(texto: str, icono=None, on_click=None, tipo: str = "primario", tooltip: str = None,
@@ -1961,7 +1977,7 @@ def ui_boton(texto: str, icono=None, on_click=None, tipo: str = "primario", tool
         )
     return ft.Button(
         content=contenido, icon=icono, on_click=on_click, tooltip=tooltip, disabled=disabled, expand=expand,
-        height=36, bgcolor=UI["peligro"] if tipo == "peligro" else UI["primario"], color=ft.Colors.WHITE,
+        height=36, bgcolor=UI["peligro"] if tipo == "peligro" else "#0275B8", color=ft.Colors.WHITE,   # 4,9:1 con texto blanco
         style=ft.ButtonStyle(shape=forma, padding=relleno),
     )
 

@@ -223,6 +223,7 @@ class DashboardModulo:
         self.cont_invgen = ft.Container(col={"xs": 12})   # tarjeta de avance: se refresca sola cada minuto
         self._hilo_invgen = None
         self.indice_llegadas = None      # módulo Llegadas de contenedores (lo fija main.py)
+        self.consola = None              # pestaña 4: Consola de operación en vivo (m0_consola, script 152)
 
         self.lbl_actualizado = ft.Text("", size=11, color=INK_3)
         self.contenedor = ft.Container()
@@ -268,7 +269,11 @@ class DashboardModulo:
         self.page.update()
 
     def sel_sub_dash(self, idx: int):
-        self.sub_actual = idx if idx in (0, 1, 2) else 0
+        self.sub_actual = idx if idx in (0, 1, 2, 3) else 0
+        if self.sub_actual == 3:          # la consola trae sus propios datos (wms_consola_operacion)
+            self.contenedor.content = self._construir(3)
+            self.page.update()
+            return
         if self.datos is None:
             self.refrescar_dashboard()
             return
@@ -638,7 +643,18 @@ class DashboardModulo:
                 pass                                 # fuera de pantalla o sin conexión: se intenta en el próximo minuto
 
     # ------------------------------------------------------------------
+    def _consola_vista(self):
+        try:
+            if self.consola is None:
+                from modulos.m0_consola import ConsolaOperacion
+                self.consola = ConsolaOperacion(self.page)
+            return self.consola.vista()
+        except Exception as ex:
+            return _vacio(f"No se pudo abrir la consola de operación.\n{ex}")
+
     def _construir(self, idx: int):
+        if idx == 3:      # Consola de operación (centro de control en vivo)
+            return self._consola_vista()
         if not self.datos:
             return _vacio("Sin datos.")
         if idx == 1:      # Flujo y productividad
