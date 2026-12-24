@@ -1491,9 +1491,11 @@ class InventarioModulo:
                 print(f"[WARN] Comprometido SKU: {ex}")
 
             def zona_de(ubic: str) -> str:
-                # Picking = nivel 01 de los racks (H-02-01) o la antigua ZONA-PICKING; ME = mermas de arena
+                # Picking = misma regla que la base (wms_es_ubicacion_picking): nivel 01 de los racks (H-02-01),
+                # FARMACIA, ESTANTE-GIWI, Perú (estante E1, refrigeradoras R, piso P1) o la antigua ZONA-PICKING; ME = mermas
                 u = str(ubic or "").upper()
-                if u.startswith("ZONA-PICKING") or u == "FARMACIA" or re.match(r"^[A-Z]-\d{2}-01$", u):
+                if (u.startswith("ZONA-PICKING") or u in ("FARMACIA", "ESTANTE-GIWI") or re.match(r"^[A-Z]-\d{2}-01$", u)
+                        or re.match(r"^(E[1A]-\d{2}-\d{2}|R-\d{2}-\d{2}|P1-\d{2})$", u)):
                     return "Picking"
                 if u.startswith("ZONA-MERMA") or re.match(r"^ME-\d{2}-\d{2}$", u):
                     return "Merma"
