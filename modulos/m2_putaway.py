@@ -170,6 +170,10 @@ class PutawayModulo:
                 return ("FARMACIA", "PICKING FARMACIA", 1)
             if ubi == "ESTANTE-GIWI":          # estante provisorio de picking Giwi (script 41)
                 return ("ESTANTE GIWI", "PICKING GIWI", 1)
+            if ubi == "ZONA-DEV":              # devoluciones en cuarentena / aptas por ubicar (script 154)
+                return ("DEVOLUCIONES", "DEVOLUCIÓN", 0)
+            if ubi == "ZONA-REACOND":          # devoluciones clase B a reacondicionar (script 154)
+                return ("REACONDICIONAMIENTO", "REACONDICIONAMIENTO", 0)
             # Perú Céntrica (scripts 148 y 149): refrigeradoras R-01-01, estante E1-01-01 y pisos P1-01 … P5-05
             if "PERU" in obtener_bodega_actual().upper():
                 if re.match(r"^R-\d{2}-\d{2}$", ubi):
@@ -1239,6 +1243,12 @@ class PutawayModulo:
             items_gw = [x for x in stock_en_racks if x["rack"] == "ESTANTE GIWI"]
             if pos_por_rack.get("ESTANTE GIWI") or items_gw:
                 zonas.append(tarjeta_zona("ESTANTE GIWI", "Estante Giwi", ft.Icons.SHELVES, UI["acento"], items_gw))
+            # Devoluciones (script 154): solo aparecen si tienen stock
+            for clave_z, titulo_z, ico_z in (("DEVOLUCIONES", "Devoluciones", ft.Icons.ASSIGNMENT_RETURN_OUTLINED),
+                                             ("REACONDICIONAMIENTO", "Reacondicionar", ft.Icons.BUILD_CIRCLE_OUTLINED)):
+                items_z = [x for x in stock_en_racks if x["rack"] == clave_z]
+                if items_z:
+                    zonas.append(tarjeta_zona(clave_z, titulo_z, ico_z, UI["alerta"], items_z))
             fila_racks.controls = tarjetas
             fila_zonas.controls = zonas
             lbl_dig_ocupacion.value = f"{int(round(total_ocup * 100 / total_pos))}%" if total_pos else "—"

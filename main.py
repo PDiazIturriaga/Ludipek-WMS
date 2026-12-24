@@ -1291,6 +1291,12 @@ def main(page: ft.Page):
         except Exception as _ex_got:
             gestion_ot = None
             print(f"[WARN] Gestión de OT no disponible: {_ex_got}")
+        try:   # Devoluciones (logística inversa, script 154)
+            from modulos import m18_devoluciones
+            devoluciones = m18_devoluciones.DevolucionesModulo(page, tarjetas_adaptables, kpis_adaptables)
+        except Exception as _ex_dev:
+            devoluciones = None
+            print(f"[WARN] Devoluciones no disponible: {_ex_dev}")
         try:   # cuánto tarda armar los módulos al iniciar sesión (registros de Render)
             _previo, _det = _t_armado, []
             for _nom, _t in _tiempos_mod:
@@ -1562,6 +1568,22 @@ def main(page: ft.Page):
                 )
             )
 
+        # Devoluciones (script 154): va después de Gestión de OT para no cambiar el número de los otros módulos
+        if devoluciones is not None:
+            vistas_mapa.append(
+                (
+                    "Devoluciones",
+                    _ico("ASSIGNMENT_RETURN_ROUNDED", "KEYBOARD_RETURN_ROUNDED"),
+                    devoluciones.vista,
+                    devoluciones.refrescar,
+                    devoluciones.sel_sub,
+                    [
+                        ("1. Devoluciones", _ico("ASSIGNMENT_RETURN_ROUNDED", "LIST_ALT_ROUNDED")),
+                        ("2. Reacondicionamiento", _ico("BUILD_CIRCLE_OUTLINED", "HANDYMAN_OUTLINED")),
+                    ],
+                )
+            )
+
         if es_bodega_concepcion and recep_ccp is not None:
             vistas_mapa.append(
                 (
@@ -1639,10 +1661,12 @@ def main(page: ft.Page):
             "Inventario Concepción": "Inventario Concepción",
             "Recepción Traslados (Concepción)": "Traslados Concepción",
             "Gestión de OT": "Gestión de OT",
+            "Devoluciones": "Devoluciones",
         }
         GRUPOS_RAIL = [
             ("Operación", {"PC_RECEPCION", "PC_LLEGADAS", "PC_INVENTARIO_CCP", "PC_RECEPCION_CCP", "PC_ALMACENAMIENTO", "PC_OLAS", "PC_INVENTARIO",
-                           "PC_INVENTARIO_GENERAL", "PC_CALIDAD_AQL", "PC_CARGAS", "PC_GESTION_OT", "PC_DESPACHOS"}),
+                           "PC_INVENTARIO_GENERAL", "PC_CALIDAD_AQL", "PC_CARGAS", "PC_GESTION_OT", "PC_DESPACHOS",
+                           "PC_DEVOLUCIONES"}),
             ("Gestión", {"PC_DASHBOARD", "PC_RUTEO", "PC_IMPRESION"}),
             ("Administración", {"PC_ADMIN_MAESTRA", "PC_DESARROLLADOR"}),
         ]
@@ -1827,6 +1851,8 @@ def main(page: ft.Page):
         ]
         if gestion_ot is not None:
             codigos_mod.append("PC_GESTION_OT")
+        if devoluciones is not None:
+            codigos_mod.append("PC_DEVOLUCIONES")
         if es_bodega_concepcion:
             codigos_mod.append("PC_RECEPCION_CCP")
         if dev is not None:
@@ -1855,6 +1881,8 @@ def main(page: ft.Page):
                 return "ADMIN" in rol_usr or cod_req in permisos_set      # solo a quien se le libere
             if cod_req == "PC_LLEGADAS" and "PC_RECEPCION" in permisos_set:
                 return True       # la agenda de contenedores salió de Recepción: quien veía Recepción la sigue viendo
+            if cod_req == "PC_DEVOLUCIONES" and "PC_RECEPCION" in permisos_set:
+                return True       # las devoluciones entran por el andén: quien ve Recepción las ve
             if cod_req == "PC_GESTION_OT" and ({"PC_OLAS", "PC_CARGAS"} & permisos_set):
                 return True       # crear OT estaba en Olas y el avance en Cargas: quien veía esos módulos la sigue viendo
             return "ADMIN" in rol_usr or not permisos_set or cod_req in permisos_set
@@ -2014,6 +2042,7 @@ def main(page: ft.Page):
             "Calendario, agenda y reportes de llegada",
             "Toma por zona, WMS y NetSuite",
             *(["Crear OT desde Excel y avance a Concepción"] if gestion_ot is not None else []),
+            *(["Logística inversa y nota de crédito"] if devoluciones is not None else []),
             "Recepción de traslados en CCP",
         ]
         if dev is not None:

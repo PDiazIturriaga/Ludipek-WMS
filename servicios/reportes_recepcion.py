@@ -193,6 +193,11 @@ def iniciar_envio_automatico():
                 procesar_avisos(cliente, equipo)
             except Exception as ex:
                 print(f"[AVISOS CALIDAD AQL] {ex}")
+            try:   # devoluciones cerradas (script 154): correo a facturación, destinatarios tipo DEVOLUCIONES
+                from servicios.devoluciones import procesar_avisos as avisos_devoluciones
+                avisos_devoluciones(cliente, equipo)
+            except Exception as ex:
+                print(f"[AVISOS DEVOLUCIONES] {ex}")
             time.sleep(_INTERVALO)
 
     _hilo = threading.Thread(target=ciclo, daemon=True, name="reportes_recepcion")

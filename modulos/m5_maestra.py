@@ -43,6 +43,7 @@ class MaestraModulo:
             ("PC_IMPRESION", "Etiquetas & Impresión"),
             ("PC_CARGAS", "Cargas de camión (OT)"),
             ("PC_GESTION_OT", "Gestión de OT"),
+            ("PC_DEVOLUCIONES", "Devoluciones (logística inversa)"),
             ("PC_DESPACHOS", "Despachos de exportación"),
             ("PC_RECEPCION_CCP", "Recepción Traslados Concepción"),
         ]

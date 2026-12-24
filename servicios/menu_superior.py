@@ -328,7 +328,7 @@ class MenuSuperior:
 # mostrar solo algunas pantallas de un módulo bajo otro nombre: así un módulo grande queda repartido por tarea
 # (por ejemplo, Almacenamiento: "Ubicar y mover pallets" en Mov. LPN y "Gemelo y ocupación" en Inventario).
 GRUPOS_TORRE = [
-    ("Recepción", ["PC_LLEGADAS", "PC_RECEPCION", "PC_CALIDAD_AQL", "PC_RECEPCION_CCP",
+    ("Recepción", ["PC_LLEGADAS", "PC_RECEPCION", "PC_DEVOLUCIONES", "PC_CALIDAD_AQL", "PC_RECEPCION_CCP",
                    ("PC_IMPRESION", [0, 1], "Etiquetas de pallet", "LPN nuevas y reimprimir pallet recibido")]),
     ("Mov. LPN", [("PC_ALMACENAMIENTO", [0, 1, 2], "Ubicar y mover pallets", "Mapa de racks, reabastecimiento y buscar pallet"),
                   ("PC_INVENTARIO", [4, 6], "Trazabilidad y consolidación", "Historia de cada LPN y consolidar picking")]),
