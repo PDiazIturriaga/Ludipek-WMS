@@ -162,7 +162,8 @@ class PutawayModulo:
 
         def clasificar_rack_y_nivel(codigo_ubicacion: str) -> tuple:
             ubi = str(codigo_ubicacion or "").strip().upper()
-            if not ubi or ubi in ("ANDEN", "RECEPCION", "PENDIENTE", "SIN UBICACION", "NONE", "NULL"):
+            if not ubi or ubi in ("ANDEN", "RECEPCION", "PENDIENTE", "SIN UBICACION", "NONE", "NULL") \
+                    or ubi.startswith(("ANDÉN", "ANDEN")):
                 return ("RECEPCION", "ANDÉN RECEPCIÓN", 0)
             # Zonas de arena: MK/BE = columnas de piso (arena), ME = posiciones de 2 pallets (mermas de arena)
             if ubi == "FARMACIA":
@@ -316,16 +317,21 @@ class PutawayModulo:
             ("CALIDAD (QA)", TEXT_WHITE),
             ("ETIQUETA", TEXT_WHITE),
         ]
+        # Mover pallets masivos: casilla para elegir varios LPN (la del encabezado marca los visibles)
+        seleccion_mover = {}                       # lpn -> item
+        visibles_tabla = {"monitor": [], "cons": []}
+        chk_todos_monitor = ft.Checkbox(value=False, tooltip="Marcar o desmarcar los pallets visibles")
+        chk_todos_cons = ft.Checkbox(value=False, tooltip="Marcar o desmarcar los pallets visibles")
         tabla_monitor_zona = ft.DataTable(
             heading_row_color=UI["card_alt"], heading_row_height=38, data_row_min_height=40, data_row_max_height=48,
             column_spacing=20, horizontal_margin=14, divider_thickness=0.5,
-            columns=[ft.DataColumn(ft.Text(c, size=11.5, weight=ft.FontWeight.W_600, color=UI["texto_2"])) for c in ["Ubicación", "Zona", "Nivel", "LPN", "SKU", "Descripción", "Unidades", "Lote", "Vencimiento", "Calidad", ""]],
+            columns=[ft.DataColumn(chk_todos_monitor)] + [ft.DataColumn(ft.Text(c, size=11.5, weight=ft.FontWeight.W_600, color=UI["texto_2"])) for c in ["Ubicación", "Zona", "Nivel", "LPN", "SKU", "Descripción", "Unidades", "Lote", "Vencimiento", "Calidad", ""]],
             rows=[],
         )
         tabla_consultador_avanzado = ft.DataTable(
             heading_row_color=UI["card_alt"], heading_row_height=38, data_row_min_height=40, data_row_max_height=48,
             column_spacing=20, horizontal_margin=14, divider_thickness=0.5,
-            columns=[ft.DataColumn(ft.Text(c, size=11.5, weight=ft.FontWeight.W_600, color=UI["texto_2"])) for c in ["Ubicación", "Zona", "Nivel", "LPN", "SKU", "Descripción", "Unidades", "Lote", "Vencimiento", "Calidad", ""]],
+            columns=[ft.DataColumn(chk_todos_cons)] + [ft.DataColumn(ft.Text(c, size=11.5, weight=ft.FontWeight.W_600, color=UI["texto_2"])) for c in ["Ubicación", "Zona", "Nivel", "LPN", "SKU", "Descripción", "Unidades", "Lote", "Vencimiento", "Calidad", ""]],
             rows=[],
         )
         tabla_reabastecimiento = ft.DataTable(
@@ -640,6 +646,217 @@ class PutawayModulo:
             )
             self.page.show_dialog(dlg)
 
+        # ---------- MOVER PALLETS MASIVOS (misma bodega) ----------
+        # Cada LPN se mueve con wms_almacenar_lpn: su propia transacción, kardex y control de capacidad.
+        lbl_sel_monitor = ft.Text("", size=12.5, weight=ft.FontWeight.W_600, color=UI["texto"])
+        lbl_sel_cons = ft.Text("", size=12.5, weight=ft.FontWeight.W_600, color=UI["texto"])
+
+        def crear_barra_seleccion(lbl):
+            return ft.Container(
+                visible=False, padding=ft.Padding.symmetric(horizontal=12, vertical=6), border_radius=8,
+                bgcolor=ft.Colors.with_opacity(0.12, UI["acento"]), border=ft.Border.all(1, ft.Colors.with_opacity(0.5, UI["acento"])),
+                content=ft.Row([
+                    ft.Row([ft.Icon(ft.Icons.CHECK_BOX_ROUNDED, size=18, color=UI["acento"]), lbl], spacing=8, tight=True),
+                    ft.Row([
+                        ui_boton("Quitar selección", None, lambda e: limpiar_seleccion(), "texto"),
+                        ui_boton("Mover seleccionados", ft.Icons.MOVE_UP_ROUNDED, lambda e: abrir_mover_masivo()),
+                    ], spacing=6, tight=True),
+                ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN, vertical_alignment=ft.CrossAxisAlignment.CENTER, wrap=True),
+            )
+
+        barra_sel_monitor = crear_barra_seleccion(lbl_sel_monitor)
+        barra_sel_cons = crear_barra_seleccion(lbl_sel_cons)
+
+        def pintar_seleccion():
+            n = len(seleccion_mover)
+            un = sum(int(x.get("unidades") or 0) for x in seleccion_mover.values())
+            txt = f"{n} pallet(s) seleccionados · {un:,} UN".replace(",", ".")
+            for lbl, barra in ((lbl_sel_monitor, barra_sel_monitor), (lbl_sel_cons, barra_sel_cons)):
+                lbl.value = txt
+                barra.visible = n > 0
+            for clave, chk_t in (("monitor", chk_todos_monitor), ("cons", chk_todos_cons)):
+                vis = [x for x in visibles_tabla[clave] if x["lpn"] and x["lpn"] != "S/LPN"]
+                chk_t.value = bool(vis) and all(x["lpn"] in seleccion_mover for x in vis)
+
+        def alternar_seleccion(item: dict, marcar: bool):
+            if marcar:
+                seleccion_mover[item["lpn"]] = item
+            else:
+                seleccion_mover.pop(item["lpn"], None)
+            pintar_seleccion()
+            page.update()
+
+        def repintar_filas():
+            tabla_monitor_zona.rows = [crear_fila_tabla_stock(it) for it in visibles_tabla["monitor"]]
+            tabla_consultador_avanzado.rows = [crear_fila_tabla_stock(it) for it in visibles_tabla["cons"]]
+            pintar_seleccion()
+            page.update()
+
+        def marcar_visibles(clave: str, marcar: bool):
+            for x in visibles_tabla[clave]:
+                if x["lpn"] and x["lpn"] != "S/LPN":
+                    if marcar:
+                        seleccion_mover[x["lpn"]] = x
+                    else:
+                        seleccion_mover.pop(x["lpn"], None)
+            repintar_filas()
+
+        chk_todos_monitor.on_change = lambda e: marcar_visibles("monitor", bool(e.control.value))
+        chk_todos_cons.on_change = lambda e: marcar_visibles("cons", bool(e.control.value))
+
+        def limpiar_seleccion():
+            seleccion_mover.clear()
+            repintar_filas()
+
+        def nombre_grupo_ubicacion(rk: str) -> str:
+            return rk.replace("RACK ", "Rack ") if rk.startswith("RACK ") else rk.title()
+
+        def abrir_mover_masivo():
+            items = list(seleccion_mover.values())
+            if not items:
+                notificar("Marque al menos un pallet.", "#B45309")
+                return
+            # Pallets por ubicación hoy (para ver cuánto cabe)
+            ocup = {}
+            for x in stock_en_racks:
+                if x["lpn"] and x["lpn"] != "S/LPN":
+                    ocup.setdefault(x["ubicacion"], set()).add(x["lpn"])
+            grupos = {}
+            for cod in ubicaciones_bodega:
+                grupos.setdefault(clasificar_rack_y_nivel(cod)[0], []).append(cod)
+            orden_grupos = sorted(grupos, key=lambda g: (0 if g.startswith("RACK ") else 1, g))
+            un_total = sum(int(x.get("unidades") or 0) for x in items)
+            origenes = sorted({("Andén" if x["rack"] == "RECEPCION" else x["ubicacion"]) for x in items})
+
+            dd_zona = ft.Dropdown(label="Zona destino", width=230, dense=True, bgcolor=UI["input"], border_color=UI["borde"],
+                                  text_style=ft.TextStyle(size=12.5, color=UI["texto"]),
+                                  options=[ft.DropdownOption(key=g, text=f"{nombre_grupo_ubicacion(g)} ({len(grupos[g])})")
+                                           for g in orden_grupos])
+            dd_ubi = ft.Dropdown(label="Ubicación destino", width=300, dense=True, bgcolor=UI["input"], border_color=UI["borde"],
+                                 text_style=ft.TextStyle(size=12.5, color=UI["texto"]),
+                                 editable=True, enable_filter=True, options=[])
+            txt_ubi = ft.TextField(label="o escriba la ubicación", hint_text="BE-01-03", width=230, dense=True,
+                                   bgcolor=UI["input"], border_color=UI["borde"], text_style=ft.TextStyle(size=12.5, color=UI["texto"]))
+            chk_confirma_rack = ft.Checkbox(label="Sí, van todos a esa posición de rack", value=False, visible=False,
+                                            label_style=ft.TextStyle(size=12, color=UI["texto"]))
+            lbl_aviso = ft.Text("", size=12, color=UI["alerta"])
+            lbl_estado = ft.Text("", size=12, color=UI["texto_2"])
+            col_resultado = ft.Column(spacing=4, tight=True, scroll=ft.ScrollMode.AUTO, height=0)
+
+            def destino() -> str:
+                return (txt_ubi.value or "").strip().upper() or str(dd_ubi.value or "").strip().upper()
+
+            def revisar_destino(e=None):
+                d = destino()
+                chk_confirma_rack.visible = False
+                if not d:
+                    lbl_aviso.value = ""
+                elif d not in ubicaciones_bodega and not d.startswith("ZONA-"):
+                    lbl_aviso.value = f"{d} no está en la maestra de ubicaciones de esta bodega."
+                else:
+                    ya = len(ocup.get(d, set()))
+                    es_rack = bool(re.match(r"^[A-Z]-\d{2}-\d{2}$", d))
+                    lbl_aviso.value = (f"{d} tiene hoy {ya} pallet(s)." +
+                                       (f" Es una posición de rack: normalmente recibe 1 pallet." if es_rack and len(items) > 1 else ""))
+                    chk_confirma_rack.visible = es_rack and len(items) > 1
+                    lbl_aviso.color = UI["alerta"] if chk_confirma_rack.visible else UI["texto_2"]
+                    self.page.update()
+                    return
+                lbl_aviso.color = UI["alerta"]
+                self.page.update()
+
+            def al_elegir_zona(e=None):
+                g = dd_zona.value
+                dd_ubi.options = [ft.DropdownOption(key=c, text=f"{c} · {len(ocup.get(c, set()))} pallet(s)")
+                                  for c in sorted(grupos.get(g, []))]
+                dd_ubi.menu_height = 360 if len(dd_ubi.options) > 8 else None
+                dd_ubi.value = None
+                revisar_destino()
+
+            dd_zona.on_select = al_elegir_zona
+            dd_ubi.on_select = revisar_destino
+            txt_ubi.on_change = revisar_destino
+
+            def cerrar(e=None):
+                try:
+                    self.page.pop_dialog()
+                except Exception:
+                    pass
+
+            def confirmar(e=None):
+                d = destino()
+                lbl_aviso.color = UI["alerta"]
+                if not d:
+                    lbl_aviso.value = "Elija o escriba la ubicación destino."
+                    self.page.update()
+                    return
+                if d not in ubicaciones_bodega and not d.startswith("ZONA-"):
+                    lbl_aviso.value = f"{d} no está en la maestra de ubicaciones de esta bodega."
+                    self.page.update()
+                    return
+                if chk_confirma_rack.visible and not chk_confirma_rack.value:
+                    lbl_aviso.value = f"Confirme que los {len(items)} pallets van a {d}, o elija una columna o zona."
+                    self.page.update()
+                    return
+                btn_ok.disabled = True
+                btn_cancel.disabled = True
+                usuario = str(getattr(self.page, "usuario_actual", "") or "PC")
+                bodega = obtener_bodega_actual()
+                ok, fallos, omitidos, un_ok = [], [], [], 0
+                for i, it in enumerate(items, 1):
+                    lbl_estado.value = f"Moviendo {i} de {len(items)} · {it['lpn']}…"
+                    self.page.update()
+                    if it["ubicacion"] == d:
+                        omitidos.append(it["lpn"])
+                        continue
+                    try:
+                        r = supabase.rpc("wms_almacenar_lpn", {
+                            "p_bodega": bodega, "p_lpn": it["lpn"], "p_ubicacion_destino": d, "p_usuario": usuario,
+                        }).execute().data or {}
+                        ok.append(it["lpn"])
+                        un_ok += int((r or {}).get("unidades") or 0)
+                    except Exception as ex:
+                        msg = str(getattr(ex, "message", None) or ex).replace("WMS: ", "")
+                        fallos.append((it["lpn"], msg[:160]))
+                for lpn_ok in ok + omitidos:
+                    seleccion_mover.pop(lpn_ok, None)
+                lbl_estado.value = (f"{len(ok)} de {len(items)} pallet(s) movidos a {d} · {un_ok:,} UN".replace(",", ".")
+                                    + (f" · {len(omitidos)} ya estaban ahí" if omitidos else ""))
+                lbl_estado.color = UI["exito"] if ok and not fallos else (UI["alerta"] if ok else UI["peligro"])
+                col_resultado.controls = [ft.Text(f"No se movió {l}: {m}", size=11.5, color=UI["peligro"]) for l, m in fallos]
+                col_resultado.height = min(180, 22 * len(fallos)) if fallos else 0
+                lbl_aviso.value = "Los que no se movieron quedan marcados para intentarlo en otra ubicación." if fallos else ""
+                btn_ok.visible = False
+                btn_cancel.disabled = False
+                btn_cancel.content = ft.Text("Cerrar")
+                self.page.update()
+                if ok:
+                    cargar_inventario_ubicaciones()
+
+            btn_cancel = ui_boton("Cancelar", None, cerrar, "texto")
+            btn_ok = ui_boton(f"Mover {len(items)} pallet(s)", ft.Icons.MOVE_UP_ROUNDED, confirmar)
+            dlg = ft.AlertDialog(
+                bgcolor=UI["card"], modal=True,
+                title_text_style=ft.TextStyle(color=UI["texto"], size=18, weight=ft.FontWeight.BOLD),
+                content_text_style=ft.TextStyle(color=UI["texto"], size=13),
+                title=ft.Text("Mover pallets seleccionados"),
+                content=ft.Container(width=560, content=ft.Column([
+                    ft.Text(f"{len(items)} pallet(s) · {un_total:,} UN".replace(",", "."), size=14, weight=ft.FontWeight.W_700,
+                            color=UI["texto"]),
+                    ft.Text("Desde: " + ", ".join(origenes[:6]) + (f" y {len(origenes) - 6} más" if len(origenes) > 6 else ""),
+                            size=11.5, color=UI["texto_2"]),
+                    ft.Row([dd_zona, dd_ubi], spacing=10, wrap=True),
+                    txt_ubi,
+                    lbl_aviso, chk_confirma_rack,
+                    ft.Text("Mueve dentro de esta bodega y queda en el kardex con su usuario. "
+                            "Para mandar a otra bodega se usa el traslado (OT).", size=11, color=UI["texto_3"]),
+                    lbl_estado, col_resultado,
+                ], spacing=10, tight=True)),
+                actions=[btn_cancel, btn_ok],
+                actions_alignment=ft.MainAxisAlignment.END,
+            )
+            self.page.show_dialog(dlg)
+
         def crear_fila_tabla_stock(it: dict) -> ft.DataRow:
             es_anden = it["rack"] == "RECEPCION"
             zona_txt = "Andén" if es_anden else it["rack"].replace("RACK ", "Rack ")
@@ -656,7 +873,12 @@ class PutawayModulo:
             qa_val = it["qa"]
             qa = chip("Aprobado", UI["exito"]) if qa_val == "APROBADO" else (chip("Cuarentena", UI["alerta"]) if qa_val == "CUARENTENA" else chip("Rechazado", UI["peligro"]))
             lpn_c = it["lpn"]
+            se_mueve = bool(lpn_c) and lpn_c != "S/LPN"
+            chk = ft.Checkbox(value=lpn_c in seleccion_mover, disabled=not se_mueve,
+                              tooltip=None if se_mueve else "Stock sin LPN: no se mueve en forma masiva",
+                              on_change=lambda e, item=it: alternar_seleccion(item, bool(e.control.value)))
             return ft.DataRow(cells=[
+                ft.DataCell(chk),
                 ft.DataCell(ft.Text(it["ubicacion"], weight=ft.FontWeight.W_700, size=12.5, color=UI["texto"])),
                 ft.DataCell(ft.Text(zona_txt, size=12, color=UI["texto_2"])),
                 ft.DataCell(nivel),
@@ -769,7 +991,9 @@ class PutawayModulo:
             lbl_cons_res_skus.value = f"{len({x['sku'] for x in filtrados})} SKUs"
             lbl_cons_res_ubic.value = f"{len({x['ubicacion'] for x in filtrados})} Ubic."
 
+            visibles_tabla["cons"] = filtrados[:250]
             tabla_consultador_avanzado.rows = [crear_fila_tabla_stock(it) for it in filtrados[:250]]
+            pintar_seleccion()
             page.update()
 
         def limpiar_filtros_consultador(e=None):
@@ -955,7 +1179,13 @@ class PutawayModulo:
                 items_vista = [x for x in items_vista if q_zona in f"{x['ubicacion']} {x['lpn']} {x['sku']} {x['descripcion']} {x['lote']}".upper()]
             lbl_subtitulo_tabla_monitor.value = (f"{len(items_vista)} resultado(s) para «{q_zona}»" if q_zona else
                                                  "Elija un rack o una zona a la izquierda para ver solo sus pallets.")
+            # Lo seleccionado que ya no existe (otro operador lo movió) sale de la selección
+            vigentes = {x["lpn"] for x in stock_en_racks} | {x["lpn"] for x in lpns_en_anden}
+            for lpn_s in [k for k in seleccion_mover if k not in vigentes]:
+                seleccion_mover.pop(lpn_s, None)
+            visibles_tabla["monitor"] = items_vista[:300]
             tabla_monitor_zona.rows = [crear_fila_tabla_stock(it) for it in items_vista[:300]]
+            pintar_seleccion()
 
             # Alertas de Reabastecimiento (Reserva N2+ -> Picking N1) con ordenamiento FEFO real y umbral inteligente
             por_sku = {}
@@ -1079,6 +1309,7 @@ class PutawayModulo:
                             ])], spacing=8, wrap=True),
                 ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN, wrap=True, run_spacing=8),
                 lbl_subtitulo_tabla_monitor,
+                barra_sel_monitor,
                 cont_tabla_monitor,
             ], spacing=10, tight=True),
         )
@@ -1136,6 +1367,7 @@ class PutawayModulo:
                         ft.Container(content=dd_cons_qa, col={"xs": 12, "sm": 4, "lg": 2}),
                     ], spacing=10, run_spacing=10),
                     resumen_busqueda,
+                    barra_sel_cons,
                     cont_tabla_consultador,
                 ], spacing=12, tight=True),
                 titulo="Buscar en racks y andén", icono=ft.Icons.MANAGE_SEARCH_ROUNDED,
