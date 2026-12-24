@@ -243,13 +243,13 @@ class MonitorUsuariosColaModulo:
         TEXT_WHITE = "#FFFFFF"
         TEXT_MUTED = "#94A3B8"
 
-        lbl_kpi_usr_activos = ft.Text("0", size=18, weight=ft.FontWeight.W_900, color="#34D399", font_family="Consolas")
-        lbl_kpi_cola_pend = ft.Text("0", size=18, weight=ft.FontWeight.W_900, color="#FBBF24", font_family="Consolas")
-        lbl_kpi_en_pack = ft.Text("0", size=18, weight=ft.FontWeight.W_900, color=ACCENT_CYAN, font_family="Consolas")
-        lbl_kpi_movs_hoy = ft.Text("0", size=18, weight=ft.FontWeight.W_900, color=TEXT_WHITE, font_family="Consolas")
+        lbl_kpi_usr_activos = ft.Text("0", size=22, weight=ft.FontWeight.W_700, color=TEXT_WHITE)
+        lbl_kpi_cola_pend = ft.Text("0", size=22, weight=ft.FontWeight.W_700, color=TEXT_WHITE)
+        lbl_kpi_en_pack = ft.Text("0", size=22, weight=ft.FontWeight.W_700, color=TEXT_WHITE)
+        lbl_kpi_movs_hoy = ft.Text("0", size=22, weight=ft.FontWeight.W_700, color=TEXT_WHITE)
 
         txt_buscar_cola = ft.TextField(
-            label="Filtrar Operador, N° OV o Cliente...",
+            label="Filtrar por operador, OV o cliente",
             width=250,
             dense=True,
             text_size=12,
@@ -262,23 +262,12 @@ class MonitorUsuariosColaModulo:
             border_radius=6,
         )
 
-        def caja_kpi(txt_ctrl: ft.Text, titulo: str, color_borde: str):
+        def caja_kpi(txt_ctrl: ft.Text, titulo: str, color_borde: str = None):
+            # Cifra neutra, igual que la consola de Inicio (el color queda para los estados)
             return ft.Container(
-                width=155,
-                height=64,
-                bgcolor=BG_DIGITAL,
-                border_radius=8,
-                border=ft.Border.all(1.5, color_borde),
-                padding=8,
-                content=ft.Column(
-                    [
-                        txt_ctrl,
-                        ft.Text(titulo, size=10, color=TEXT_MUTED, weight=ft.FontWeight.BOLD),
-                    ],
-                    alignment=ft.MainAxisAlignment.CENTER,
-                    horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                    spacing=2,
-                ),
+                expand=True, padding=ft.Padding.symmetric(horizontal=14, vertical=10), bgcolor=BG_CARD,
+                border_radius=8, border=ft.Border.all(1, BORDER_COLOR),
+                content=ft.Column([txt_ctrl, ft.Text(titulo, size=11, color=TEXT_MUTED)], spacing=0, tight=True),
             )
 
         tabla_usuarios_rf = ft.DataTable(
@@ -290,13 +279,13 @@ class MonitorUsuariosColaModulo:
             horizontal_margin=10,
             data_text_style=ft.TextStyle(color=TEXT_WHITE),
             columns=[
-                ft.DataColumn(ft.Text("OPERADOR / USUARIO", weight=ft.FontWeight.BOLD, size=10.5, color=ACCENT_CYAN)),
-                ft.DataColumn(ft.Text("ROL", weight=ft.FontWeight.BOLD, size=10, color=TEXT_WHITE)),
-                ft.DataColumn(ft.Text("BODEGA", weight=ft.FontWeight.BOLD, size=10, color="#34D399")),
-                ft.DataColumn(ft.Text("OV ASIGNADA (ACTIVA / COLA)", weight=ft.FontWeight.BOLD, size=10, color="#FBBF24")),
-                ft.DataColumn(ft.Text("ÚLTIMA ACCIÓN RF", weight=ft.FontWeight.BOLD, size=10, color=TEXT_WHITE)),
-                ft.DataColumn(ft.Text("MOVIMIENTOS", weight=ft.FontWeight.BOLD, size=10, color=ACCENT_CYAN)),
-                ft.DataColumn(ft.Text("UNID. PROCESADAS", weight=ft.FontWeight.BOLD, size=10, color="#34D399")),
+                ft.DataColumn(ft.Text("OPERADOR", weight=ft.FontWeight.BOLD, size=10, color=TEXT_MUTED)),
+                ft.DataColumn(ft.Text("ROL", weight=ft.FontWeight.BOLD, size=10, color=TEXT_MUTED)),
+                ft.DataColumn(ft.Text("BODEGA", weight=ft.FontWeight.BOLD, size=10, color=TEXT_MUTED)),
+                ft.DataColumn(ft.Text("OV ASIGNADA", weight=ft.FontWeight.BOLD, size=10, color=TEXT_MUTED)),
+                ft.DataColumn(ft.Text("ÚLTIMA ACCIÓN", weight=ft.FontWeight.BOLD, size=10, color=TEXT_MUTED)),
+                ft.DataColumn(ft.Text("MOVIMIENTOS", weight=ft.FontWeight.BOLD, size=10, color=TEXT_MUTED)),
+                ft.DataColumn(ft.Text("UNIDADES", weight=ft.FontWeight.BOLD, size=10, color=TEXT_MUTED)),
             ],
             rows=[],
         )
@@ -310,14 +299,14 @@ class MonitorUsuariosColaModulo:
             horizontal_margin=10,
             data_text_style=ft.TextStyle(color=TEXT_WHITE),
             columns=[
-                ft.DataColumn(ft.Text("PRIORIDAD", weight=ft.FontWeight.BOLD, size=10, color="#A78BFA")),
-                ft.DataColumn(ft.Text("OV / OT EN COLA", weight=ft.FontWeight.BOLD, size=11, color=ACCENT_CYAN)),
-                ft.DataColumn(ft.Text("CANAL", weight=ft.FontWeight.BOLD, size=10, color="#FBBF24")),
-                ft.DataColumn(ft.Text("FECHA OV", weight=ft.FontWeight.BOLD, size=10, color="#34D399")),
-                ft.DataColumn(ft.Text("CLIENTE / DESTINO", weight=ft.FontWeight.BOLD, size=10, color=TEXT_WHITE)),
-                ft.DataColumn(ft.Text("ETAPA EN COLA", weight=ft.FontWeight.BOLD, size=10, color=TEXT_WHITE)),
-                ft.DataColumn(ft.Text("ASIGNAR OPERADOR RF", weight=ft.FontWeight.BOLD, size=10, color=ACCENT_CYAN)),
-                ft.DataColumn(ft.Text("ANULAR", weight=ft.FontWeight.BOLD, size=10, color="#F87171")),
+                ft.DataColumn(ft.Text("PRIORIDAD", weight=ft.FontWeight.BOLD, size=10, color=TEXT_MUTED)),
+                ft.DataColumn(ft.Text("OV / OT EN COLA", weight=ft.FontWeight.BOLD, size=10, color=TEXT_MUTED)),
+                ft.DataColumn(ft.Text("CANAL", weight=ft.FontWeight.BOLD, size=10, color=TEXT_MUTED)),
+                ft.DataColumn(ft.Text("FECHA OV", weight=ft.FontWeight.BOLD, size=10, color=TEXT_MUTED)),
+                ft.DataColumn(ft.Text("CLIENTE / DESTINO", weight=ft.FontWeight.BOLD, size=10, color=TEXT_MUTED)),
+                ft.DataColumn(ft.Text("ETAPA EN COLA", weight=ft.FontWeight.BOLD, size=10, color=TEXT_MUTED)),
+                ft.DataColumn(ft.Text("ASIGNAR OPERADOR", weight=ft.FontWeight.BOLD, size=10, color=TEXT_MUTED)),
+                ft.DataColumn(ft.Text("ANULAR", weight=ft.FontWeight.BOLD, size=10, color=TEXT_MUTED)),
             ],
             rows=[],
         )
@@ -332,9 +321,8 @@ class MonitorUsuariosColaModulo:
             horizontal_margin=10,
             data_text_style=ft.TextStyle(color=TEXT_WHITE),
             columns=[
-                ft.DataColumn(ft.Text(c, weight=ft.FontWeight.BOLD, size=10, color=col))
-                for c, col in (("OPERADOR", ACCENT_CYAN), ("DISPOSITIVO", TEXT_WHITE), ("INICIO", "#34D399"),
-                               ("ÚLTIMO USO", "#34D399"), ("ESTADO", "#FBBF24"), ("ACCIÓN", "#F87171"))
+                ft.DataColumn(ft.Text(c, weight=ft.FontWeight.BOLD, size=10, color=TEXT_MUTED))
+                for c in ("OPERADOR", "DISPOSITIVO", "INICIO", "ÚLTIMO USO", "ESTADO", "ACCIÓN")
             ],
             rows=[],
         )
@@ -417,9 +405,9 @@ class MonitorUsuariosColaModulo:
                 lbl_modo_sesion.value = "Sin sesiones verificadas todavía (falta ejecutar 24_sesiones_operador.sql)."
                 tabla_sesiones_rf.rows = []
                 return
-            lbl_modo_sesion.value = ("Modo OBLIGATORIO: sin sesión el celular no puede operar."
+            lbl_modo_sesion.value = ("Sesión obligatoria: sin sesión el celular no opera."
                                      if str(modo or "").upper() == "OBLIGATORIO"
-                                     else "Modo OPCIONAL (transición): el celular también puede operar sin sesión verificada.")
+                                     else "Sesión opcional: el celular también opera sin sesión.")
             ahora = obtener_ahora_chile()
             filas_s = []
             for f in filas:
@@ -440,7 +428,7 @@ class MonitorUsuariosColaModulo:
                     est, col = "ACTIVA", "#34D399"
                 usr = str(f.get("usuario") or "")
                 filas_s.append(ft.DataRow(cells=[
-                    ft.DataCell(ft.Text(f"{f.get('nombre') or usr} ({usr})", size=11, weight=ft.FontWeight.BOLD, color=ACCENT_CYAN)),
+                    ft.DataCell(ft.Text(f"{f.get('nombre') or usr} ({usr})", size=11, weight=ft.FontWeight.BOLD, color=TEXT_WHITE)),
                     ft.DataCell(ft.Text(str(f.get("dispositivo") or "-"), size=10.5)),
                     ft.DataCell(ft.Text(formatear_fecha_hora_chile(inicio_raw), size=10.5)),
                     ft.DataCell(ft.Text(formatear_fecha_hora_chile(f.get("ultimo_uso")), size=10.5)),
@@ -686,10 +674,10 @@ class MonitorUsuariosColaModulo:
                         ft.DataRow(
                             color="#2A2419" if es_fa else None,
                             cells=[
-                                ft.DataCell(ft.Text("ALTA (-FA)" if es_fa else "NORMAL", weight=ft.FontWeight.BOLD, size=10.5, color="#FBBF24" if es_fa else "#A78BFA")),
-                                ft.DataCell(ft.Text(ov_raw, weight=ft.FontWeight.W_900, size=11.5, color="#FBBF24" if es_fa else ACCENT_CYAN)),
+                                ft.DataCell(ft.Text("ALTA (-FA)" if es_fa else "NORMAL", weight=ft.FontWeight.BOLD, size=10.5, color="#FBBF24" if es_fa else TEXT_MUTED)),
+                                ft.DataCell(ft.Text(ov_raw, weight=ft.FontWeight.W_700, size=11.5, color=TEXT_WHITE)),
                                 ft.DataCell(badge_canal),
-                                ft.DataCell(ft.Text(fecha_s, size=11, color="#34D399")),
+                                ft.DataCell(ft.Text(fecha_s, size=11, color=TEXT_MUTED)),
                                 ft.DataCell(ft.Text(cli_str[:30], size=11, color=TEXT_WHITE)),
                                 ft.DataCell(badge_etapa),
                                 ft.DataCell(dd_op_fila),
@@ -722,18 +710,18 @@ class MonitorUsuariosColaModulo:
                         txt_ov_activa = f"Activa: {cola_op[0]}" + (f" (+{len(cola_op)-1} en cola)" if len(cola_op) > 1 else "")
                         badge_ov_op = crear_badge_estado(txt_ov_activa, "#065F46", "#D1FAE5")
                     else:
-                        badge_ov_op = crear_badge_estado("SIN OV ASIGNADA", "#475569", "#1E293B")
+                        badge_ov_op = crear_badge_estado("SIN OV ASIGNADA", "#94A3B8", "#1E293B")
 
                     filas_u.append(
                         ft.DataRow(
                             cells=[
-                                ft.DataCell(ft.Text(f"{nom_u} ({cod_u})", weight=ft.FontWeight.BOLD, size=11, color=ACCENT_CYAN)),
-                                ft.DataCell(ft.Text(rol_u, size=10.5, color=TEXT_WHITE)),
-                                ft.DataCell(ft.Text(bod_u, size=10.5, color="#34D399")),
+                                ft.DataCell(ft.Text(f"{nom_u} ({cod_u})", weight=ft.FontWeight.BOLD, size=11, color=TEXT_WHITE)),
+                                ft.DataCell(ft.Text(rol_u, size=10.5, color=TEXT_MUTED)),
+                                ft.DataCell(ft.Text(bod_u, size=10.5, color=TEXT_MUTED)),
                                 ft.DataCell(badge_ov_op),
-                                ft.DataCell(ft.Text(ult_txt[:36], size=10.5, color="#FBBF24")),
-                                ft.DataCell(ft.Text(f"{cnt_m} movs", weight=ft.FontWeight.BOLD, size=11, color=ACCENT_CYAN)),
-                                ft.DataCell(ft.Text(f"{unid_m} UN", weight=ft.FontWeight.BOLD, size=11, color="#34D399")),
+                                ft.DataCell(ft.Text(ult_txt[:36], size=10.5, color=TEXT_WHITE)),
+                                ft.DataCell(ft.Text(f"{cnt_m} movs", size=11, color=TEXT_WHITE)),
+                                ft.DataCell(ft.Text(f"{unid_m} UN", size=11, color=TEXT_WHITE)),
                             ]
                         )
                     )
@@ -763,41 +751,16 @@ class MonitorUsuariosColaModulo:
         txt_buscar_cola.on_change = refrescar_monitor_usuarios_y_cola
 
         barra_superior = ft.Container(
-            padding=ft.Padding.symmetric(horizontal=14, vertical=10),
-            bgcolor="#222A2C",
-            border_radius=8,
-            border=ft.Border.all(1, BORDER_COLOR),
+            # Barra de herramientas sin caja: filtro y acciones (el título ya está en el encabezado del módulo)
+            padding=ft.Padding.only(top=2),
             content=ft.Row(
                 [
+                    txt_buscar_cola,
                     ft.Row(
                         [
-                            ft.Icon(_ico("PRECISION_MANUFACTURING_OUTLINED", "HUB_OUTLINED"), color=ACCENT_CYAN, size=22),
-                            ft.Text(
-                                "MONITOR DE USUARIOS RF & ASIGNACIÓN AUTOMÁTICA DE COLA PICKING",
-                                size=14.5,
-                                weight=ft.FontWeight.W_900,
-                                color=TEXT_WHITE,
-                            ),
-                        ],
-                        spacing=10,
-                    ),
-                    ft.Row(
-                        [
-                            txt_buscar_cola,
-                            boton_primario(
-                                "CARGAR OV A LOS EQUIPOS",
-                                _ico("BOLT_ROUNDED", "SEND_ROUNDED"),
-                                auto_asignar_todas_las_ovs_en_cola,
-                                "#047857",
-                                height_val=34,
-                            ),
-                            boton_primario(
-                                "ACTUALIZAR EN VIVO",
-                                _ico("SYNC_ROUNDED", "REFRESH_ROUNDED"),
-                                refrescar_monitor_usuarios_y_cola,
-                                ACCENT_BLUE,
-                                height_val=34,
-                            ),
+                            ui_boton("Actualizar", _ico("SYNC_ROUNDED", "REFRESH_ROUNDED"), refrescar_monitor_usuarios_y_cola, "secundario"),
+                            ui_boton("Cargar OV a los equipos", _ico("BOLT_ROUNDED", "SEND_ROUNDED"), auto_asignar_todas_las_ovs_en_cola,
+                                     "primario", tooltip="Reparte las OV sin asignar entre los equipos Farmacia y Picking"),
                         ],
                         spacing=8,
                         wrap=True,
@@ -810,13 +773,12 @@ class MonitorUsuariosColaModulo:
 
         fila_kpis = ft.Row(
             [
-                caja_kpi(lbl_kpi_usr_activos, "Operadores Activos", "#10B981"),
-                caja_kpi(lbl_kpi_cola_pend, "OVs en Cola Picking", "#F59E0B"),
-                caja_kpi(lbl_kpi_en_pack, "OVs en Packing", ACCENT_CYAN),
-                caja_kpi(lbl_kpi_movs_hoy, "Movimientos RF", "#8B5CF6"),
+                caja_kpi(lbl_kpi_usr_activos, "Operadores activos"),
+                caja_kpi(lbl_kpi_cola_pend, "OV en cola de picking"),
+                caja_kpi(lbl_kpi_en_pack, "OV en packing"),
+                caja_kpi(lbl_kpi_movs_hoy, "Movimientos del celular hoy"),
             ],
             spacing=12,
-            wrap=True,
         )
 
         tarjeta_usuarios = ft.Container(
@@ -829,7 +791,8 @@ class MonitorUsuariosColaModulo:
                     ft.Row(
                         [
                             ft.Icon(_ico("CENTER_FOCUS_STRONG_OUTLINED", "PERSON_SEARCH_OUTLINED"), color=ACCENT_CYAN, size=18),
-                            ft.Text("1. MONITOR DE OPERADORES RF / PC Y OV ASIGNADA EN PISO", size=13, weight=ft.FontWeight.BOLD, color=TEXT_WHITE),
+                            ft.Text("Operadores en piso", size=14, weight=ft.FontWeight.W_600, color=TEXT_WHITE),
+                            ft.Text("OV asignada, última acción y avance de hoy", size=11, color=TEXT_MUTED),
                         ],
                         spacing=8,
                     ),
@@ -850,7 +813,8 @@ class MonitorUsuariosColaModulo:
                     ft.Row(
                         [
                             ft.Icon(_ico("ALL_INBOX_OUTLINED", "INVENTORY_2_OUTLINED"), color="#FBBF24", size=18),
-                            ft.Text("2. COLA ACTIVA DE PICKING Y ASIGNACIÓN DE OPERADOR (NORMAL VS FARMACIA -FA)", size=13, weight=ft.FontWeight.BOLD, color=TEXT_WHITE),
+                            ft.Text("Cola de picking", size=14, weight=ft.FontWeight.W_600, color=TEXT_WHITE),
+                            ft.Text("Normal y farmacia (-FA) · asigne un operador a cada OV", size=11, color=TEXT_MUTED),
                         ],
                         spacing=8,
                     ),
@@ -871,9 +835,9 @@ class MonitorUsuariosColaModulo:
                     ft.Row(
                         [
                             ft.Icon(_ico("GROUPS_ROUNDED", "PEOPLE_OUTLINE"), color=ACCENT_CYAN, size=18),
-                            ft.Text("EQUIPOS DE TRABAJO", size=13, weight=ft.FontWeight.BOLD, color=TEXT_WHITE),
-                            ft.Text("Elija el equipo de cada usuario en su tarjeta y luego presione CARGAR OV A LOS EQUIPOS. "
-                                    "Generar olas ya no asigna operador.", size=11, color=TEXT_MUTED, expand=True),
+                            ft.Text("Equipos de trabajo", size=14, weight=ft.FontWeight.W_600, color=TEXT_WHITE),
+                            ft.Text("Elija el equipo de cada persona y presione «Cargar OV a los equipos».",
+                                    size=11, color=TEXT_MUTED, expand=True),
                         ],
                         spacing=8,
                     ),
@@ -893,7 +857,7 @@ class MonitorUsuariosColaModulo:
                     ft.Row(
                         [
                             ft.Icon(_ico("PHONELINK_LOCK_ROUNDED", "LOCK_OUTLINE"), color="#34D399", size=18),
-                            ft.Text("SESIONES DEL CELULAR (ÚLTIMAS 24 H)", size=13, weight=ft.FontWeight.BOLD, color=TEXT_WHITE),
+                            ft.Text("Sesiones del celular · últimas 24 h", size=14, weight=ft.FontWeight.W_600, color=TEXT_WHITE),
                             lbl_modo_sesion,
                         ],
                         spacing=8,
@@ -905,7 +869,7 @@ class MonitorUsuariosColaModulo:
             ),
         )
 
-        self.sub_completo = ft.Column([fila_kpis, tarjeta_equipos, tarjeta_usuarios, tarjeta_sesiones, tarjeta_cola], spacing=10)
+        self.sub_completo = ft.Column([fila_kpis, tarjeta_equipos, tarjeta_usuarios, tarjeta_cola, tarjeta_sesiones], spacing=10)
         self.sub_solo_cola = ft.Column([fila_kpis, tarjeta_cola], spacing=10)
         self.sub_solo_usuarios = ft.Column([fila_kpis, tarjeta_equipos, tarjeta_usuarios, tarjeta_sesiones], spacing=10)
         self.contenedor = ft.Container(content=self.sub_completo)
@@ -1415,9 +1379,9 @@ def main(page: ft.Page):
                 mon_cola.refrescar,
                 mon_cola.sel_sub_monitor,
                 [
-                    ("1. Monitor Operadores & Cola en Vivo", _ico("CENTER_FOCUS_STRONG_OUTLINED", "VISIBILITY_OUTLINED")),
-                    ("2. Cola Activa de Picking", _ico("ALL_INBOX_OUTLINED", "INVENTORY_2_OUTLINED")),
-                    ("3. Operadores y Rendimiento RF", _ico("PRECISION_MANUFACTURING_OUTLINED", "BOLT_ROUNDED")),
+                    ("1. Operadores y cola en vivo", _ico("CENTER_FOCUS_STRONG_OUTLINED", "VISIBILITY_OUTLINED")),
+                    ("2. Cola de picking", _ico("ALL_INBOX_OUTLINED", "INVENTORY_2_OUTLINED")),
+                    ("3. Operadores y sesiones", _ico("PRECISION_MANUFACTURING_OUTLINED", "BOLT_ROUNDED")),
                 ],
             ),
             (

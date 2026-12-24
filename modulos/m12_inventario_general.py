@@ -342,8 +342,8 @@ class InventarioGeneralModulo:
         self.lbl_evento = ft.Text("", size=12, color=UI["texto_2"])
         self.encabezado = ui_tarjeta(
             ft.Row([self.dd_evento, self.lbl_evento], spacing=14, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
-            titulo="Inventario general", icono=_ic("INVENTORY_ROUNDED", "INVENTORY_2_OUTLINED"),
-            subtitulo="Toma total con la bodega detenida · conteo ciego · reconteo por otro usuario ante cualquier diferencia",
+            titulo="Inventario en curso", icono=_ic("INVENTORY_ROUNDED", "INVENTORY_2_OUTLINED"),
+            subtitulo="Bodega detenida · conteo ciego · reconteo por otro usuario ante cualquier diferencia",
             acciones=[
                 ui_boton("Actualizar", ft.Icons.SYNC_ROUNDED, lambda e: self.refrescar(), "texto"),
                 ui_boton("Nuevo inventario", ft.Icons.ADD_ROUNDED, self._dialogo_nuevo, "secundario"),
@@ -461,10 +461,17 @@ class InventarioGeneralModulo:
             self.card_previo,
             ui_tarjeta(ft.Column([
                 self.lbl_pasos,
-                ft.Row([self.btn_foto_wms, self.btn_foto_ns, self.btn_xls_wms, self.btn_xls_ns, self.btn_anular],
+                # Las dos fotos a la vista; descargas y anular en «Más» (respetan el mismo habilitado de antes)
+                ft.Row([self.btn_foto_wms, self.btn_foto_ns,
+                        ui_menu("Más", _ic("MORE_HORIZ_ROUNDED", "MORE_HORIZ"), [
+                            ("Descargar foto WMS (Excel)", ft.Icons.DOWNLOAD_ROUNDED, self._desde_menu(self.btn_xls_wms)),
+                            ("Descargar foto NetSuite (Excel)", ft.Icons.DOWNLOAD_ROUNDED, self._desde_menu(self.btn_xls_ns)),
+                            None,
+                            ("Anular inventario", ft.Icons.BLOCK_ROUNDED, self._desde_menu(self.btn_anular), True),
+                        ])],
                        spacing=10, wrap=True, run_spacing=8),
             ], spacing=12), titulo="Pasos", icono=_ic("CHECKLIST_ROUNDED", "LIST_ALT_ROUNDED"),
-                subtitulo="1) Procesar pendientes y detener la bodega · 2) Fotografiar WMS y NetSuite · 3) Asignar pasillos · 4) Contar"),
+                subtitulo="Procesar pendientes y detener la bodega → fotografiar WMS y NetSuite → asignar pasillos → contar"),
             ui_tarjeta(ft.Column([
                 ft.Row([self.txt_asig_pasillos, self.dd_asig_tipo, self.dd_asig_usuario,
                         ui_boton("Asignar", ft.Icons.PERSON_ADD_ALT_1_ROUNDED, self._asignar_masivo)], spacing=10, wrap=True),
@@ -485,8 +492,7 @@ class InventarioGeneralModulo:
             ft.Container(content=ft.Row([self.t_recont], scroll=ft.ScrollMode.AUTO), border=ft.Border.all(1, UI["borde"]),
                          border_radius=8, clip_behavior=ft.ClipBehavior.HARD_EDGE),
         ], spacing=10), titulo="Reconteos",
-            subtitulo="Elija quién recuenta (otro usuario, ojalá uno que esté terminando). Para mandar ubicaciones ya contadas, "
-                      "márquelas en «Elegir ubicaciones» o use el botón de reconteo de «Últimos conteos».",
+            subtitulo="Recuenta otro usuario, ojalá uno que esté terminando. Para ubicaciones ya contadas use «Elegir ubicaciones».",
             icono=_ic("REPLAY_ROUNDED", "REFRESH_ROUNDED"))
         self._det_vivo = {
             "USR": ("Por contador", _ic("GROUPS_ROUNDED", "PEOPLE_ROUNDED"), ui_tabla(self.t_usr, 380, encabezado_fijo=True)),
@@ -550,27 +556,25 @@ class InventarioGeneralModulo:
         self.vista_conc = ft.Column([
             ft.ResponsiveRow([
                 ui_kpi(self.k_exact_ubic, "Exactitud de ubicaciones (IRA)", _ic("GPS_FIXED_ROUNDED", "MY_LOCATION_ROUNDED"), UI["acento"], self.d_exact_ubic),
-                ui_kpi(self.k_exact_wms, "Exactitud SKU-lote WMS", _ic("WAREHOUSE_OUTLINED", "WAREHOUSE_ROUNDED"), UI["exito"], self.d_exact_wms),
-                ui_kpi(self.k_exact_ns, "Exactitud SKU-lote NetSuite", _ic("CLOUD_ROUNDED", "CLOUD_OUTLINED"), "#8B5CF6", self.d_exact_ns),
+                ui_kpi(self.k_exact_wms, "Exactitud SKU-lote WMS", _ic("WAREHOUSE_OUTLINED", "WAREHOUSE_ROUNDED"), UI["acento"], self.d_exact_wms),
+                ui_kpi(self.k_exact_ns, "Exactitud SKU-lote NetSuite", _ic("CLOUD_ROUNDED", "CLOUD_OUTLINED"), UI["acento"], self.d_exact_ns),
                 ui_kpi(self.k_valor, "Diferencia NetSuite valorizada", _ic("ATTACH_MONEY_ROUNDED", "PAID_OUTLINED"), UI["alerta"], self.d_valor),
             ], spacing=12, run_spacing=12),
             ui_tarjeta(ft.Column([
-                ft.Row([self.btn_ajustar, self.btn_cerrar], spacing=10, wrap=True),
-                ft.Divider(height=1, color=UI["borde"]),
-                ft.Text("Informes", size=12, weight=ft.FontWeight.W_600, color=UI["texto_2"]),
-                ft.Row([
-                    ui_boton("Reporte de diferencias (Excel)", _ic("SUMMARIZE_ROUNDED", "ASSESSMENT_ROUNDED", "DOWNLOAD_ROUNDED"),
-                             self._excel_diferencias, "texto",
-                             tooltip="Solo lo que no cuadró: resumen, SKU-lote con diferencia y ubicaciones con diferencia"),
-                    ui_boton("Excel completo", ft.Icons.DOWNLOAD_ROUNDED, self._excel, "texto"),
-                    ui_boton("Físico vs NetSuite (Excel)", _ic("COMPARE_ARROWS_ROUNDED", "DOWNLOAD_ROUNDED"), self._excel_fisico_vs_ns, "texto",
-                             tooltip="Conteo físico contra NetSuite por SKU, lote y vencimiento, con alerta si la diferencia supera 3/4 de pallet"),
-                    ui_boton("Acta de cierre (PDF)", _ic("PICTURE_AS_PDF_ROUNDED", "PICTURE_AS_PDF_OUTLINED"), self._acta_pdf, "texto",
-                             tooltip="Documento informativo: datos del inventario, indicadores, equipo y diferencias"),
-                    ui_boton("Ajuste NetSuite (CSV)", _ic("UPLOAD_FILE_ROUNDED", "FILE_UPLOAD_ROUNDED"), self._csv_netsuite, "texto"),
-                ], spacing=6, wrap=True, run_spacing=6),
+                # Las dos acciones del cierre a la vista; los 5 informes en un solo menú
+                ft.Row([self.btn_ajustar, self.btn_cerrar,
+                        ui_menu("Informes", _ic("DESCRIPTION_OUTLINED", "DOWNLOAD_ROUNDED"), [
+                            ("Reporte de diferencias (Excel)", _ic("SUMMARIZE_ROUNDED", "ASSESSMENT_ROUNDED", "DOWNLOAD_ROUNDED"),
+                             self._excel_diferencias),
+                            ("Excel completo", ft.Icons.DOWNLOAD_ROUNDED, self._excel),
+                            ("Físico vs NetSuite (Excel)", _ic("COMPARE_ARROWS_ROUNDED", "DOWNLOAD_ROUNDED"), self._excel_fisico_vs_ns),
+                            ("Acta de cierre (PDF)", _ic("PICTURE_AS_PDF_ROUNDED", "PICTURE_AS_PDF_OUTLINED"), self._acta_pdf),
+                            None,
+                            ("Ajuste NetSuite (CSV)", _ic("UPLOAD_FILE_ROUNDED", "FILE_UPLOAD_ROUNDED"), self._csv_netsuite),
+                        ], tooltip="Diferencias, Excel completo, físico vs NetSuite, acta PDF y CSV de ajuste")],
+                       spacing=10, wrap=True, run_spacing=8),
             ], spacing=10), titulo="Cierre", icono=_ic("TASK_ALT_ROUNDED", "DONE_ALL_ROUNDED"),
-                subtitulo="1) Todas las ubicaciones cerradas · 2) Aplicar ajustes al WMS · 3) Cargar el CSV en NetSuite · 4) Cerrar"),
+                subtitulo="Ubicaciones cerradas → aplicar ajustes al WMS → cargar el CSV en NetSuite → cerrar"),
             ui_tarjeta(ft.Column([self.fila_det_conc,
                                   ft.Row([self.dd_filtro_conc, self.txt_buscar_conc,
                                           ft.Text("Físico vs WMS vs NetSuite", size=11, color=UI["texto_2"])],
@@ -607,6 +611,15 @@ class InventarioGeneralModulo:
 
     def _notificar(self, texto, color="#0284C7"):
         notificar_global(self.page, texto, color)
+
+    def _desde_menu(self, btn):
+        """Opción de menú que respeta el habilitado del botón original (mismas reglas que antes)."""
+        def _clic(e=None):
+            if btn.disabled:
+                self._notificar(btn.tooltip or "No disponible en este estado del inventario.", "#B45309")
+                return
+            btn.on_click(e)
+        return _clic
 
     def _update(self):
         try:
@@ -2136,14 +2149,27 @@ class InventarioGeneralModulo:
         ]
         colores = {"ok": UI["exito"], "aviso": UI["alerta"], "critico": UI["peligro"]}
         iconos = {"ok": ft.Icons.CHECK_CIRCLE_ROUNDED, "aviso": ft.Icons.WARNING_AMBER_ROUNDED, "critico": ft.Icons.REPORT_ROUNDED}
+        # Lo pendiente va completo (con su explicación); lo que ya está bien queda en una sola fila de chips
+        pendientes = [it for it in items if it[0] != "ok"]
+        en_orden = [it for it in items if it[0] == "ok"]
         self.col_previo.controls = [ft.Container(
             padding=ft.Padding.symmetric(horizontal=10, vertical=8), border_radius=8, bgcolor=UI["card_alt"],
             content=ft.Row([
                 ft.Icon(iconos[nv], size=18, color=colores[nv]),
                 ft.Column([ft.Text(t, size=12.5, weight=ft.FontWeight.W_600, color=UI["texto"]),
                            ft.Text(det, size=11, color=UI["texto_2"])], spacing=1, tight=True, expand=True),
-                ft.Text(v, size=14, weight=ft.FontWeight.W_700, color=colores[nv] if nv != "ok" else UI["texto"]),
-            ], spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER)) for nv, t, v, det in items]
+                ft.Text(v, size=14, weight=ft.FontWeight.W_700, color=colores[nv]),
+            ], spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER)) for nv, t, v, det in pendientes]
+        if en_orden:
+            self.col_previo.controls.append(ft.Row([
+                ft.Text("En orden:", size=11.5, color=UI["texto_2"]),
+                *[ft.Container(
+                    padding=ft.Padding.symmetric(horizontal=8, vertical=4), border_radius=12, bgcolor=UI["card_alt"],
+                    tooltip=det,
+                    content=ft.Row([ft.Icon(iconos["ok"], size=14, color=colores["ok"]),
+                                    ft.Text(t, size=11.5, color=UI["texto"])], spacing=5, tight=True))
+                  for _nv, t, _v, det in en_orden],
+            ], spacing=6, wrap=True, run_spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER))
         n_crit = sum(1 for it in items if it[0] == "critico")
         self.lbl_previo.value = (f"Revisado {datetime.now():%H:%M} · " +
                                  (f"{n_crit} punto(s) a resolver antes de la foto" if n_crit else "listo para fotografiar") +

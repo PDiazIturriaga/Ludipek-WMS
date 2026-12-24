@@ -871,7 +871,9 @@ class PutawayModulo:
                             ft.Text(str(len(items)), size=15, weight=ft.FontWeight.W_700, color=UI["texto"]),
                             ft.Text("LPN", size=10, color=UI["texto_3"]),
                         ], spacing=5, vertical_alignment=ft.CrossAxisAlignment.CENTER),
-                        *([ft.ProgressBar(value=min(1.0, pct), height=4, color=color, bgcolor="#2A3538", border_radius=2),
+                        *([ft.ProgressBar(value=min(1.0, pct), height=4,
+                                          color=(UI["peligro"] if pct >= 0.95 else UI["alerta"] if pct >= 0.85 else UI["acento"]),
+                                          bgcolor="#2A3538", border_radius=2),
                            ft.Text(f"{ocupadas}/{total} pos. · {int(round(pct * 100))}%", size=10, color=UI["texto_3"])]
                           if pct is not None else
                           [ft.Text(f"{sum(x['unidades'] for x in items):,} UN".replace(",", "."), size=10, color=UI["texto_3"])]),
@@ -884,14 +886,14 @@ class PutawayModulo:
             # Zonas (andén, todo, arena, merma) separadas de los racks
             zonas = [
                 tarjeta_zona("RECEPCION", "Andén", ft.Icons.MOVE_TO_INBOX_ROUNDED, UI["alerta"], lpns_en_anden),
-                tarjeta_zona("TODOS_RACKS", "Todos los racks", ft.Icons.WAREHOUSE_OUTLINED, UI["acento"], stock_solo_racks,
+                tarjeta_zona("TODOS_RACKS", "En racks", ft.Icons.WAREHOUSE_OUTLINED, UI["acento"], stock_solo_racks,
                              total_ocup, total_pos),
             ]
             tarjetas = []
             for nom_rk in racks_base:
                 items_r = [x for x in stock_en_racks if x["rack"] == nom_rk]
                 pos_r = pos_por_rack.get(nom_rk, set())
-                tarjetas.append(tarjeta_zona(nom_rk, nom_rk.replace("RACK ", "Rack "), ft.Icons.VIEW_COLUMN_OUTLINED, "#818CF8",
+                tarjetas.append(tarjeta_zona(nom_rk, nom_rk.replace("RACK ", "Rack "), ft.Icons.VIEW_COLUMN_OUTLINED, UI["acento"],
                                              items_r, len(ocup_por_rack.get(nom_rk, set()) & pos_r) if pos_r else None, len(pos_r) or None))
             # Zonas de arena: ocupación = posiciones con al menos un pallet
             for nom_ar in ZONAS_ARENA.values():
@@ -907,11 +909,11 @@ class PutawayModulo:
             # Zona única de farmacia (script 37)
             items_fa = [x for x in stock_en_racks if x["rack"] == "FARMACIA"]
             if pos_por_rack.get("FARMACIA") or items_fa:
-                zonas.append(tarjeta_zona("FARMACIA", "Farmacia", ft.Icons.MEDICAL_SERVICES_OUTLINED, "#F472B6", items_fa))
+                zonas.append(tarjeta_zona("FARMACIA", "Farmacia", ft.Icons.MEDICAL_SERVICES_OUTLINED, UI["acento"], items_fa))
             # Estante provisorio de Giwi (script 41)
             items_gw = [x for x in stock_en_racks if x["rack"] == "ESTANTE GIWI"]
             if pos_por_rack.get("ESTANTE GIWI") or items_gw:
-                zonas.append(tarjeta_zona("ESTANTE GIWI", "Estante Giwi", ft.Icons.SHELVES, "#60A5FA", items_gw))
+                zonas.append(tarjeta_zona("ESTANTE GIWI", "Estante Giwi", ft.Icons.SHELVES, UI["acento"], items_gw))
             fila_racks.controls = tarjetas
             fila_zonas.controls = zonas
             lbl_dig_ocupacion.value = f"{int(round(total_ocup * 100 / total_pos))}%" if total_pos else "—"
@@ -952,7 +954,7 @@ class PutawayModulo:
             if q_zona:
                 items_vista = [x for x in items_vista if q_zona in f"{x['ubicacion']} {x['lpn']} {x['sku']} {x['descripcion']} {x['lote']}".upper()]
             lbl_subtitulo_tabla_monitor.value = (f"{len(items_vista)} resultado(s) para «{q_zona}»" if q_zona else
-                                                 "Toque un rack arriba para ver solo sus pallets.")
+                                                 "Elija un rack o una zona a la izquierda para ver solo sus pallets.")
             tabla_monitor_zona.rows = [crear_fila_tabla_stock(it) for it in items_vista[:300]]
 
             # Alertas de Reabastecimiento (Reserva N2+ -> Picking N1) con ordenamiento FEFO real y umbral inteligente
@@ -1085,7 +1087,7 @@ class PutawayModulo:
                 ui_kpi(lbl_dig_anden, "Pendientes de ubicar", ft.Icons.MOVE_TO_INBOX_ROUNDED, UI["alerta"],
                        ft.Text("LPN recibidos sin almacenar", size=11, color=UI["texto_3"])),
                 ui_kpi(lbl_dig_racks, "LPN en racks", ft.Icons.WAREHOUSE_OUTLINED, UI["acento"], lbl_det_racks),
-                ui_kpi(lbl_dig_ocupacion, "Ocupación de racks", ft.Icons.GRID_VIEW_ROUNDED, "#818CF8", lbl_det_ocupacion),
+                ui_kpi(lbl_dig_ocupacion, "Ocupación de racks", ft.Icons.GRID_VIEW_ROUNDED, UI["acento"], lbl_det_ocupacion),
                 ui_kpi(lbl_dig_alertas_reapro, "Por reabastecer", ft.Icons.ARROW_DOWNWARD_ROUNDED, UI["peligro"],
                        ft.Text("SKU con poco stock en nivel 1", size=11, color=UI["texto_3"])),
             ], spacing=12, run_spacing=12),
@@ -1093,7 +1095,7 @@ class PutawayModulo:
             ft.ResponsiveRow([
                 ft.Container(col={"xs": 12, "lg": 4, "xl": 3}, content=ft.Column([
                     ui_tarjeta(fila_zonas, titulo="Zonas", subtitulo="Andén, arena y merma.", icono=ft.Icons.LAYERS_OUTLINED),
-                    ui_tarjeta(fila_racks, titulo="Racks", subtitulo="Toque un rack para ver sus pallets.",
+                    ui_tarjeta(fila_racks, titulo="Racks", subtitulo="Ocupación por rack.",
                                icono=ft.Icons.VIEW_COLUMN_OUTLINED),
                 ], spacing=12)),
                 ft.Container(tarjeta_tabla_zona, col={"xs": 12, "lg": 8, "xl": 9}),
@@ -1201,10 +1203,9 @@ class PutawayModulo:
             if idx == 4:
                 ocupacion_cd.cargar()
 
+        lbl_sub_put.size = 12.5
         encabezado = ft.Row([
-            ft.Row([ft.Icon(ft.Icons.WAREHOUSE_OUTLINED, size=24, color=UI["acento"]),
-                    ft.Column([lbl_titulo_put, lbl_sub_put], spacing=1, tight=True)],
-                   spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            lbl_sub_put,
             ui_boton("Actualizar", ft.Icons.SYNC_ROUNDED, cargar_inventario_ubicaciones, "secundario"),
         ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN, vertical_alignment=ft.CrossAxisAlignment.CENTER, wrap=True)
 
