@@ -121,7 +121,7 @@ class MenuSuperior:
         flecha = ft.Icon(ft.Icons.CHEVRON_RIGHT_ROUNDED, size=20, color=C_TEXTO_2, visible=con_menu)
         fila = ft.Container(
             padding=ft.Padding.only(left=10, right=6, top=8, bottom=8), border_radius=9, ink=True,
-            on_click=lambda e, i=m["idx"]: self._ir(i, 0),
+            on_click=lambda e, i=m["idx"], s0=m.get("inicio", 0): self._ir(i, s0),
             on_hover=lambda e, mm=m: self._hover_modulo(mm, e),
             content=ft.Row([
                 ft.Container(width=32, height=32, border_radius=8, bgcolor=C_ACTIVO, alignment=ft.Alignment.CENTER,
@@ -155,7 +155,7 @@ class MenuSuperior:
             for m in g["modulos"]:
                 nm = _norm(m["nombre"])
                 if q in nm or q in _norm(m.get("desc") or ""):
-                    hits.append((0, m, 0, m["nombre"], m.get("desc") or g["titulo"]))
+                    hits.append((0, m, m.get("inicio", 0), m["nombre"], m.get("desc") or g["titulo"]))
                 for s_idx, t in m.get("pantallas") or []:
                     if q in _norm(t) or q in nm + " " + _norm(t):
                         hits.append((1, m, s_idx, f"{m['nombre']} › {t}", g["titulo"]))
@@ -235,10 +235,12 @@ class MenuSuperior:
         self.page.update()
 
     def _ir(self, idx_mod: int, sub: int):
+        grupo = self.abierto if isinstance(self.abierto, int) else None   # un módulo puede estar en dos grupos
+        self._ultimo_elegido = (idx_mod, grupo)
         self.abierto = None
         self.capa.visible = False
         self.txt_buscar.value = ""
-        self.marcar_modulo(idx_mod)
+        self.marcar_modulo(idx_mod, grupo)
         self.page.update()
         self.al_ir(idx_mod, sub)
 
@@ -249,9 +251,15 @@ class MenuSuperior:
         self.page.update()
         self.al_inicio()
 
-    def marcar_modulo(self, idx_mod: int):
-        """Resalta el grupo del módulo abierto (-1 = Inicio)."""
+    def marcar_modulo(self, idx_mod: int, grupo: int = None):
+        """Resalta el grupo del módulo abierto (-1 = Inicio). Si el módulo está en varios grupos, el del menú usado."""
         self.grupo_activo = -1
+        if grupo is None and getattr(self, "_ultimo_elegido", (None, None))[0] == idx_mod:
+            grupo = self._ultimo_elegido[1]          # main.py vuelve a marcar el módulo al abrirlo
+        if grupo is not None and 0 <= grupo < len(self.grupos) and any(m["idx"] == idx_mod for m in self.grupos[grupo]["modulos"]):
+            self.grupo_activo = grupo
+            self._pintar_botones()
+            return
         for i, g in enumerate(self.grupos):
             if any(m["idx"] == idx_mod for m in g["modulos"]):
                 self.grupo_activo = i
@@ -316,13 +324,27 @@ class MenuSuperior:
 
 # ---------------------------------------------------------------------- grupos de la torre de control
 # Orden y nombres del menú. Cada módulo se reconoce por su código de permiso (o por su título).
+# Cada entrada es un código de módulo (todas sus pantallas) o (código, [pantallas], nombre, descripción) para
+# mostrar solo algunas pantallas de un módulo bajo otro nombre: así un módulo grande queda repartido por tarea
+# (por ejemplo, Almacenamiento: "Ubicar y mover pallets" en Mov. LPN y "Gemelo y ocupación" en Inventario).
 GRUPOS_TORRE = [
-    ("Entradas", ["PC_LLEGADAS", "PC_RECEPCION", "PC_CALIDAD_AQL", "PC_RECEPCION_CCP"]),
-    ("Almacén", ["PC_ALMACENAMIENTO", "PC_INVENTARIO", "PC_INVENTARIO_GENERAL", "PC_INVENTARIO_CCP", "PC_IMPRESION"]),
-    ("Salidas", ["PC_OLAS", "PC_GESTION_OT", "PC_CARGAS", "PC_DESPACHOS", "PC_RUTEO"]),
+    ("Recepción", ["PC_LLEGADAS", "PC_RECEPCION", "PC_CALIDAD_AQL", "PC_RECEPCION_CCP",
+                   ("PC_IMPRESION", [0, 1], "Etiquetas de pallet", "LPN nuevas y reimprimir pallet recibido")]),
+    ("Mov. LPN", [("PC_ALMACENAMIENTO", [0, 1, 2], "Ubicar y mover pallets", "Mapa de racks, reabastecimiento y buscar pallet"),
+                  ("PC_INVENTARIO", [4, 6], "Trazabilidad y consolidación", "Historia de cada LPN y consolidar picking")]),
+    ("Inventario", [("PC_INVENTARIO", [0, 1, 2, 3, 5, 7], "Inventario", "Stock, conteos, conciliación y picking fijo"),
+                    "PC_INVENTARIO_GENERAL", "PC_INVENTARIO_CCP",
+                    ("PC_ALMACENAMIENTO", [3, 4], "Gemelo y ocupación", "Gemelo digital 3D y ocupación del CD"),
+                    ("PC_IMPRESION", [2], "Etiquetas de ubicación", "Ubicación y tótem por rack o zona")]),
+    ("Despacho", ["PC_OLAS", "PC_GESTION_OT", "PC_CARGAS", "PC_DESPACHOS", "PC_RUTEO",
+                  ("PC_IMPRESION", [3, 4], "Etiquetas de cliente", "Cencosud y Mercado Libre")]),
     ("Indicadores", ["PC_DASHBOARD", "MONITOR"]),
     ("Administración", ["PC_ADMIN_MAESTRA", "PC_DESARROLLADOR"]),
 ]
+
+
+def _codigo_entrada(entrada) -> str:
+    return entrada if isinstance(entrada, str) else entrada[0]
 
 
 def armar_grupos_torre(vistas_mapa, codigos_mod, permitido, nombre_corto, descripcion, texto_sub) -> list:
@@ -338,17 +360,26 @@ def armar_grupos_torre(vistas_mapa, codigos_mod, permitido, nombre_corto, descri
     grupos = []
     for titulo, codigos in GRUPOS_TORRE:
         mods = []
-        for cod in codigos:
+        for entrada in codigos:
+            cod = _codigo_entrada(entrada)
             for i, k in claves.items():
                 if k == cod and permitido(i):
-                    mods.append({"idx": i, "nombre": nombre_corto(i), "desc": descripcion(i), "icono": vistas_mapa[i][1],
-                                 "pantallas": [(s, texto_sub(t)) for s, (t, _ico) in enumerate(vistas_mapa[i][5])]})
+                    pantallas = [(s, texto_sub(t)) for s, (t, _ico) in enumerate(vistas_mapa[i][5])]
+                    m = {"idx": i, "nombre": nombre_corto(i), "desc": descripcion(i), "icono": vistas_mapa[i][1],
+                         "pantallas": pantallas}
+                    if not isinstance(entrada, str):            # solo algunas pantallas del módulo
+                        _c, solo, nombre, desc = entrada
+                        filtradas = [p for p in pantallas if p[0] in solo]
+                        if not filtradas:
+                            continue
+                        m.update({"nombre": nombre, "desc": desc, "pantallas": filtradas, "inicio": filtradas[0][0]})
+                    mods.append(m)
         if mods:
             grupos.append({"titulo": titulo, "modulos": mods})
     # Un módulo nuevo que no esté en ningún grupo igual aparece (al final, en "Otros")
     usados = {m["idx"] for g in grupos for m in g["modulos"]}
     otros = [i for i in range(len(vistas_mapa)) if i not in usados and permitido(i)
-             and claves[i] not in {c for _, cs in GRUPOS_TORRE for c in cs}]
+             and claves[i] not in {_codigo_entrada(c) for _, cs in GRUPOS_TORRE for c in cs}]
     if otros:
         grupos.append({"titulo": "Otros", "modulos": [
             {"idx": i, "nombre": nombre_corto(i), "desc": descripcion(i), "icono": vistas_mapa[i][1],

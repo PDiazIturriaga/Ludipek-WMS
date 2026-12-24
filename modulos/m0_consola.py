@@ -120,8 +120,9 @@ def _mini_columnas(valores: list, desde_hora: int = 6, alto: int = 34, unidad: s
 
 
 class ConsolaOperacion:
-    def __init__(self, page: ft.Page):
+    def __init__(self, page: ft.Page, activo=None):
         self.page = page
+        self.activo = activo or (lambda: True)   # se refresca solo mientras está a la vista
         self.datos = None
         self.error = None
         self.contenedor = ft.Container()
@@ -143,16 +144,36 @@ class ConsolaOperacion:
         """Contenedor de la consola (se rellena y se refresca solo cada 60 s mientras está en pantalla)."""
         self.cargar()
         self.contenedor.content = self.construir()
+        self._iniciar_bucle()
+        return self.contenedor
+
+    def refrescar_en_fondo(self):
+        """Carga los datos sin detener la pantalla (Inicio): primero un aviso y luego la consola."""
+        if self.contenedor.content is None:
+            self.contenedor.content = ft.Container(height=120, alignment=ft.Alignment.CENTER,
+                                                   content=ft.Text("Cargando la consola de operación…", size=12, color=INK_3))
+        def trabajo():
+            try:
+                self.cargar()
+                self.contenedor.content = self.construir()
+                if self.contenedor.page is not None:
+                    self.contenedor.update()
+            except Exception:
+                pass
+        threading.Thread(target=trabajo, daemon=True).start()
+        self._iniciar_bucle()
+        return self.contenedor
+
+    def _iniciar_bucle(self):
         if self._hilo is None or not self._hilo.is_alive():
             self._hilo = threading.Thread(target=self._bucle, daemon=True)
             self._hilo.start()
-        return self.contenedor
 
     def _bucle(self):
         while True:
             time.sleep(60)
             try:
-                if self.contenedor.page is None:
+                if self.contenedor.page is None or not self.activo():
                     continue
                 self.cargar()
                 self.contenedor.content = self.construir()

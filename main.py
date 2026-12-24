@@ -2022,6 +2022,8 @@ def main(page: ft.Page):
             menu_sup.marcar_modulo(-1)
             cargar_datos_vivos_panel_izquierdo()
             cargar_indicadores_portal()
+            if consola_inicio is not None:      # al volver a Inicio, la consola trae los datos del momento
+                consola_inicio.refrescar_en_fondo()
             ocultar_cargando()
             mostrar_area_modulos(False)
             page.update()
@@ -2538,11 +2540,19 @@ def main(page: ft.Page):
 
         grupos_menu = armar_grupos_torre(vistas_mapa, codigos_mod, modulo_permitido, nombre_corto,
                                          descripcion_modulo, texto_sub)
-        grilla_mis_modulos = ft.Column([
-            ft.Text("Tus módulos", size=15, weight=ft.FontWeight.W_700, color="#F1F5F9"),
-            ft.ResponsiveRow([tarjeta_mi_modulo(m["idx"]) for g in grupos_menu for m in g["modulos"]],
-                             spacing=12, run_spacing=12),
-        ], spacing=10, tight=True)
+        # Inicio = consola de operación en vivo (m0_consola, script 152). Los módulos se abren desde el menú de arriba.
+        try:
+            from modulos.m0_consola import ConsolaOperacion
+            consola_inicio = ConsolaOperacion(page, activo=lambda: indice_modulo_activo == -1)
+            bloque_consola_inicio = consola_inicio.refrescar_en_fondo()
+        except Exception as _ex_consola:
+            consola_inicio = None
+            print(f"[WARN] Consola de operación no disponible en Inicio: {_ex_consola}")
+            bloque_consola_inicio = ft.Column([
+                ft.Text("Tus módulos", size=15, weight=ft.FontWeight.W_700, color="#F1F5F9"),
+                ft.ResponsiveRow([tarjeta_mi_modulo(m["idx"]) for g in grupos_menu for m in g["modulos"]],
+                                 spacing=12, run_spacing=12),
+            ], spacing=10, tight=True)
 
         vista_portal_home = ft.Container(
             expand=True,
@@ -2554,9 +2564,8 @@ def main(page: ft.Page):
                         ft.Text(f"{saludo}, {nombre_saludo}", size=24, weight=ft.FontWeight.W_700, color="#F1F5F9"),
                         ft.Text(f"{fecha_larga}  ·  {NOMBRE_BODEGA.get(getattr(page, 'bodega_actual', 'Bodega Santiago'), getattr(page, 'bodega_actual', 'Bodega Santiago'))}", size=13, color="#94A3B8"),
                     ], spacing=2),
-                    fila_indicadores_portal,
+                    bloque_consola_inicio,
                     tarjeta_descargas_portal.vista,
-                    grilla_mis_modulos,
                     ft.ResponsiveRow([
                         ft.Container(col={"xs": 12, "lg": 8}, content=bloque_alertas_portal),
                         ft.Container(col={"xs": 12, "lg": 4}, content=tarjeta_accesos),
