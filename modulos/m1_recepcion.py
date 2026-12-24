@@ -1073,7 +1073,7 @@ class RecepcionModulo:
         )
 
         txt_estado_ia = ft.Text(
-            "Monitor en línea. Seleccione una OC o ejecute una acción.",
+            "",
             size=11,
             color=ACCENT_CYAN,
         )
@@ -1219,16 +1219,16 @@ class RecepcionModulo:
             column_spacing=16,
             data_text_style=ft.TextStyle(color=TEXT_WHITE),
             columns=[
-                ft.DataColumn(ft.Text("PARTIDA / SKU", weight=ft.FontWeight.BOLD, size=10, color=ACCENT_CYAN)),
-                ft.DataColumn(ft.Text("DESCRIPCIÓN", weight=ft.FontWeight.BOLD, size=10, color=TEXT_WHITE)),
+                ft.DataColumn(ft.Text("SKU", weight=ft.FontWeight.BOLD, size=10, color=TEXT_MUTED)),
+                ft.DataColumn(ft.Text("DESCRIPCIÓN", weight=ft.FontWeight.BOLD, size=10, color=TEXT_MUTED)),
                 ft.DataColumn(ft.Text("EMPAQUE OC", weight=ft.FontWeight.BOLD, size=10, color=TEXT_MUTED)),
-                ft.DataColumn(ft.Text("UNID. OC", weight=ft.FontWeight.BOLD, size=10, color=TEXT_WHITE)),
-                ft.DataColumn(ft.Text("LOTE / VENC. (IA)", weight=ft.FontWeight.BOLD, size=10, color=TEXT_MUTED)),
-                ft.DataColumn(ft.Text("CAJAS REC.", weight=ft.FontWeight.BOLD, size=10, color=TEXT_WHITE)),
-                ft.DataColumn(ft.Text("UNID. REC. (RF)", weight=ft.FontWeight.BOLD, size=10, color=ACCENT_CYAN)),
-                ft.DataColumn(ft.Text("LOTE / VENC. FÍSICO", weight=ft.FontWeight.BOLD, size=10, color=TEXT_WHITE)),
-                ft.DataColumn(ft.Text("DIFERENCIA", weight=ft.FontWeight.BOLD, size=10, color=TEXT_WHITE)),
-                ft.DataColumn(ft.Text("ESTATUS", weight=ft.FontWeight.BOLD, size=10, color=TEXT_WHITE)),
+                ft.DataColumn(ft.Text("PEDIDO", weight=ft.FontWeight.BOLD, size=10, color=TEXT_MUTED)),
+                ft.DataColumn(ft.Text("LOTE / VENC. PACKING LIST", weight=ft.FontWeight.BOLD, size=10, color=TEXT_MUTED)),
+                ft.DataColumn(ft.Text("CAJAS RECIBIDAS", weight=ft.FontWeight.BOLD, size=10, color=TEXT_MUTED)),
+                ft.DataColumn(ft.Text("RECIBIDO", weight=ft.FontWeight.BOLD, size=10, color=TEXT_MUTED)),
+                ft.DataColumn(ft.Text("LOTE / VENC. RECIBIDO", weight=ft.FontWeight.BOLD, size=10, color=TEXT_MUTED)),
+                ft.DataColumn(ft.Text("DIFERENCIA", weight=ft.FontWeight.BOLD, size=10, color=TEXT_MUTED)),
+                ft.DataColumn(ft.Text("ESTADO", weight=ft.FontWeight.BOLD, size=10, color=TEXT_MUTED)),
             ],
             rows=[],
         )
@@ -1970,15 +1970,15 @@ class RecepcionModulo:
                         ft.DataRow(
                             color="#3B1818" if es_alerta_fila else None,
                             cells=[
-                                ft.DataCell(ft.Text(sku_code, weight=ft.FontWeight.BOLD, size=11, color="#F87171" if es_alerta_fila else ACCENT_CYAN)),
+                                ft.DataCell(ft.Text(sku_code, weight=ft.FontWeight.BOLD, size=11, color="#F87171" if es_alerta_fila else TEXT_WHITE)),
                                 ft.DataCell(ft.Text(desc_completa[:28], size=11, color=TEXT_WHITE)),
                                 ft.DataCell(ft.Text("NO EN OC (0 Cj)" if es_fuera_oc else (
                                     f"{_cant_txt(l.get('cantidad_oc_ns'))} {l.get('unidad_oc_ns')} (NS)" if l.get("unidad_oc_ns") and l.get("cantidad_oc_ns") is not None
                                     else f"{cajas_esp} Cj x {mult_emp}"), size=11, color="#F87171" if es_fuera_oc else TEXT_MUTED)),
                                 ft.DataCell(ft.Text(f"{unid_esp} UN", size=11, color=TEXT_WHITE)),
-                                ft.DataCell(ft.Text(f"{str(l.get('lote_sugerido') or 'S/L')} | {str(l.get('vencimiento_sugerido_cl') or 'S/F')}", size=11, color="#FBBF24" if l.get("lote_sugerido") and l.get("lote_sugerido") not in ("S/L", "NO EN OC") else TEXT_MUTED)),
+                                ft.DataCell(ft.Text(f"{str(l.get('lote_sugerido') or 'S/L')} | {str(l.get('vencimiento_sugerido_cl') or 'S/F')}", size=11, color=TEXT_MUTED)),
                                 ft.DataCell(ft.Text(f"{cajas_rec} Cj", weight=ft.FontWeight.BOLD, size=11, color="#F87171" if es_alerta_fila else TEXT_WHITE)),
-                                ft.DataCell(ft.Text(f"{unid_rec} UN", weight=ft.FontWeight.BOLD, color="#F87171" if es_alerta_fila else ACCENT_CYAN, size=11)),
+                                ft.DataCell(ft.Text(f"{unid_rec} UN", weight=ft.FontWeight.BOLD, color="#F87171" if es_alerta_fila else TEXT_WHITE, size=11)),
                                 ft.DataCell(ft.Text(f"{lotes_reales} | {venc_reales}", size=11, color=TEXT_WHITE)),
                                 ft.DataCell(ft.Text(txt_dif, weight=ft.FontWeight.BOLD, color=color_dif, size=11)),
                                 ft.DataCell(badge_linea),
@@ -1990,7 +1990,7 @@ class RecepcionModulo:
                     txt_estado_ia.value = f"⚠ ALERTA DE DISCREPANCIA: {', '.join(alertas_sobrantes[:3])}"
                     txt_estado_ia.color = "#F87171"
                 else:
-                    txt_estado_ia.value = "Monitor en línea. Seleccione una OC o ejecute una acción."
+                    txt_estado_ia.value = ""      # sin alertas no se muestra nada (antes: "Monitor en línea…")
                     txt_estado_ia.color = ACCENT_CYAN
 
                 tabla_lpns_del_asn.rows.clear()
@@ -4602,6 +4602,31 @@ class RecepcionModulo:
 
         # Resumen corto de la OC visible en la pantalla de operación (se actualiza tras cada auditoría)
         lbl_resumen_operacion = ft.Text("Seleccione una orden de compra para ver su conciliación.", size=12, color=UI["texto_2"])
+        cifras_operacion = {k: ft.Text("—", size=20, weight=ft.FontWeight.W_700, color=UI["texto"]) for k in ("avance", "cajas", "un", "lpn")}
+        barra_avance_operacion = ft.ProgressBar(value=0, height=6, color=UI["exito"], bgcolor="#2E393C", border_radius=3)
+
+        def _cifra_operacion(clave, etiqueta):
+            return ft.Container(expand=True, padding=ft.Padding.symmetric(horizontal=12, vertical=8), border_radius=8,
+                                bgcolor=UI["card_alt"], content=ft.Column([cifras_operacion[clave],
+                                ft.Text(etiqueta, size=11, color=UI["texto_2"])], spacing=0, tight=True))
+
+        resumen_operacion = ft.Column([
+            ft.Row([_cifra_operacion("avance", "avance de la OC"), _cifra_operacion("cajas", "cajas recibidas / pedidas"),
+                    _cifra_operacion("un", "unidades recibidas"), _cifra_operacion("lpn", "pallets (LPN)")], spacing=8),
+            barra_avance_operacion,
+        ], spacing=8, tight=True, visible=False)
+
+        def _pintar_resumen_operacion():
+            cifras_operacion["avance"].value = str(lbl_inb_avance.value or "—")
+            cifras_operacion["cajas"].value = str(lbl_inb_cajas.value or "—")
+            cifras_operacion["un"].value = str(lbl_inb_unidades.value or "—")
+            cifras_operacion["lpn"].value = str(lbl_inb_pallets.value or "—")
+            try:
+                barra_avance_operacion.value = max(0.0, min(1.0, float(str(lbl_inb_avance.value).replace("%", "").replace(",", ".").strip()) / 100))
+            except Exception:
+                barra_avance_operacion.value = 0
+            resumen_operacion.visible = True
+            lbl_resumen_operacion.visible = False
         _auditar_base = auditar_asn_seleccionado
 
         def auditar_asn_seleccionado(e=None):
@@ -4609,6 +4634,7 @@ class RecepcionModulo:
             if contenedor_subvista_inbound.content is panel_conciliacion.vista:
                 panel_conciliacion.refrescar()     # solo recarga si cambió la OC (no borra lo marcado)
             if dd_asn.value:
+                _pintar_resumen_operacion()
                 lbl_resumen_operacion.value = (
                     f"Avance {lbl_inb_avance.value}   ·   Cajas físicas/OC {lbl_inb_cajas.value}   ·   "
                     f"{lbl_inb_unidades.value} UN recibidas   ·   {lbl_inb_pallets.value} LPN"
@@ -4716,11 +4742,14 @@ class RecepcionModulo:
             None,
             ("Imprimir todas las etiquetas LPN (15x10)", ft.Icons.PRINT_ROUNDED, imprimir_todos_los_lpns_po_activa),
         ])
-        acciones_barra_oc = [menu_importar, menu_documentos]
+        items_mas = [
+            ("Importar packing list del proveedor (PDF, IA)", ft.Icons.UPLOAD_FILE_ROUNDED, seleccionar_y_procesar_packing_ia),
+            ("Importar certificado de análisis CoA (PDF, IA)", ft.Icons.VERIFIED_OUTLINED, anexar_certificado_coa_ia),
+        ]
         if es_admin_usuario:
-            acciones_barra_oc.append(ui_menu("Administrar", ft.Icons.ADMIN_PANEL_SETTINGS_OUTLINED, [
-                ("Cerrar o eliminar OCs antiguas", ft.Icons.DELETE_SWEEP_ROUNDED, abrir_gestor_limpieza_ocs_admin, True),
-            ]))
+            items_mas += [None, ("Cerrar o eliminar OCs antiguas", ft.Icons.DELETE_SWEEP_ROUNDED, abrir_gestor_limpieza_ocs_admin, True)]
+        acciones_barra_oc = [menu_documentos, ui_menu("Más", ft.Icons.MORE_HORIZ_ROUNDED, items_mas,
+                                                      tooltip="Importar documentos del proveedor y administrar OCs")]
 
         editor_oc = ft.Container(
             padding=ft.Padding.symmetric(horizontal=16, vertical=12),
@@ -4869,14 +4898,15 @@ class RecepcionModulo:
             ui_tarjeta(
                 ft.Column([
                     lbl_resumen_operacion,
+                    resumen_operacion,
                     ui_pestanas([
                         ("Conciliación por SKU", ft.Icons.FACT_CHECK_OUTLINED),
                         ("Pallets (LPN) recibidos", ft.Icons.PALLET),
                     ], cambiar_tabla_operacion),
                     cont_tabla_operacion,
                 ], spacing=10, tight=True),
-                titulo="Recepción y validación",
-                subtitulo="Unidades de la OC comparadas con lo escaneado en andén (3-way match)",
+                titulo="Conciliación de la OC",
+                subtitulo="Lo pedido en la orden de compra contra lo escaneado en andén",
                 icono=ft.Icons.FACT_CHECK_OUTLINED,
                 acciones=[
                     ui_boton("Cerrar OC", ft.Icons.TASK_ALT_ROUNDED, cerrar_conciliacion_asn, "primario",
