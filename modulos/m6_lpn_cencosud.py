@@ -16,7 +16,8 @@ from dependencias import *
 from servicios import etiquetas_impresion as EI
 
 BODEGAS_LPN = [("Bodega Santiago", "Santiago"), ("Bodega Concepcion", "Concepción"),
-               ("Bodega Peru Centrica", "Perú · Céntrica"), ("Bodega Peru Trujillo", "Perú · Trujillo")]   # script 113
+               ("Bodega Peru Centrica", "Perú · Céntrica"), ("Bodega Peru Trujillo", "Perú · Trujillo"),   # script 113
+               ("Bodega Temuco", "Temuco")]                                                               # script 155 (LPN-8xxxxx)
 
 
 class PanelesLpnCencosud:

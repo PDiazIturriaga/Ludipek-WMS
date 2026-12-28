@@ -544,9 +544,11 @@ ai_client = genai.Client(api_key=GEMINI_API_KEY) if (GEMINI_DISPONIBLE and GEMIN
 # 3. ADAPTADORES INTELIGENTES DE ESQUEMA Y MULTI-BODEGA
 # =====================================================================
 # Bodegas que opera el WMS (script 105: Perú con dos bodegas, como en NetSuite)
-BODEGAS_WMS = ("Bodega Santiago", "Bodega Concepcion", "Bodega Peru Centrica", "Bodega Peru Trujillo")
+BODEGAS_WMS = ("Bodega Santiago", "Bodega Concepcion", "Bodega Peru Centrica", "Bodega Peru Trujillo",
+               "Bodega Temuco")      # script 155
 NOMBRE_BODEGA = {"Bodega Santiago": "Bodega Santiago", "Bodega Concepcion": "Bodega Concepción",
-                 "Bodega Peru Centrica": "Perú · Céntrica", "Bodega Peru Trujillo": "Perú · Trujillo"}
+                 "Bodega Peru Centrica": "Perú · Céntrica", "Bodega Peru Trujillo": "Perú · Trujillo",
+                 "Bodega Temuco": "Bodega Temuco"}
 # Palabra que identifica la ubicación de NetSuite de cada bodega de Perú ("Céntrica 1", "Bodega Trujillo Norte 1")
 UBICACION_NS_PERU = {"Bodega Peru Centrica": "CENTRICA", "Bodega Peru Trujillo": "TRUJILLO"}
 
@@ -568,6 +570,8 @@ def ubicacion_ns_es_de_bodega(ubicacion_ns, bodega) -> bool:
     clave = UBICACION_NS_PERU.get(str(bodega or "").strip())
     if clave:
         return clave in u
+    if str(bodega or "").strip() == "Bodega Temuco":       # script 155: Temuco ve solo lo de su ubicación de NetSuite
+        return "TEMUCO" in u
     return not any(k in u for k in UBICACION_NS_PERU.values())
 
 

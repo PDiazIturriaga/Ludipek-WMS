@@ -59,7 +59,8 @@ def generar_pdf_lpn(desde: int, hasta: int, bodega: str, ruta_salida: str, prefi
     c = canvas.Canvas(ruta_salida, pagesize=(100 * mm, alto_pag))
     fecha = datetime.now().strftime("%d/%m/%Y")
     _b = str(bodega).upper()
-    nombre_bodega = ("BODEGA CONCEPCION" if "CONCEP" in _b else "PERU TRUJILLO" if "TRUJILLO" in _b
+    nombre_bodega = ("BODEGA CONCEPCION" if "CONCEP" in _b else "BODEGA TEMUCO" if "TEMUCO" in _b
+                     else "PERU TRUJILLO" if "TRUJILLO" in _b
                      else "PERU CENTRICA" if "CENTRICA" in _b else "BODEGA SANTIAGO")
 
     def y(top_mm: float) -> float:          # coordenada "desde arriba" como en la app anterior

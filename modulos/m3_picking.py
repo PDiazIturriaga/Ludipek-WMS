@@ -2089,6 +2089,8 @@ class PickingModulo:
             u = "".join(c for c in unicodedata.normalize("NFD", str(ubicacion_ns or "").upper()) if unicodedata.category(c) != "Mn")
             if es_bodega_peru_wms(bodega):
                 return ubicacion_ns_es_de_bodega(ubicacion_ns, bodega)
+            if bodega == "Bodega Temuco":          # script 155: Temuco solo sus líneas; Santiago sigue igual que antes
+                return "TEMUCO" in u
             es_peru = not ubicacion_ns_es_de_bodega(ubicacion_ns, "Bodega Santiago")
             es_ccp = "CONCEP" in u
             if bodega == "Bodega Concepcion":

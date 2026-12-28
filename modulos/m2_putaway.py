@@ -38,6 +38,7 @@ class PutawayModulo:
         mapa_picking_fijo = {}   # sku -> ubicación de picking asignada (wms_ubicacion_picking_sku)
         zona_seleccionada = "TODOS_RACKS"
         ubicaciones_bodega = []          # códigos de bodega_ubicaciones (para ocupación y gemelo 3D)
+        capacidad_ubic = {}              # código -> capacidad en pallets (arena por sector, script 156)
         ultima_bodega_sincronizada = None
 
         # --- HELPERS DE AISLAMIENTO MULTI-BODEGA CON RESPALDO SEGURO ---
@@ -158,6 +159,17 @@ class PutawayModulo:
             return acumulado
 
         ZONAS_ARENA = {"MK": "ARENA MARKETING", "BE": "ARENA BODEGA E", "ME": "MERMA ARENA"}
+        # Bodega Temuco (script 155): pisos y estantes por prefijo. Se muestran como "racks" (tarjetas con ocupación).
+        ZONAS_TEMUCO = {"AL": ("RACK AL", "America Litter", 0), "GW": ("RACK GW", "Gigwi", 0), "IN": ("RACK IN", "Inaba", 0),
+                        "GC": ("RACK GC", "Gigwi camas (piso 2)", 0), "MT": ("RACK MT", "Marketing", 0),
+                        "FC": ("RACK FC", "Fecha corta", 0), "ZP": ("RACK ZP", "Zona picking", 1),
+                        "EI": ("RACK EI", "Estante Inaba", 1), "ET": ("RACK ET", "Estante Trixie", 1),
+                        "EM": ("RACK EM", "Estante Marketing", 1), "EF": ("RACK EF", "Estante Feral", 1),
+                        "EV": ("RACK EV", "Estante Vetplus", 1), "EB": ("RACK EB", "Estante Boehringer (piso 2)", 1)}
+        NOMBRE_ZONA_TEMUCO = {v[0]: v[1] for v in ZONAS_TEMUCO.values()}
+
+        def es_bodega_temuco() -> bool:
+            return "TEMUCO" in obtener_bodega_actual().upper()
         COLOR_ARENA = "#D4A373"
 
         def clasificar_rack_y_nivel(codigo_ubicacion: str) -> tuple:
@@ -184,6 +196,11 @@ class PutawayModulo:
                 if m_piso:
                     es_p1 = m_piso.group(1) == "P1"
                     return (f"PISO {m_piso.group(1)}", "PICKING PISO" if es_p1 else "PISO", 1 if es_p1 else 0)
+            if es_bodega_temuco():
+                m_tco = re.match(r"^([A-Z]{2})-\d{2}-\d{2}$", ubi)
+                if m_tco and m_tco.group(1) in ZONAS_TEMUCO:
+                    clave_t, _nom_t, niv_t = ZONAS_TEMUCO[m_tco.group(1)]
+                    return (clave_t, "PICKING" if niv_t == 1 else "PISO", niv_t)
             m_arena = re.match(r"^(MK|ME|BE)-\d{2}-\d{2}$", ubi)
             if m_arena:
                 return (ZONAS_ARENA[m_arena.group(1)], "ARENA (PISO)", 0)
@@ -391,11 +408,20 @@ class PutawayModulo:
             nonlocal lpns_en_anden, stock_en_racks, mapa_descripciones_sku, mapa_multiplos_sku, ultima_bodega_sincronizada, ubicaciones_bodega, mapa_picking_fijo
             bodega_act = obtener_bodega_actual()
             try:
+                filas_ubic = leer_tabla_paginada(lambda: supabase.table("bodega_ubicaciones")
+                                                 .select("codigo_ubicacion, bodega, capacidad_pallets").eq("bodega", bodega_act))
                 ubicaciones_bodega = sorted({
                     str(u.get("codigo_ubicacion") or "").strip().upper()
-                    for u in leer_tabla_paginada(lambda: supabase.table("bodega_ubicaciones").select("codigo_ubicacion, bodega").eq("bodega", bodega_act))
+                    for u in filas_ubic
                     if u.get("codigo_ubicacion") and not str(u.get("codigo_ubicacion")).upper().startswith("ZONA")
                 })
+                capacidad_ubic.clear()
+                for u in filas_ubic:
+                    try:
+                        if u.get("codigo_ubicacion") and u.get("capacidad_pallets"):
+                            capacidad_ubic[str(u["codigo_ubicacion"]).strip().upper()] = int(u["capacidad_pallets"])
+                    except (TypeError, ValueError):
+                        pass
             except Exception as ex_u:
                 print(f"[WARN] Ubicaciones de {bodega_act}: {ex_u}")
                 ubicaciones_bodega = []
@@ -964,13 +990,13 @@ class PutawayModulo:
 
         def crear_fila_tabla_stock(it: dict) -> ft.DataRow:
             es_anden = it["rack"] == "RECEPCION"
-            zona_txt = "Andén" if es_anden else it["rack"].replace("RACK ", "Rack ")
+            zona_txt = "Andén" if es_anden else NOMBRE_ZONA_TEMUCO.get(it["rack"], it["rack"].replace("RACK ", "Rack "))
             if es_anden:
                 nivel = chip("Andén", UI["alerta"])
             elif it["rack"] == "MERMA ARENA":
                 nivel = chip("Merma arena", UI["peligro"])
             elif it["nivel_num"] == 0:
-                nivel = chip("Arena piso", COLOR_ARENA)
+                nivel = chip("Piso" if es_bodega_temuco() else "Arena piso", COLOR_ARENA)
             elif it["nivel_num"] == 1:
                 nivel = chip("Picking N1", UI["exito"])
             else:
@@ -1153,7 +1179,7 @@ class PutawayModulo:
 
         def renderizar_todo_el_modulo():
             bodega_act = obtener_bodega_actual()
-            racks_base = ["RACK A", "RACK B", "RACK C", "RACK D"]
+            racks_base = [] if es_bodega_temuco() else ["RACK A", "RACK B", "RACK C", "RACK D"]
             for rk in sorted({x["rack"] for x in stock_en_racks if x["rack"].startswith("RACK ")}):
                 if rk not in racks_base:
                     racks_base.append(rk)
@@ -1181,7 +1207,7 @@ class PutawayModulo:
                     racks_base.append(rk)
             racks_base.sort()
 
-            def tarjeta_zona(clave, titulo, icono, color, items, ocupadas=None, total=None, col=None):
+            def tarjeta_zona(clave, titulo, icono, color, items, ocupadas=None, total=None, col=None, unidad="pos."):
                 """Tarjeta compacta: nombre, LPN, unidades y ocupación en poco alto."""
                 activo = zona_seleccionada == clave
                 pct = (ocupadas / total) if total else None
@@ -1203,7 +1229,7 @@ class PutawayModulo:
                         *([ft.ProgressBar(value=min(1.0, pct), height=4,
                                           color=(UI["peligro"] if pct >= 0.95 else UI["alerta"] if pct >= 0.85 else UI["acento"]),
                                           bgcolor="#2A3538", border_radius=2),
-                           ft.Text(f"{ocupadas}/{total} pos. · {int(round(pct * 100))}%", size=10, color=UI["texto_3"])]
+                           ft.Text(f"{ocupadas}/{total} {unidad} · {int(round(pct * 100))}%", size=10, color=UI["texto_3"])]
                           if pct is not None else
                           [ft.Text(f"{sum(x['unidades'] for x in items):,} UN".replace(",", "."), size=10, color=UI["texto_3"])]),
                     ], spacing=3, tight=True),
@@ -1222,7 +1248,8 @@ class PutawayModulo:
             for nom_rk in racks_base:
                 items_r = [x for x in stock_en_racks if x["rack"] == nom_rk]
                 pos_r = pos_por_rack.get(nom_rk, set())
-                tarjetas.append(tarjeta_zona(nom_rk, nom_rk.replace("RACK ", "Rack "), ft.Icons.VIEW_COLUMN_OUTLINED, UI["acento"],
+                tarjetas.append(tarjeta_zona(nom_rk, NOMBRE_ZONA_TEMUCO.get(nom_rk, nom_rk.replace("RACK ", "Rack ")),
+                                             ft.Icons.VIEW_COLUMN_OUTLINED, UI["acento"],
                                              items_r, len(ocup_por_rack.get(nom_rk, set()) & pos_r) if pos_r else None, len(pos_r) or None))
             # Zonas de arena: ocupación = posiciones con al menos un pallet
             for nom_ar in ZONAS_ARENA.values():
@@ -1230,11 +1257,17 @@ class PutawayModulo:
                 items_ar = [x for x in stock_en_racks if x["rack"] == nom_ar]
                 if not pos_ar and not items_ar:
                     continue
+                # Marketing y Bodega E por sector (script 156): pallets contra la capacidad del sector
+                cap_ar = sum(capacidad_ubic.get(c, 0) for c in pos_ar)
+                por_pallets = nom_ar != "MERMA ARENA" and len(pos_ar) <= 4 and cap_ar > len(pos_ar)
                 zonas.append(tarjeta_zona(
-                    nom_ar, nom_ar.title(),
+                    nom_ar, "Mermas" if (es_bodega_temuco() and nom_ar == "MERMA ARENA") else nom_ar.title(),
                     ft.Icons.GRASS_ROUNDED if nom_ar != "MERMA ARENA" else ft.Icons.DELETE_OUTLINE_ROUNDED,
                     COLOR_ARENA if nom_ar != "MERMA ARENA" else UI["peligro"], items_ar,
-                    len(ocup_por_rack.get(nom_ar, set()) & pos_ar) if pos_ar else None, len(pos_ar) or None))
+                    (len({x["lpn"] for x in items_ar if x["lpn"] != "S/LPN"}) if por_pallets
+                     else (len(ocup_por_rack.get(nom_ar, set()) & pos_ar) if pos_ar else None)),
+                    (cap_ar if por_pallets else (len(pos_ar) or None)),
+                    unidad="pallets" if por_pallets else "pos."))
             # Zona única de farmacia (script 37)
             items_fa = [x for x in stock_en_racks if x["rack"] == "FARMACIA"]
             if pos_por_rack.get("FARMACIA") or items_fa:
@@ -1365,7 +1398,8 @@ class PutawayModulo:
             n1 = sum(1 for x in stock_en_racks if x["nivel_num"] == 1)
             res = sum(1 for x in stock_en_racks if x["nivel_num"] >= 2)
             ar = sum(1 for x in stock_en_racks if x["nivel_num"] == 0)
-            lbl_det_racks.value = f"{n1} en picking N1 · {res} en reserva" + (f" · {ar} en arena" if ar else "")
+            lbl_det_racks.value = f"{n1} en picking N1 · {res} en reserva" + (
+                (f" · {ar} en piso" if es_bodega_temuco() else f" · {ar} en arena") if ar else "")
 
         txt_buscar_zona.on_change = lambda e: renderizar_todo_el_modulo()
 

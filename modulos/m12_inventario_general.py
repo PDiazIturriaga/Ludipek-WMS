@@ -1134,6 +1134,8 @@ class InventarioGeneralModulo:
         # Si no calza ninguna, no se marca nada y el usuario elige.
         if "CONCEP" in self._bodega().upper():
             sugeridas = [u for u in totales if "CONCEP" in u.upper()]
+        elif "TEMUCO" in self._bodega().upper():     # script 155
+            sugeridas = [u for u in totales if "TEMUCO" in u.upper()]
         elif es_bodega_peru_wms(self._bodega()):     # Perú: "Céntrica 1" / "Bodega Trujillo Norte 1"
             sugeridas = [u for u in totales if ubicacion_ns_es_de_bodega(u, self._bodega())]
         else:

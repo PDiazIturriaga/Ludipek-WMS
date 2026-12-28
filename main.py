@@ -949,6 +949,7 @@ def main(page: ft.Page):
             ft.DropdownOption(key="Bodega Concepcion", text="Bodega Concepción (CCP)"),
             ft.DropdownOption(key="Bodega Peru Centrica", text="Perú · Céntrica"),
             ft.DropdownOption(key="Bodega Peru Trujillo", text="Perú · Trujillo"),
+            ft.DropdownOption(key="Bodega Temuco", text="Bodega Temuco (CD Temuco)"),
             ft.DropdownOption(key="Bodega Peru", text="Perú (solo inventario Perú)"),
         ],
     )
@@ -2690,6 +2691,7 @@ def main(page: ft.Page):
                 ft.DropdownOption(key="Bodega Concepcion", text="Bodega Concepción"),
                 ft.DropdownOption(key="Bodega Peru Centrica", text="Perú · Céntrica"),
                 ft.DropdownOption(key="Bodega Peru Trujillo", text="Perú · Trujillo"),
+                ft.DropdownOption(key="Bodega Temuco", text="Bodega Temuco"),
             ],
             on_select=cambiar_bodega_activa_pc,
         )

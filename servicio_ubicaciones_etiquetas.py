@@ -138,11 +138,10 @@ def describir_ubicacion_stgo(codigo: str) -> dict:
     if m:
         zona, fila, posn = m.group(1), int(m.group(2)), int(m.group(3))
         if zona in ("MK", "BE"):
-            # Por columnas de piso: MK-01-01..05 / MK-02-06..11 (16 pallets c/u)
-            #                       BE-01-01..10 / BE-02-11..20 (20 pallets c/u)
+            # Script 156: una ubicación por sector (MK-01-01 / MK-02-01 / BE-01-01 / BE-02-01), sin columnas
             return {"codigo": cod, "grupo": f"ARENA_{zona}", "zona": NOMBRE_ARENA[zona], "tipo": "ARENA",
                     "letra": zona, "columna": fila, "nivel": posn,
-                    "pie": f"{NOMBRE_ARENA[zona]} · SECTOR {fila} · COLUMNA {posn:02d}"}
+                    "pie": f"{NOMBRE_ARENA[zona]} · SECTOR {fila}"}
         return {"codigo": cod, "grupo": f"ARENA_{zona}", "zona": NOMBRE_ARENA[zona], "tipo": "MERMA" if zona == "ME" else "ARENA",
                 "letra": zona, "columna": fila, "nivel": posn,
                 "pie": f"{NOMBRE_ARENA[zona]} · FILA {fila:02d} · POSICION {posn:02d}"}
