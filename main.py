@@ -1311,9 +1311,13 @@ def main(page: ft.Page):
         bodega_sesion_normalizada = str(getattr(page, "bodega_actual", "") or "").upper().replace("Ó", "O")
         es_bodega_concepcion = "CONCEPCION" in bodega_sesion_normalizada
         es_bodega_peru_sesion = es_bodega_peru_wms(getattr(page, "bodega_actual", ""))   # Céntrica / Trujillo
+        es_bodega_temuco_sesion = es_bodega_temuco_wms(getattr(page, "bodega_actual", ""))   # script 159
+        # Concepción (OT-CCP) y Temuco (OT-ZCO) reciben traslados de Santiago con el mismo módulo
+        es_bodega_recibe_traslados = es_bodega_concepcion or es_bodega_temuco_sesion
+        nombre_destino_sesion = nombre_destino_traslado(getattr(page, "bodega_actual", ""))
         recep_ccp = (
             m8_recepcion_ccp.RecepcionTrasladosCcpModulo(page, tarjetas_adaptables, kpis_adaptables)
-            if es_bodega_concepcion
+            if es_bodega_recibe_traslados
             else None
         )
 
@@ -1585,10 +1589,10 @@ def main(page: ft.Page):
                 )
             )
 
-        if es_bodega_concepcion and recep_ccp is not None:
+        if es_bodega_recibe_traslados and recep_ccp is not None:
             vistas_mapa.append(
                 (
-                    "Recepción Traslados\n(Concepción)",
+                    f"Recepción Traslados\n({nombre_destino_sesion})",
                     _ico("MOVE_TO_INBOX_ROUNDED", "WAREHOUSE_ROUNDED"),
                     recep_ccp.vista,
                     recep_ccp.refrescar,
@@ -1661,6 +1665,7 @@ def main(page: ft.Page):
             "Llegadas de contenedores": "Llegadas de contenedores",
             "Inventario Concepción": "Inventario Concepción",
             "Recepción Traslados (Concepción)": "Traslados Concepción",
+            "Recepción Traslados (Temuco)": "Traslados Temuco",
             "Gestión de OT": "Gestión de OT",
             "Devoluciones": "Devoluciones",
         }
@@ -1854,7 +1859,7 @@ def main(page: ft.Page):
             codigos_mod.append("PC_GESTION_OT")
         if devoluciones is not None:
             codigos_mod.append("PC_DEVOLUCIONES")
-        if es_bodega_concepcion:
+        if es_bodega_recibe_traslados:
             codigos_mod.append("PC_RECEPCION_CCP")
         if dev is not None:
             codigos_mod.append("PC_DESARROLLADOR")
@@ -1864,7 +1869,10 @@ def main(page: ft.Page):
             if idx_sel < 0 or idx_sel >= len(vistas_mapa):
                 return False
             cod_req = codigos_mod[idx_sel] if idx_sel < len(codigos_mod) else "PC_RECEPCION_CCP"
-            if cod_req == "PC_RECEPCION_CCP" and not es_bodega_concepcion:
+            if cod_req == "PC_RECEPCION_CCP" and not es_bodega_recibe_traslados:
+                return False
+            # Temuco solo ve sus módulos (MODULOS_PC_TEMUCO en dependencias.py), aunque el usuario sea ADMIN
+            if es_bodega_temuco_sesion and cod_req not in MODULOS_PC_TEMUCO:
                 return False
             # Perú (Céntrica / Trujillo) no ve lo que es solo del traslado Santiago → Concepción
             if es_bodega_peru_sesion and cod_req in MODULOS_SOLO_CHILE:
@@ -2044,7 +2052,7 @@ def main(page: ft.Page):
             "Toma por zona, WMS y NetSuite",
             *(["Crear OT desde Excel y avance a Concepción"] if gestion_ot is not None else []),
             *(["Logística inversa y nota de crédito"] if devoluciones is not None else []),
-            "Recepción de traslados en CCP",
+            f"Recepción de traslados en {nombre_destino_sesion}",
         ]
         if dev is not None:
             DESCRIPCION_MODULOS = DESCRIPCION_MODULOS[:len(vistas_mapa) - 1] + ["Errores, tickets y versiones"]
@@ -2658,7 +2666,9 @@ def main(page: ft.Page):
             fijar_contexto_errores_pc(bodega=page.bodega_actual)
             nueva_es_ccp = "CONCEPCION" in str(page.bodega_actual).upper().replace("Ó", "O")
             nueva_es_peru = es_bodega_peru_wms(page.bodega_actual)
-            if nueva_es_ccp != es_bodega_concepcion or nueva_es_peru != es_bodega_peru_sesion:
+            nueva_es_temuco = es_bodega_temuco_wms(page.bodega_actual)
+            if (nueva_es_ccp != es_bodega_concepcion or nueva_es_peru != es_bodega_peru_sesion
+                    or nueva_es_temuco != es_bodega_temuco_sesion):
                 # El módulo "Recepción Traslados (Concepción)" se construye al iniciar la torre:
                 # al cruzar entre Santiago y Concepción se reconstruye para mostrarlo/ocultarlo.
                 sesion_activa = False

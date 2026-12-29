@@ -557,6 +557,26 @@ UBICACION_NS_PERU = {"Bodega Peru Centrica": "CENTRICA", "Bodega Peru Trujillo":
 MODULOS_SOLO_CHILE = {"PC_INVENTARIO_CCP", "PC_GESTION_OT", "PC_CARGAS"}
 ALERTAS_SOLO_CHILE = {"TRASLADO_DIFERENCIA", "TRASLADO_DEMORADO"}
 
+# Bodega Temuco (script 159): recibe sus OT-ZCO y solo ve estos módulos en el PC, aunque el usuario sea ADMIN
+# (igual que el celular, que tiene su lista cerrada). Para habilitar otro módulo en Temuco basta con agregarlo aquí.
+MODULOS_PC_TEMUCO = {"PC_DASHBOARD", "PC_RECEPCION_CCP", "PC_ALMACENAMIENTO", "PC_INVENTARIO", "PC_INVENTARIO_GENERAL",
+                     "PC_IMPRESION", "PC_DEVOLUCIONES", "PC_ADMIN_MAESTRA", "PC_DESARROLLADOR"}
+
+
+def es_bodega_temuco_wms(bodega) -> bool:
+    return str(bodega or "").strip() == "Bodega Temuco"
+
+
+def bodega_recibe_traslados(bodega) -> bool:
+    """Concepción (OT-CCP) y Temuco (OT-ZCO, script 159) reciben traslados de Santiago."""
+    b = str(bodega or "").upper().replace("Ó", "O")
+    return "CONCEPCION" in b or "TEMUCO" in b
+
+
+def nombre_destino_traslado(bodega) -> str:
+    """Nombre corto de la bodega que recibe: 'Temuco' o 'Concepción'."""
+    return "Temuco" if "TEMUCO" in str(bodega or "").upper() else "Concepción"
+
 
 def es_bodega_peru_wms(bodega) -> bool:
     return str(bodega or "").strip() in UBICACION_NS_PERU

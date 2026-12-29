@@ -1,4 +1,5 @@
 import os
+import re
 from datetime import datetime
 import pandas as pd
 import flet as ft
@@ -64,12 +65,15 @@ def _chip(texto: str, color: str):
 
 
 class RecepcionTrasladosCcpModulo:
-    """Recepción de traslados Santiago -> Concepción.
-    El celular de Concepción recibe pallet por pallet (wms_recibir_pallet_traslado);
+    """Recepción de traslados Santiago -> Concepción (OT-CCP) o Santiago -> Temuco (OT-ZCO, script 159).
+    El celular de la bodega que recibe toma pallet por pallet (wms_recibir_pallet_traslado);
     el PC revisa lo despachado contra lo recibido y puede cerrar una OT con pallets que no llegaron."""
 
     def __init__(self, page: ft.Page, tarjetas_adaptables: list, kpis_adaptables: list):
         self.page = page
+        # Bodega que recibe: se fija al armar la torre (al cambiar entre Concepción y Temuco se vuelve a armar)
+        self.bodega_destino = obtener_bodega_activa(page)
+        self.destino = nombre_destino_traslado(self.bodega_destino)      # "Concepción" o "Temuco"
         self.tarjetas_adaptables = tarjetas_adaptables
         self.kpis_adaptables = kpis_adaptables
         self.vista_actual = 0          # 0 = en camino / recibiendo · 1 = recibidas
@@ -122,7 +126,7 @@ class RecepcionTrasladosCcpModulo:
             ], spacing=12, run_spacing=12),
             ui_tarjeta(
                 ft.Column([ui_tabla(self.tabla_ots, 440), self.txt_vacio], spacing=0, tight=True),
-                titulo="Traslados Santiago → Concepción",
+                titulo=f"Traslados Santiago → {self.destino}",
                 subtitulo="Haga clic en una OT para ver pallet por pallet lo despachado y lo recibido",
                 icono=ft.Icons.SWAP_HORIZ_ROUNDED,
                 acciones=[self.pestanas, self.txt_buscar],
@@ -167,7 +171,7 @@ class RecepcionTrasladosCcpModulo:
             ),
             self.aviso_packing,
             ui_tarjeta(self.fila_pallets, titulo="Pallets", icono=ft.Icons.INVENTORY_2_OUTLINED,
-                       subtitulo="Cada pallet se recibe en el celular de Concepción escaneando su LPN"),
+                       subtitulo=f"Cada pallet se recibe en el celular de {self.destino} escaneando su LPN"),
             ui_tarjeta(ui_tabla(self.tabla_lineas, 420), titulo="Productos: enviado vs recibido",
                        icono=ft.Icons.FACT_CHECK_OUTLINED, acciones=[self.sw_solo_dif]),
         ], spacing=14, scroll=ft.ScrollMode.AUTO, expand=True)
@@ -178,10 +182,14 @@ class RecepcionTrasladosCcpModulo:
             content=ft.Column([
                 ui_encabezado(
                     "Recepción de traslados",
-                    "Santiago → Concepción · el celular recibe, aquí se revisa",
+                    f"Santiago → {self.destino} · el celular recibe, aquí se revisa",
                     ft.Icons.MOVE_TO_INBOX_ROUNDED,
                     [ui_boton("Actualizar", ft.Icons.REFRESH_ROUNDED, lambda e: self.refrescar(), "secundario"),
-                     ui_boton("Exportar diferencias", ft.Icons.DOWNLOAD_ROUNDED, lambda e: self._exportar_diferencias(), "secundario")],
+                     ui_menu("Más", ft.Icons.MORE_HORIZ_ROUNDED, [
+                         ("Exportar diferencias", ft.Icons.DOWNLOAD_ROUNDED, lambda e: self._exportar_diferencias()),
+                         ("Correo del acta (destinatarios)", ft.Icons.EMAIL_OUTLINED,
+                          lambda e: self._dialogo_destinatarios()),
+                     ], tooltip="Exportar y correos")],
                 ),
                 self.contenedor,
             ], spacing=14, expand=True),
@@ -194,9 +202,13 @@ class RecepcionTrasladosCcpModulo:
         notificar_global(self.page, texto, color)
 
     def _validar_bodega(self) -> bool:
-        actual = obtener_bodega_activa(self.page).upper().replace("Ó", "O")
-        if "CONCEPCION" not in actual:
-            self._notificar("Este módulo es de Bodega Concepción. Cambie la bodega activa.", "#B91C1C")
+        actual = obtener_bodega_activa(self.page)
+        if not bodega_recibe_traslados(actual):
+            self._notificar("Este módulo es de Bodega Concepción o Bodega Temuco. Cambie la bodega activa.", "#B91C1C")
+            return False
+        if actual != self.bodega_destino:
+            self._notificar(f"Este módulo se abrió para {NOMBRE_BODEGA.get(self.bodega_destino, self.bodega_destino)}. "
+                            "Vuelva a elegir la bodega activa para recargarlo.", "#B91C1C")
             return False
         return True
 
@@ -207,7 +219,13 @@ class RecepcionTrasladosCcpModulo:
         if not self._validar_bodega():
             return
         try:
-            self.traslados = list(self._rpc("wms_traslados_ccp", {"p_solo_abiertos": False}) or [])
+            try:   # script 159: bandeja de la bodega que recibe (Concepción u OT-ZCO de Temuco)
+                self.traslados = list(self._rpc("wms_traslados_destino",
+                                                {"p_bodega": self.bodega_destino, "p_solo_abiertos": False}) or [])
+            except Exception as ex_159:
+                if self.destino != "Concepción":
+                    raise RuntimeError("falta ejecutar el script 159 en Supabase") from ex_159
+                self.traslados = list(self._rpc("wms_traslados_ccp", {"p_solo_abiertos": False}) or [])
         except Exception as ex:
             self.traslados = []
             self._notificar(f"No se pudieron leer los traslados: {_error(ex)}", "#B91C1C")
@@ -308,7 +326,7 @@ class RecepcionTrasladosCcpModulo:
                 content=ft.Row([
                     ft.Icon(ft.Icons.INFO_OUTLINE_ROUNDED, color=UI["alerta"]),
                     ft.Text(f"Santiago cerró el packing con faltante de {falt:,} UN ({desp.get('motivo_faltante') or 'sin motivo'}). "
-                            "Esas unidades nunca se cargaron: no se esperan en Concepción.".replace(",", "."),
+                            f"Esas unidades nunca se cargaron: no se esperan en {self.destino}.".replace(",", "."),
                             size=12, color=UI["texto"], expand=True),
                 ], spacing=10),
             )
@@ -578,7 +596,7 @@ class RecepcionTrasladosCcpModulo:
             content=ft.Container(width=700, height=520, content=ft.Column([
                 ft.Text("Escriba lo que realmente llegó en este pallet. Se anula la recepción anterior (queda en el kardex y en "
                         "el historial de la OT) y se graba de nuevo con estos datos. Solo se puede si el pallet sigue en el "
-                        "andén de Concepción. Unidades en 0 = no llegó ese producto.", size=12, color=UI["texto_2"]),
+                        f"andén de {self.destino}. Unidades en 0 = no llegó ese producto.", size=12, color=UI["texto_2"]),
                 lista,
                 txt_obs,
                 txt_motivo,
@@ -599,7 +617,7 @@ class RecepcionTrasladosCcpModulo:
             for l in p.get("lineas") or []:
                 res = "NO_LLEGO" if p.get("estado") == "NO_LLEGO" else str(l.get("resultado") or "PENDIENTE")
                 filas.append({
-                    "OT": detalle.get("numero_ot"), "Pallet": p.get("lpn"), "LPN en Concepción": p.get("lpn_destino") or "",
+                    "OT": detalle.get("numero_ot"), "Pallet": p.get("lpn"), f"LPN en {self.destino}": p.get("lpn_destino") or "",
                     "Estado pallet": NOMBRE_RESULTADO.get(p.get("estado"), p.get("estado")),
                     "SKU": l.get("sku"), "Descripción": l.get("descripcion"),
                     "Lote enviado": l.get("lote"), "Venc. enviado": l.get("vencimiento"),
@@ -660,6 +678,91 @@ class RecepcionTrasladosCcpModulo:
     # ==================================================================
     # Navegación (submenú del portal)
     # ==================================================================
+    def _dialogo_destinatarios(self):
+        """Quién recibe el acta por correo al cerrarse la recepción de cada OT de esta bodega (script 159)."""
+        tipo = "TRASLADOS_TEMUCO" if self.destino == "Temuco" else "TRASLADOS_CONCEPCION"
+
+        def campo(etiqueta, ancho):
+            return ft.TextField(label=etiqueta, width=ancho, dense=True, bgcolor=UI["input"], color=UI["texto"],
+                                border_color=UI["borde"], focused_border_color=UI["acento"], border_radius=6,
+                                text_style=ft.TextStyle(size=12))
+        txt_correo = campo("Correo", 260)
+        txt_nombre = campo("Nombre (opcional)", 200)
+        col = ft.Column(spacing=6, tight=True)
+
+        def cargar():
+            try:
+                filas = (supabase.table("wms_destinatarios_reportes").select("*").eq("tipo", tipo)
+                         .order("correo").execute().data or [])
+            except Exception as ex:
+                self._notificar(f"No se pudieron leer los destinatarios: {_error(ex)}", "#B91C1C")
+                filas = []
+            col.controls = []
+            for f in filas:
+                sw = ft.Switch(value=bool(f.get("activo")), active_color=UI["acento"])
+
+                def cambiar(ev, i=f["id"], sw=sw):
+                    try:
+                        supabase.table("wms_destinatarios_reportes").update({"activo": bool(sw.value)}).eq("id", i).execute()
+                    except Exception as ex:
+                        self._notificar(f"No se pudo cambiar: {_error(ex)}", "#B91C1C")
+                sw.on_change = cambiar
+
+                def quitar(ev, i=f["id"]):
+                    try:
+                        supabase.table("wms_destinatarios_reportes").delete().eq("id", i).execute()
+                    except Exception as ex:
+                        self._notificar(f"No se pudo quitar: {_error(ex)}", "#B91C1C")
+                    cargar()
+                    self.page.update()
+                col.controls.append(ft.Container(
+                    padding=ft.Padding.symmetric(horizontal=10, vertical=4), bgcolor=UI["card_alt"], border_radius=6,
+                    content=ft.Row([sw, ft.Text(f.get("correo"), size=12.5, color=UI["texto"], expand=True),
+                                    ft.Text(f.get("nombre") or "", size=12, color=UI["texto_2"]),
+                                    ft.IconButton(ft.Icons.DELETE_OUTLINE_ROUNDED, icon_color=UI["peligro"], icon_size=18,
+                                                  on_click=quitar)],
+                                   vertical_alignment=ft.CrossAxisAlignment.CENTER)))
+            if not filas:
+                col.controls = [ft.Text("Sin destinatarios: no se envía el acta por correo.", size=12, color=UI["alerta"])]
+
+        def agregar(ev=None):
+            correo = str(txt_correo.value or "").strip().lower()
+            if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", correo):
+                self._notificar("Correo no válido.", "#D97706")
+                return
+            try:
+                supabase.table("wms_destinatarios_reportes").upsert(
+                    {"tipo": tipo, "correo": correo, "nombre": str(txt_nombre.value or "").strip() or None, "activo": True},
+                    on_conflict="tipo,correo").execute()
+            except Exception as ex:
+                self._notificar(f"No se pudo agregar: {_error(ex)}", "#B91C1C")
+                return
+            txt_correo.value, txt_nombre.value = "", ""
+            cargar()
+            self.page.update()
+
+        def cerrar(ev=None):
+            try:
+                self.page.pop_dialog()
+            except Exception:
+                pass
+            self.page.update()
+
+        cargar()
+        self.page.show_dialog(ft.AlertDialog(
+            bgcolor=UI["card"], modal=True, title=ft.Text(f"Correo del acta · {self.destino}", color=UI["texto"]),
+            content=ft.Container(width=620, height=340, content=ft.Column([
+                ft.Text(f"Cuando {self.destino} termina de recibir una OT (o la cierra con pallets que no llegaron), se envía "
+                        "el acta de recepción en PDF a estas personas: enviado vs recibido, diferencias y motivos. "
+                        "Lo envía el programa del PC en segundo plano (mismo correo de los reportes de recepción).",
+                        size=12, color=UI["texto_2"]),
+                ft.Row([txt_correo, txt_nombre, ui_boton("Agregar", ft.Icons.PERSON_ADD_ALT_1_ROUNDED, agregar)],
+                       spacing=10, wrap=True),
+                col,
+            ], spacing=10, tight=True, scroll=ft.ScrollMode.AUTO)),
+            actions=[ui_boton("Cerrar", None, cerrar, "texto")],
+            actions_alignment=ft.MainAxisAlignment.END))
+
     def sel_sub_recepcion_ccp(self, idx: int):
         if not self._validar_bodega():
             return

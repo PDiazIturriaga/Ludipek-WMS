@@ -110,8 +110,9 @@ def _enviar(para: list, asunto: str, cuerpo: str, adjunto: bytes, nombre: str):
     msg["From"] = os.getenv("SMTP_FROM", user).strip()
     msg["To"] = ", ".join(para)
     msg.set_content(cuerpo)
-    msg.add_attachment(adjunto, maintype="application",
-                       subtype="vnd.openxmlformats-officedocument.spreadsheetml.sheet", filename=nombre)
+    subtipo = ("pdf" if str(nombre).lower().endswith(".pdf")      # acta de traslado (script 159)
+               else "vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    msg.add_attachment(adjunto, maintype="application", subtype=subtipo, filename=nombre)
     if port == 465:
         with smtplib.SMTP_SSL(host, port, timeout=30) as s:
             s.login(user, pwd)
@@ -198,6 +199,11 @@ def iniciar_envio_automatico():
                 avisos_devoluciones(cliente, equipo)
             except Exception as ex:
                 print(f"[AVISOS DEVOLUCIONES] {ex}")
+            try:   # recepción de traslados cerrada (script 159): acta en PDF, destinatarios TRASLADOS_TEMUCO / _CONCEPCION
+                from servicios.acta_traslado import procesar_avisos as avisos_traslados
+                avisos_traslados(cliente, equipo)
+            except Exception as ex:
+                print(f"[AVISOS TRASLADOS] {ex}")
             time.sleep(_INTERVALO)
 
     _hilo = threading.Thread(target=ciclo, daemon=True, name="reportes_recepcion")

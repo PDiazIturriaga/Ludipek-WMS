@@ -20,6 +20,11 @@ ORIGEN = "Bodega Santiago"
 DESTINO = "Bodega Concepción"
 
 
+def destino_ot(numero) -> str:
+    """Bodega que recibe la OT (script 159): OT-ZCO-… va a Temuco, el resto a Concepción."""
+    return "Bodega Temuco" if str(numero or "").strip().upper().startswith("OT-ZCO-") else DESTINO
+
+
 def _n(v) -> int:
     try:
         return int(float(v or 0))
@@ -125,6 +130,7 @@ def reporte_ot_traslado(datos: dict, ruta: str, emitido: datetime = None) -> str
     emitido = emitido or datetime.now()
     ot, numero = datos["ot"], datos["numero"]
     filas, pallets, skus = datos["filas"], datos["pallets"], datos["skus"]
+    DESTINO = destino_ot(numero)      # local: Concepción o Temuco según la OT
 
     wb = Workbook()
     ws = wb.active
@@ -292,6 +298,7 @@ def generar_pdf_pallets_ot(datos: dict, lpns: list = None) -> bytes:
     from reportlab.lib.units import mm
     from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
+    DESTINO = destino_ot(datos.get("numero"))      # local: Concepción o Temuco según la OT
     verde = colors.HexColor("#0F766E")
     gris = colors.HexColor("#F1F5F9")
     borde = colors.HexColor("#CBD5E1")
@@ -356,7 +363,7 @@ def generar_pdf_pallets_ot(datos: dict, lpns: list = None) -> bytes:
         tot_su = sum(x[3] for x in filas_d)
         tot_un = sum(x[4] for x in filas_d)
         texto_pie = ((f"Armado por: {p['operadores']} · " if p.get("operadores") else "")
-                     + f"Emitido {emitido} · Escanee el QR del LPN al recibir en Concepción.")
+                     + f"Emitido {emitido} · Escanee el QR del LPN al recibir en {DESTINO.replace('Bodega ', '')}.")
 
         cab = Table([["LUDIPEK WMS - CONTENIDO DE PALLET", f"Pallet {p['numero']} de {total_pallets}  ·  {emitido}"]],
                     colWidths=[ancho * 0.62, ancho * 0.38])

@@ -63,13 +63,15 @@ class PanelesLpnCencosud:
         self.tabla_lotes_lpn = self._tabla(["FECHA", "RANGO", "CANT.", "USUARIO", "REIMPRIMIR"])
         self.pestanas_lpn = ui_pestanas(
             [("Bodega Santiago", ft.Icons.WAREHOUSE_ROUNDED), ("Bodega Concepción", ft.Icons.LOCATION_CITY_ROUNDED),
-             ("Perú · Céntrica", ft.Icons.PUBLIC_ROUNDED), ("Perú · Trujillo", ft.Icons.PUBLIC_ROUNDED)],
+             ("Perú · Céntrica", ft.Icons.PUBLIC_ROUNDED), ("Perú · Trujillo", ft.Icons.PUBLIC_ROUNDED),
+             ("Bodega Temuco", ft.Icons.LOCATION_CITY_ROUNDED)],
             self._cambiar_bodega_lpn, idx_lpn,
         )
         return self._tarjeta(ft.Column([
             self._titulo_seccion(ft.Icons.QR_CODE_2_ROUNDED, "GENERAR ETIQUETAS LPN NUEVAS",
                                  "Etiqueta 10 × 20 cm con QR. Cada bodega tiene su propio correlativo "
-                                 "(Santiago LPN-1xxxxx · Concepción LPN-CCP-0001 · Céntrica LPN-9xxxxx · Trujillo LPN-97xxxx) y nunca se repite."),
+                                 "(Santiago LPN-1xxxxx · Concepción LPN-CCP-0001 · Céntrica LPN-9xxxxx · Trujillo LPN-97xxxx · "
+                                 "Temuco LPN-8xxxxx) y nunca se repite."),
             ft.Divider(color=self.BORDER, height=2),
             ft.Row([ft.Text("Bodega:", size=12, color=self.MUTED), self.pestanas_lpn], spacing=10, wrap=True),
             ft.ResponsiveRow([

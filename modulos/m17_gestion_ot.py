@@ -11,7 +11,7 @@ from modulos.m16_avance_ot import AvanceOtPanel, _tabla, _celda, _miles, _n, _er
 #   1. Crear OT: subir el Excel de abastecimiento. Columna "SCL a CCP (Un)" → OT-CCP-…;
 #      columna "SCL a ZCO (Un)" (si viene) → OT-ZCO-… (Temuco). Las dos se pickean en Santiago.
 #      La OT-ZCO viaja en el mismo camión, pasa por Concepción sin entrar a su stock (script 129) y
-#      Temuco recibe fuera del WMS. "Extraer de CCP a ZCO" no se carga: Concepción lo hace a mano.
+#      Temuco la recibe en el WMS (Recepción de traslados, script 159). "Extraer de CCP a ZCO" no se carga: Concepción lo hace a mano.
 #   2. Últimas OT: lista con estado y avance.
 #   3-7. Avance de una OT, cada cosa en su pantalla: avance, pallets LPN, fotos de la fecha, operadores y ritmo,
 #        SKU. La fila de arriba (OT, Sumar Excel) es común.

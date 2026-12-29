@@ -12,6 +12,7 @@ from servicio_ubicaciones_etiquetas import (
     describir_ubicacion_stgo,
 )
 from servicios.etiquetas_ubicaciones_peru import describir_ubicacion_peru, generar_pdfs_ubicaciones_peru
+from servicios.etiquetas_ubicaciones_temuco import describir_ubicacion_temuco, generar_pdfs_ubicaciones_temuco
 from modulos.m6_lpn_cencosud import PanelesLpnCencosud
 
 
@@ -252,15 +253,18 @@ class ImpresionModulo(PanelesLpnCencosud):
 
         self._construir_panel_santiago()
         self._construir_panel_peru()
+        self._construir_panel_temuco()
         bod_act = obtener_bodega_activa(self.page).upper().replace("Ó", "O").replace("É", "E")
         es_ccp = "CONCEPCION" in bod_act
         es_peru = "CENTRICA" in bod_act
-        self.cont_ubicaciones = ft.Container(content=self.panel_peru if es_peru else (self.panel_ccp if es_ccp else self.panel_stgo),
+        es_temuco = "TEMUCO" in bod_act
+        self.cont_ubicaciones = ft.Container(content=self.panel_temuco if es_temuco else (
+                                                 self.panel_peru if es_peru else (self.panel_ccp if es_ccp else self.panel_stgo)),
                                              expand=True)
         self.pestanas_bodega = ui_pestanas(
             [("Bodega Santiago", ft.Icons.WAREHOUSE_ROUNDED), ("Bodega Concepción", ft.Icons.LOCATION_CITY_ROUNDED),
-             ("Perú · Céntrica", ft.Icons.PUBLIC_ROUNDED)],
-            self._cambiar_bodega_ubicaciones, 2 if es_peru else (1 if es_ccp else 0),
+             ("Perú · Céntrica", ft.Icons.PUBLIC_ROUNDED), ("Bodega Temuco", ft.Icons.LOCATION_CITY_ROUNDED)],
+            self._cambiar_bodega_ubicaciones, 3 if es_temuco else (2 if es_peru else (1 if es_ccp else 0)),
         )
         self.sub_ubicaciones = ft.Column(
             [
@@ -892,12 +896,163 @@ class ImpresionModulo(PanelesLpnCencosud):
             self._notificar(f"Error generando etiquetas de ubicaciones: {ex}", "#B91C1C")
 
     def _cambiar_bodega_ubicaciones(self, idx: int):
-        self.cont_ubicaciones.content = self.panel_peru if idx == 2 else (self.panel_ccp if idx == 1 else self.panel_stgo)
+        self.cont_ubicaciones.content = (self.panel_temuco if idx == 3 else self.panel_peru if idx == 2
+                                         else (self.panel_ccp if idx == 1 else self.panel_stgo))
         if idx == 0 and not self.ubic_stgo:
             self._cargar_ubicaciones_stgo()
         if idx == 2 and not self.ubic_peru:
             self._cargar_ubicaciones_peru()
+        if idx == 3 and not self.ubic_temuco:
+            self._cargar_ubicaciones_temuco()
         self.page.update()
+
+    # ------------------------------------------------------------------
+    # Bodega Temuco (script 155): pisos y zona de picking 20 × 10 cm, estantes 10 × 5 cm, carteles A4
+    # ------------------------------------------------------------------
+    def _construir_panel_temuco(self):
+        self.ubic_temuco = []        # [describir_ubicacion_temuco(...)]
+        self.dd_zona_tm = ft.Dropdown(
+            label="Zona", width=320, value="TODAS", dense=True,
+            bgcolor=self.INPUT, color=self.WHITE, border_color=self.BORDER, focused_border_color=self.CYAN,
+            text_style=ft.TextStyle(color=self.WHITE, size=12),
+            options=[self._opcion("TODAS", "TODAS LAS UBICACIONES")], on_select=self._actualizar_seleccion_temuco,
+        )
+        self.txt_codigos_tm = ft.TextField(
+            label="O escriba ubicaciones puntuales (ej. AL-01-03, ZP-02-01, EI-01-04)", width=460, dense=True,
+            bgcolor=self.INPUT, color=self.WHITE, border_color=self.BORDER, focused_border_color=self.CYAN,
+            label_style=ft.TextStyle(color=self.MUTED, size=11), on_change=self._actualizar_seleccion_temuco,
+        )
+        self.chk_carteles_tm = ft.Checkbox(label="Incluir carteles de zona (A4, uno por fila de piso y por estante)",
+                                           value=True, label_style=ft.TextStyle(color=self.WHITE, size=12))
+        self.lbl_sel_tm = ft.Text("Cargando ubicaciones de Temuco…", size=11, color=self.CYAN, weight=ft.FontWeight.BOLD)
+        self.lbl_res_tm = ft.Text("Elija qué imprimir y presione GENERAR ETIQUETAS PDF.", size=11, color=self.MUTED)
+        leyenda = ft.Row([
+            ft.Row([ft.Container(width=12, height=12, border_radius=3, bgcolor=c), ft.Text(t, size=11, color=self.MUTED)],
+                   spacing=5, tight=True)
+            for c, t in [("#C2410C", "Piso (1 pallet)"), ("#047857", "Zona de picking"), ("#0F766E", "Estante"),
+                         ("#B91C1C", "Mermas")]
+        ], spacing=14, wrap=True)
+        self.panel_temuco = self._tarjeta(ft.Column([
+            self._titulo_seccion(
+                ft.Icons.LOCATION_ON_ROUNDED,
+                "ETIQUETAS DE UBICACIONES - BODEGA TEMUCO",
+                "Piso 1: America Litter, Gigwi, Inaba, Mermas, Marketing, Fecha corta y zona de picking ZP. "
+                "Estantes por columna y nivel (EI, ET, EM, EF, EV) y piso 2 (GC, EB). "
+                "Pisos y picking: 20 × 10 cm · estantes: 10 × 5 cm. Todas con código QR.",
+            ),
+            ft.Divider(color=self.BORDER, height=2),
+            ft.Container(
+                padding=12, bgcolor="#202728", border_radius=8, border=ft.Border.all(1, self.BORDER),
+                content=ft.Column([
+                    ft.Text("SELECCIÓN DE ETIQUETAS", size=11, color=self.WHITE, weight=ft.FontWeight.BOLD),
+                    ft.Row([self.dd_zona_tm], wrap=True, spacing=8, run_spacing=8),
+                    self.txt_codigos_tm,
+                    self.chk_carteles_tm,
+                    self.lbl_sel_tm,
+                    leyenda,
+                ], spacing=8),
+            ),
+            ft.Row([
+                boton_primario("GENERAR ETIQUETAS PDF", ft.Icons.PICTURE_AS_PDF_OUTLINED, self._generar_etiquetas_temuco, "#0284C7"),
+                boton_primario("RECARGAR UBICACIONES", ft.Icons.REFRESH_ROUNDED, lambda e: self._cargar_ubicaciones_temuco(), "#475569"),
+            ], wrap=True),
+            ft.Container(
+                padding=10, bgcolor="#172022", border_radius=7, border=ft.Border.all(1, self.BORDER),
+                content=ft.Row([
+                    ft.Icon(ft.Icons.INFO_OUTLINE_ROUNDED, size=18, color=self.CYAN),
+                    ft.Column([ft.Text("RESULTADO", size=10, color=self.MUTED, weight=ft.FontWeight.BOLD), self.lbl_res_tm],
+                              spacing=2, expand=True),
+                ], spacing=8),
+            ),
+        ], spacing=10))
+
+    def _cargar_ubicaciones_temuco(self):
+        try:
+            filas = leer_tabla_paginada(lambda: supabase.table("bodega_ubicaciones")
+                                        .select("*").eq("bodega", "Bodega Temuco"))
+        except Exception as ex:
+            self.lbl_sel_tm.value = f"No se pudieron leer las ubicaciones: {ex}"
+            self.lbl_sel_tm.color = self.RED
+            self.page.update()
+            return
+        codigos = sorted({str(f["codigo_ubicacion"]).strip().upper() for f in filas
+                          if f.get("codigo_ubicacion") and not str(f.get("codigo_ubicacion")).upper().startswith("ZONA")
+                          and not str(f.get("estado") or "").lower().startswith("deshabilit")})
+        self.ubic_temuco = [d for d in (describir_ubicacion_temuco(c) for c in codigos) if d["grupo"] != "OTRAS"]
+        nombres = {}
+        for d in self.ubic_temuco:
+            nombres.setdefault(d["codigo"][:2], d["zona"].split(" · FILA")[0])
+        opciones = [("TODAS", f"TODAS LAS UBICACIONES ({len(self.ubic_temuco)})")]
+        for pre in sorted(nombres):
+            opciones.append((pre, f"{pre} · {nombres[pre]} ({sum(1 for d in self.ubic_temuco if d['codigo'][:2] == pre)})"))
+        self.dd_zona_tm.options = [self._opcion(k, t) for k, t in opciones]
+        if self.dd_zona_tm.value not in [k for k, _ in opciones]:
+            self.dd_zona_tm.value = "TODAS"
+        if not self.ubic_temuco:
+            self.lbl_sel_tm.value = "Temuco todavía no tiene ubicaciones: ejecute el script 155 en Supabase."
+            self.lbl_sel_tm.color = self.AMBER
+            self.page.update()
+            return
+        self._actualizar_seleccion_temuco()
+
+    def _codigos_escritos_temuco(self) -> list:
+        texto = (self.txt_codigos_tm.value or "").upper().replace(";", ",").replace("\n", ",")
+        return [c.strip().replace(" ", "") for c in texto.split(",") if c.strip()]
+
+    def _seleccion_temuco(self) -> list:
+        escritos = self._codigos_escritos_temuco()
+        if escritos:
+            existentes = {d["codigo"]: d for d in self.ubic_temuco}
+            return [existentes[c] for c in dict.fromkeys(escritos) if c in existentes]
+        zona = self.dd_zona_tm.value or "TODAS"
+        return list(self.ubic_temuco) if zona == "TODAS" else [d for d in self.ubic_temuco if d["codigo"][:2] == zona]
+
+    def _actualizar_seleccion_temuco(self, e=None):
+        sel = self._seleccion_temuco()
+        if self._codigos_escritos_temuco():
+            existentes = {d["codigo"] for d in self.ubic_temuco}
+            no_existen = [c for c in self._codigos_escritos_temuco() if c not in existentes]
+            self.lbl_sel_tm.value = (f"Se generarán {len(sel)} etiqueta(s) de las ubicaciones escritas."
+                                     + (f" No existen en la maestra: {', '.join(no_existen[:6])}" if no_existen else ""))
+            self.lbl_sel_tm.color = self.AMBER if no_existen else self.CYAN
+        else:
+            est = sum(1 for d in sel if d["tipo"] == "ESTANTE")
+            self.lbl_sel_tm.value = (f"Se generarán {len(sel)} etiqueta(s): {len(sel) - est} de piso o picking (20 × 10) "
+                                     f"y {est} de estante (10 × 5)." if sel else "No hay ubicaciones para esta selección.")
+            self.lbl_sel_tm.color = self.CYAN if sel else self.AMBER
+        self.page.update()
+
+    async def _generar_etiquetas_temuco(self, e=None):
+        sel = self._seleccion_temuco()
+        if not sel:
+            self._notificar("No hay ubicaciones para la selección indicada.", "#D97706")
+            return
+        try:
+            marca = datetime.now().strftime("%Y%m%d_%H%M%S")
+            nombre = "PUNTUALES" if self._codigos_escritos_temuco() else (self.dd_zona_tm.value or "TODAS")
+            carpeta = Path("reportes_ubicaciones") / f"TEMUCO_{nombre}_{marca}"
+            archivos = generar_pdfs_ubicaciones_temuco([d["codigo"] for d in sel], str(carpeta),
+                                                       carteles=bool(self.chk_carteles_tm.value))
+            if not archivos:
+                raise RuntimeError("El generador no produjo archivos PDF.")
+            ruta_zip = shutil.make_archive(str(carpeta), "zip", root_dir=str(carpeta))
+            destino = await self.file_picker.save_file(
+                dialog_title="Guardar etiquetas de ubicaciones",
+                file_name=Path(ruta_zip).name,
+                file_type=ft.FilePickerFileType.CUSTOM,
+                allowed_extensions=["zip"],
+                src_bytes=Path(ruta_zip).read_bytes(),
+            )
+            detalle = f"Guardado en: {destino}" if destino else "Descarga enviada al navegador. Revise Descargas."
+            self.lbl_res_tm.value = f"Listo: {len(sel)} etiquetas en {len(archivos)} PDF (uno por zona y formato). {detalle}"
+            self.lbl_res_tm.color = self.GREEN
+            self.page.update()
+            self._notificar(f"Se generaron {len(sel)} etiquetas de Bodega Temuco.", "#047857")
+        except Exception as ex:
+            self.lbl_res_tm.value = f"Error: {ex}"
+            self.lbl_res_tm.color = self.RED
+            self.page.update()
+            self._notificar(f"Error generando etiquetas de ubicaciones: {ex}", "#B91C1C")
 
     def sel_sub_imp(self, idx: int):
         vistas = [
@@ -920,4 +1075,6 @@ class ImpresionModulo(PanelesLpnCencosud):
             self._cargar_ubicaciones_stgo()
         if indice == 2 and self.cont_ubicaciones.content is self.panel_peru and not self.ubic_peru:
             self._cargar_ubicaciones_peru()
+        if indice == 2 and self.cont_ubicaciones.content is self.panel_temuco and not self.ubic_temuco:
+            self._cargar_ubicaciones_temuco()
         self.page.update()

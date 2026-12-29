@@ -45,7 +45,7 @@ class MaestraModulo:
             ("PC_GESTION_OT", "Gestión de OT"),
             ("PC_DEVOLUCIONES", "Devoluciones (logística inversa)"),
             ("PC_DESPACHOS", "Despachos de exportación"),
-            ("PC_RECEPCION_CCP", "Recepción Traslados Concepción"),
+            ("PC_RECEPCION_CCP", "Recepción Traslados (Concepción / Temuco)"),
         ]
 
         MODULOS_RF_LISTA = [

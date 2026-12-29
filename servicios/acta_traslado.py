@@ -1,6 +1,6 @@
-"""Acta de recepción de un traslado Santiago -> Concepción (PDF, reportlab).
+"""Acta de recepción de un traslado Santiago -> Concepción (OT-CCP) o Santiago -> Temuco (OT-ZCO, script 159).
 
-Mismo contenido que el acta que genera el celular de Concepción al cerrar la OT: resumen,
+Mismo contenido que el acta que genera el celular de la bodega que recibe al cerrar la OT: resumen,
 enviado vs recibido por pallet y SKU (con lotes y vencimientos), diferencias destacadas,
 motivos y firmas. Recibe el resultado de wms_traslado_ccp_detalle.
 """
@@ -26,6 +26,11 @@ NOMBRE_ESTADO = {
     "RECEPCION_CCP_EN_PROCESO": "EN RECEPCIÓN (PARCIAL)",
     "EN_TRANSITO_CCP": "EN TRÁNSITO",
 }
+
+
+def destino_ot(numero_ot) -> str:
+    """Bodega que recibe la OT, en corto: OT-ZCO-… = Temuco, el resto = Concepción (igual que wms_bodega_destino_ot)."""
+    return "Temuco" if str(numero_ot or "").strip().upper().startswith("OT-ZCO-") else "Concepción"
 
 
 def _n(v) -> int:
@@ -98,9 +103,10 @@ def generar_pdf_acta_traslado(det: dict, usuario: str = "") -> bytes:
     color_estado = AMBAR if con_dif else VERDE
     fechas = sorted(_fecha(p.get("fecha")) for p in pallets if p.get("fecha"))
     receptores = ", ".join(sorted({str(p.get("usuario")) for p in pallets if p.get("usuario")}))
+    destino = destino_ot(det.get("numero_ot"))
 
     cab = Table([[Paragraph("ACTA DE RECEPCIÓN DE TRASLADO", p_tit),
-                  Paragraph(f"Bodega Santiago -> Bodega Concepción<br/>Emitida {datetime.now().strftime('%d-%m-%Y %H:%M')}"
+                  Paragraph(f"Bodega Santiago -> Bodega {destino}<br/>Emitida {datetime.now().strftime('%d-%m-%Y %H:%M')}"
                             + (f" por {usuario}" if usuario else ""), p_sub)]], colWidths=[150 * mm, 120 * mm])
     cab.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("ALIGN", (1, 0), (1, 0), "RIGHT")]))
 
@@ -144,7 +150,7 @@ def generar_pdf_acta_traslado(det: dict, usuario: str = "") -> bytes:
     if motivos:
         historia += [Spacer(1, 4 * mm), Paragraph("<b>Motivos informados</b>", p_mot)]
         historia += [Paragraph(f"- {m}", p_mot) for m in motivos]
-    firmas = Table([["", "", "", "", ""], ["Recibe (Concepción)", "", "Revisa (Supervisor)", "", "Despacha (Santiago)"]],
+    firmas = Table([["", "", "", "", ""], [f"Recibe ({destino})", "", "Revisa (Supervisor)", "", "Despacha (Santiago)"]],
                    colWidths=[70 * mm, 30 * mm, 70 * mm, 30 * mm, 70 * mm], rowHeights=[16 * mm, 6 * mm])
     firmas.setStyle(TableStyle([
         ("LINEBELOW", (0, 0), (0, 0), 0.6, colors.grey), ("LINEBELOW", (2, 0), (2, 0), 0.6, colors.grey),
@@ -162,3 +168,54 @@ def generar_pdf_acta_traslado(det: dict, usuario: str = "") -> bytes:
 
     doc.build(historia, onFirstPage=pie, onLaterPages=pie)
     return buf.getvalue()
+
+
+def cuerpo_correo(det: dict) -> tuple:
+    """Asunto y texto del correo con el acta (resumen en el cuerpo, detalle en el PDF)."""
+    pallets = list(det.get("pallets") or [])
+    ot = str(det.get("numero_ot") or "")
+    destino = destino_ot(ot)
+    estado = str(det.get("estado") or "")
+    p_no = sum(1 for p in pallets if p.get("estado") == "NO_LLEGO")
+    p_dif = sum(1 for p in pallets if p.get("estado") == "RECIBIDO_CON_DIFERENCIAS")
+    env = sum(_n(p.get("unidades_despachadas")) for p in pallets)
+    rec = sum(0 if p.get("estado") == "NO_LLEGO" else _n(p.get("unidades_recibidas")) for p in pallets)
+    con_dif = "DIFERENCIAS" in estado or p_no or p_dif
+    asunto = f"Acta de recepción {ot} en {destino}" + (" · con diferencias" if con_dif else " · conforme")
+    lineas = [
+        f"Bodega {destino} cerró la recepción del traslado {ot} (Santiago -> {destino}).",
+        "",
+        f"Estado: {NOMBRE_ESTADO.get(estado, estado)}",
+        f"Pallets: {len(pallets)} · con diferencias: {p_dif} · no llegaron: {p_no}",
+        f"Unidades enviadas: {env:,} · recibidas: {rec:,} · diferencia: {rec - env:+,}".replace(",", "."),
+    ]
+    motivos = [f"- {p.get('lpn')}: {p.get('observacion')}" for p in pallets if p.get("observacion")]
+    if motivos:
+        lineas += ["", "Motivos informados:"] + motivos
+    lineas += ["", "El detalle por pallet, SKU, lote y vencimiento va en el PDF adjunto.", "", "Ludipek WMS (correo automático)"]
+    return asunto, "\n".join(lineas)
+
+
+def procesar_avisos(cliente, equipo: str, enviar=None, maximo: int = 10) -> int:
+    """Envía por correo el acta de cada OT cuya recepción se cerró (cola wms_traslado_avisos, script 159).
+    Sin el script 159 la función no existe: el error lo registra el ciclo que llama y no se envía nada."""
+    if enviar is None:
+        from servicios.reportes_recepcion import _enviar as enviar
+    enviados = 0
+    for _ in range(maximo):
+        d = cliente.rpc("wms_traslado_aviso_tomar", {"p_equipo": equipo}).execute().data
+        if not d:
+            break
+        para = [c for c in (d.get("destinatarios") or []) if c]
+        try:
+            pdf = generar_pdf_acta_traslado(d, "WMS")
+            asunto, cuerpo = cuerpo_correo(d)
+            nombre = f"Acta_Recepcion_{d.get('numero_ot') or 'OT'}.pdf"
+            enviar(para, asunto, cuerpo, pdf, nombre)
+            cliente.rpc("wms_traslado_aviso_marcar", {"p_orden_id": d["orden_id"], "p_ok": True,
+                                                      "p_enviado_a": ", ".join(para)}).execute()
+            enviados += 1
+        except Exception as ex:
+            cliente.rpc("wms_traslado_aviso_marcar", {"p_orden_id": d["orden_id"], "p_ok": False,
+                                                      "p_error": str(ex)[:400]}).execute()
+    return enviados
