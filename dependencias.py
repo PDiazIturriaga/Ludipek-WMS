@@ -560,7 +560,7 @@ ALERTAS_SOLO_CHILE = {"TRASLADO_DIFERENCIA", "TRASLADO_DEMORADO"}
 # Bodega Temuco (script 159): recibe sus OT-ZCO y solo ve estos módulos en el PC, aunque el usuario sea ADMIN
 # (igual que el celular, que tiene su lista cerrada). Para habilitar otro módulo en Temuco basta con agregarlo aquí.
 MODULOS_PC_TEMUCO = {"PC_DASHBOARD", "PC_RECEPCION_CCP", "PC_ALMACENAMIENTO", "PC_INVENTARIO", "PC_INVENTARIO_GENERAL",
-                     "PC_IMPRESION", "PC_DEVOLUCIONES", "PC_ADMIN_MAESTRA", "PC_DESARROLLADOR"}
+                     "PC_IMPRESION", "PC_DEVOLUCIONES", "PC_ADMIN_MAESTRA", "PC_CLAVES", "PC_DESARROLLADOR"}
 
 
 def es_bodega_temuco_wms(bodega) -> bool:

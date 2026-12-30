@@ -1146,6 +1146,28 @@ def main(page: ft.Page):
                         fila_u = fila_tmp
 
             if fila_u:
+                if fila_u.get("debe_cambiar_clave"):
+                    # Clave temporal (usuario nuevo, genérica o reseteada, script 168): primero crea su clave personal
+                    try:
+                        from modulos import m19_claves
+                    except Exception as ex_cl:
+                        m19_claves = None
+                        print(f"[WARN] Claves de usuarios no disponible: {ex_cl}")
+                    if m19_claves is not None:
+                        bodega_pedida = dd_login_bodega.value
+
+                        def tras_cambio_clave(ok, fila=fila_u, usr=user_val, bod=bodega_pedida):
+                            txt_login_pass.value = ""
+                            if ok:
+                                completar_ingreso(fila, usr, bod)
+                            else:
+                                lbl_login_error.value = "Para entrar debe crear su clave personal."
+                                page.update()
+
+                        intentos_fallidos = 0
+                        m19_claves.dialogo_cambiar_clave(page, str(fila_u.get("usuario") or user_val), pass_val,
+                                                         obligatorio=True, al_terminar=tras_cambio_clave)
+                        return
                 if completar_ingreso(fila_u, user_val, dd_login_bodega.value):
                     intentos_fallidos = 0
             else:
@@ -1163,6 +1185,14 @@ def main(page: ft.Page):
 
     txt_login_user.on_submit = intentar_login
     txt_login_pass.on_submit = intentar_login
+
+    def abrir_olvide_clave():
+        try:
+            from modulos import m19_claves
+            m19_claves.dialogo_olvide_clave(page, txt_login_user.value or "", dd_login_bodega.value)
+        except Exception as ex_ol:
+            lbl_login_error.value = f"Pida a su supervisor que resetee su clave ({ex_ol})."
+            page.update()
 
     pantalla_login = ft.Container(
         expand=True,
@@ -1195,6 +1225,10 @@ def main(page: ft.Page):
                         height=48,
                         on_click=intentar_login,
                         style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=8)),
+                    ),
+                    ft.TextButton(
+                        content=ft.Text("¿Olvidó su clave?", size=12, weight=ft.FontWeight.W_600, color="#507572"),
+                        on_click=lambda e: abrir_olvide_clave(),
                     ),
                 ],
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
@@ -1298,6 +1332,12 @@ def main(page: ft.Page):
         except Exception as _ex_dev:
             devoluciones = None
             print(f"[WARN] Devoluciones no disponible: {_ex_dev}")
+        try:   # Claves de usuarios (script 168): solicitudes "olvidé mi clave" y reseteo con clave temporal
+            from modulos import m19_claves
+            claves = m19_claves.ClavesModulo(page, tarjetas_adaptables, kpis_adaptables)
+        except Exception as _ex_cla:
+            claves = None
+            print(f"[WARN] Claves de usuarios no disponible: {_ex_cla}")
         try:   # cuánto tarda armar los módulos al iniciar sesión (registros de Render)
             _previo, _det = _t_armado, []
             for _nom, _t in _tiempos_mod:
@@ -1589,6 +1629,22 @@ def main(page: ft.Page):
                 )
             )
 
+        # Claves de usuarios (script 168): va después de Devoluciones para no cambiar el número de los otros módulos
+        if claves is not None:
+            vistas_mapa.append(
+                (
+                    "Claves de usuarios",
+                    _ico("KEY_ROUNDED", "LOCK_RESET_ROUNDED", "LOCK_OUTLINE"),
+                    claves.vista,
+                    claves.refrescar,
+                    claves.sel_sub,
+                    [
+                        ("1. Solicitudes y reseteo", _ico("LOCK_RESET_ROUNDED", "KEY_ROUNDED")),
+                        ("2. Historial", _ico("HISTORY_ROUNDED", "LIST_ALT_ROUNDED")),
+                    ],
+                )
+            )
+
         if es_bodega_recibe_traslados and recep_ccp is not None:
             vistas_mapa.append(
                 (
@@ -1668,13 +1724,14 @@ def main(page: ft.Page):
             "Recepción Traslados (Temuco)": "Traslados Temuco",
             "Gestión de OT": "Gestión de OT",
             "Devoluciones": "Devoluciones",
+            "Claves de usuarios": "Claves de usuarios",
         }
         GRUPOS_RAIL = [
             ("Operación", {"PC_RECEPCION", "PC_LLEGADAS", "PC_INVENTARIO_CCP", "PC_RECEPCION_CCP", "PC_ALMACENAMIENTO", "PC_OLAS", "PC_INVENTARIO",
                            "PC_INVENTARIO_GENERAL", "PC_CALIDAD_AQL", "PC_CARGAS", "PC_GESTION_OT", "PC_DESPACHOS",
                            "PC_DEVOLUCIONES"}),
             ("Gestión", {"PC_DASHBOARD", "PC_RUTEO", "PC_IMPRESION"}),
-            ("Administración", {"PC_ADMIN_MAESTRA", "PC_DESARROLLADOR"}),
+            ("Administración", {"PC_ADMIN_MAESTRA", "PC_CLAVES", "PC_DESARROLLADOR"}),
         ]
         COLOR_RAIL = "#1F2729"
 
@@ -1859,6 +1916,8 @@ def main(page: ft.Page):
             codigos_mod.append("PC_GESTION_OT")
         if devoluciones is not None:
             codigos_mod.append("PC_DEVOLUCIONES")
+        if claves is not None:
+            codigos_mod.append("PC_CLAVES")
         if es_bodega_recibe_traslados:
             codigos_mod.append("PC_RECEPCION_CCP")
         if dev is not None:
@@ -1892,6 +1951,9 @@ def main(page: ft.Page):
                 return True       # la agenda de contenedores salió de Recepción: quien veía Recepción la sigue viendo
             if cod_req == "PC_DEVOLUCIONES" and "PC_RECEPCION" in permisos_set:
                 return True       # las devoluciones entran por el andén: quien ve Recepción las ve
+            if cod_req == "PC_CLAVES":
+                # administradores y supervisores / jefes (el servidor limita a los usuarios de su bodega)
+                return any(x in rol_usr for x in ("ADMIN", "SUPERVISOR", "JEFE")) or cod_req in permisos_set
             if cod_req == "PC_GESTION_OT" and ({"PC_OLAS", "PC_CARGAS"} & permisos_set):
                 return True       # crear OT estaba en Olas y el avance en Cargas: quien veía esos módulos la sigue viendo
             return "ADMIN" in rol_usr or not permisos_set or cod_req in permisos_set
@@ -2052,6 +2114,7 @@ def main(page: ft.Page):
             "Toma por zona, WMS y NetSuite",
             *(["Crear OT desde Excel y avance a Concepción"] if gestion_ot is not None else []),
             *(["Logística inversa y nota de crédito"] if devoluciones is not None else []),
+            *(["Olvidé mi clave y reseteo con clave temporal"] if claves is not None else []),
             f"Recepción de traslados en {nombre_destino_sesion}",
         ]
         if dev is not None:

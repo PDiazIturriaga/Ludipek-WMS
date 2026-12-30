@@ -339,7 +339,7 @@ GRUPOS_TORRE = [
     ("Despacho", ["PC_OLAS", "PC_GESTION_OT", "PC_CARGAS", "PC_DESPACHOS", "PC_RUTEO",
                   ("PC_IMPRESION", [3, 4], "Etiquetas de cliente", "Cencosud y Mercado Libre")]),
     ("Indicadores", ["PC_DASHBOARD", "MONITOR"]),
-    ("Administración", ["PC_ADMIN_MAESTRA", "PC_DESARROLLADOR"]),
+    ("Administración", ["PC_ADMIN_MAESTRA", "PC_CLAVES", "PC_DESARROLLADOR"]),
 ]
 
 
