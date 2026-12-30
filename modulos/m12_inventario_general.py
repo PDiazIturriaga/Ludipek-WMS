@@ -124,6 +124,23 @@ def _fh(v) -> str:
 
 
 TIPOS = [("ALTURA", "Altura"), ("PICKING", "Picking"), ("OTRAS", "Otras (arena, mermas, zonas)")]
+
+
+def pasillo_de(ubicacion) -> str:
+    """Mismo criterio que wms_invgen_pasillo (SQL): A-01-02 → A · columnas 05..15 → PLAYON · P1-03 → P1."""
+    import re as _re
+    u = str(ubicacion or "").strip().upper()
+    if _re.fullmatch(r"[A-Z]{1,2}-[0-9]{2}(-[0-9]{2})?", u) or _re.fullmatch(r"P[0-9]-[0-9]{2}", u):
+        return u.split("-")[0]
+    if _re.fullmatch(r"[0-9]{1,2}", u):
+        return "PLAYON"
+    if _re.fullmatch(r"E1-[0-9]{2}-[0-9]{2}", u):
+        return "E1"
+    return u
+
+
+def _bodega_norm(b) -> str:
+    return str(b or "").strip().upper().replace("Ó", "O").replace("Ú", "U").replace("É", "E").replace("Í", "I").replace("Á", "A")
 COLOR_ESTADO = {"OK": "#10B981", "CONFIRMADA": "#F87171", "DIFERENCIA": "#F59E0B", "PENDIENTE": "#94A3B8"}
 
 
@@ -340,11 +357,15 @@ class InventarioGeneralModulo:
         # ---------- encabezado común ----------
         self.dd_evento = dd("Inventario", 340, self._cambiar_evento)
         self.lbl_evento = ft.Text("", size=12, color=UI["texto_2"])
+        self.btn_ocultar_pasos = ui_boton("Ocultar pasos", _ic("UNFOLD_LESS_ROUNDED", "EXPAND_LESS_ROUNDED"),
+                                          lambda e: self._alternar_pasos(), "texto")
+        self.btn_ocultar_pasos.visible = False
         self.encabezado = ui_tarjeta(
             ft.Row([self.dd_evento, self.lbl_evento], spacing=14, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
             titulo="Inventario en curso", icono=_ic("INVENTORY_ROUNDED", "INVENTORY_2_OUTLINED"),
             subtitulo="Bodega detenida · conteo ciego · reconteo por otro usuario ante cualquier diferencia",
             acciones=[
+                self.btn_ocultar_pasos,
                 ui_boton("Actualizar", ft.Icons.SYNC_ROUNDED, lambda e: self.refrescar(), "texto"),
                 ui_boton("Nuevo inventario", ft.Icons.ADD_ROUNDED, self._dialogo_nuevo, "secundario"),
             ])
@@ -408,7 +429,8 @@ class InventarioGeneralModulo:
                             "Vacías", "Ritmo (ubic/h)", "Último conteo"], numericas=(2, 3, 4, 6, 7, 8, 9))
         self.t_pas = tabla(["Pasillo", "Tipo", "Asignado", "Total", "Faltan", "En reconteo", "OK", "Diferencia", "Avance"],
                            numericas=(3, 4, 5, 6, 7))
-        self.t_recont = tabla(["ID conteo", "Ubicación", "Ronda", "Ya contaron", "Asignado a", ""])
+        # Reconteos agrupados por pasillo: se asigna el pasillo completo a una persona (antes, una fila por ubicación)
+        self.t_recont = tabla(["Pasillo", "Ubicaciones en reconteo", "Ronda", "Ya contaron", "Asignado a", ""], numericas=(1,))
         self.t_ult = tabla(["ID conteo", "Hora", "Ubicación", "Tipo", "Ronda", "Usuario", "Sistema UN", "Físico UN", "Dif.",
                             "Hallazgos", "Resultado", ""], numericas=(4, 6, 7, 8, 9))
         self.t_desemp = tabla(["Contador", "Contadas", "Reconteos hechos", "Evaluadas", "Coinciden con el final", "Exactitud",
@@ -458,9 +480,8 @@ class InventarioGeneralModulo:
         # Dentro de cada pantalla, lo secundario va en pestañas: se ve una tabla a la vez.
         # ==================================================================
         # ---------- 1. Preparación: revisión previa + pasos + asignación ----------
-        self.vista_prep = ft.Column([
-            self.card_previo,
-            ui_tarjeta(ft.Column([
+        self._ver_pasos = False          # después de las fotos los pasos se ocultan; «Ver pasos y fotos» los muestra
+        self.card_pasos = ui_tarjeta(ft.Column([
                 self.lbl_pasos,
                 # Las dos fotos a la vista; descargas y anular en «Más» (respetan el mismo habilitado de antes)
                 ft.Row([self.btn_foto_wms, self.btn_foto_ns,
@@ -472,7 +493,13 @@ class InventarioGeneralModulo:
                         ])],
                        spacing=10, wrap=True, run_spacing=8),
             ], spacing=12), titulo="Pasos", icono=_ic("CHECKLIST_ROUNDED", "LIST_ALT_ROUNDED"),
-                subtitulo="Procesar pendientes y detener la bodega → fotografiar WMS y NetSuite → asignar pasillos → contar"),
+                subtitulo="Procesar pendientes y detener la bodega → fotografiar WMS y NetSuite → asignar pasillos → contar")
+        self.btn_ver_pasos = ui_boton("Ver pasos y fotos", _ic("CHECKLIST_ROUNDED", "LIST_ALT_ROUNDED"),
+                                      lambda e: self._alternar_pasos(), "texto")
+        self.barra_inv.content.controls.insert(1, self.btn_ver_pasos)
+        self.vista_prep = ft.Column([
+            self.card_previo,
+            self.card_pasos,
             ui_tarjeta(ft.Column([
                 ft.Row([self.txt_asig_pasillos, self.dd_asig_tipo, self.dd_asig_usuario,
                         ui_boton("Asignar", ft.Icons.PERSON_ADD_ALT_1_ROUNDED, self._asignar_masivo)], spacing=10, wrap=True),
@@ -508,13 +535,6 @@ class InventarioGeneralModulo:
                         ui_boton("Agregar al inventario", ft.Icons.ADD_LOCATION_ALT_OUTLINED, lambda e: self._agregar_ubicacion(), "secundario")],
                        spacing=10, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
                 ui_tabla(self.t_agregadas, 320, encabezado_fijo=True)], spacing=10)),
-            "DES": ("Desempeño", _ic("MILITARY_TECH_ROUNDED", "LEADERBOARD_ROUNDED", "INSIGHTS_ROUNDED"), ft.Column([
-                ft.Row([ui_boton("Calcular desempeño", _ic("INSIGHTS_ROUNDED", "QUERY_STATS_ROUNDED"),
-                                 lambda e: self._pintar_desempeno(), "secundario"), self.lbl_desemp],
-                       spacing=10, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
-                ft.Text("Exactitud: de sus ubicaciones ya cerradas, en cuántas su conteo coincidió con el resultado final.",
-                        size=11, color=UI["texto_2"]),
-                ui_tabla(self.t_desemp, 380, encabezado_fijo=True)], spacing=8)),
         }
         self.fila_det_vivo = ft.Row(spacing=8, wrap=True, run_spacing=8)
         self.panel_det_vivo = ft.Container()
@@ -552,15 +572,21 @@ class InventarioGeneralModulo:
                 ft.Text("Diferencias confirmadas. Clic en una fila para ver cada conteo.", size=11, color=UI["texto_2"]),
                 ui_tabla(self.t_ubic_dif, 460, encabezado_fijo=True)], spacing=8)),
         }
+        self._det_conc["DES"] = ("Desempeño", _ic("MILITARY_TECH_ROUNDED", "LEADERBOARD_ROUNDED", "INSIGHTS_ROUNDED"), ft.Column([
+                ft.Row([ui_boton("Calcular desempeño", _ic("INSIGHTS_ROUNDED", "QUERY_STATS_ROUNDED"),
+                                 lambda e: self._pintar_desempeno(), "secundario"), self.lbl_desemp],
+                       spacing=10, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                ft.Text("Exactitud: de sus ubicaciones ya cerradas, en cuántas su conteo coincidió con el resultado final.",
+                        size=11, color=UI["texto_2"]),
+                ui_tabla(self.t_desemp, 380, encabezado_fijo=True)], spacing=8))
         self.fila_det_conc = ft.Row(spacing=8, wrap=True, run_spacing=8)
         self.panel_det_conc = ft.Container()
+        # Cierre: solo lo que el usuario necesita (avance, siguiente paso y acciones).
+        # Los indicadores y tablas de diferencias quedan en «Ver análisis completo» (pantalla aparte).
+        self.lbl_cierre_estado = ft.Text("", size=13, weight=ft.FontWeight.W_600, color=UI["texto"])
+        self.barra_cierre = ft.ProgressBar(value=0, color=UI["acento"], bgcolor=UI["card_alt"], height=8, border_radius=4)
+        self.lbl_cierre_siguiente = ft.Text("", size=12, color=UI["texto_2"])
         self.vista_conc = ft.Column([
-            ft.ResponsiveRow([
-                ui_kpi(self.k_exact_ubic, "Exactitud de ubicaciones (IRA)", _ic("GPS_FIXED_ROUNDED", "MY_LOCATION_ROUNDED"), UI["acento"], self.d_exact_ubic),
-                ui_kpi(self.k_exact_wms, "Exactitud SKU-lote WMS", _ic("WAREHOUSE_OUTLINED", "WAREHOUSE_ROUNDED"), UI["acento"], self.d_exact_wms),
-                ui_kpi(self.k_exact_ns, "Exactitud SKU-lote NetSuite", _ic("CLOUD_ROUNDED", "CLOUD_OUTLINED"), UI["acento"], self.d_exact_ns),
-                ui_kpi(self.k_valor, "Diferencia NetSuite valorizada", _ic("ATTACH_MONEY_ROUNDED", "PAID_OUTLINED"), UI["alerta"], self.d_valor),
-            ], spacing=12, run_spacing=12),
             ui_tarjeta(ft.Column([
                 # Las dos acciones del cierre a la vista; los 5 informes en un solo menú
                 ft.Row([self.btn_ajustar, self.btn_cerrar,
@@ -572,15 +598,32 @@ class InventarioGeneralModulo:
                             ("Acta de cierre (PDF)", _ic("PICTURE_AS_PDF_ROUNDED", "PICTURE_AS_PDF_OUTLINED"), self._acta_pdf),
                             None,
                             ("Ajuste NetSuite (CSV)", _ic("UPLOAD_FILE_ROUNDED", "FILE_UPLOAD_ROUNDED"), self._csv_netsuite),
-                        ], tooltip="Diferencias, Excel completo, físico vs NetSuite, acta PDF y CSV de ajuste")],
+                        ], tooltip="Diferencias, Excel completo, físico vs NetSuite, acta PDF y CSV de ajuste"),
+                        ui_boton("Ver análisis completo", _ic("INSIGHTS_ROUNDED", "QUERY_STATS_ROUNDED"),
+                                 lambda e: self._ver_analisis(True), "secundario",
+                                 tooltip="Exactitud, diferencias por SKU, lote y ubicación, y desempeño de los contadores")],
                        spacing=10, wrap=True, run_spacing=8),
+                self.lbl_cierre_estado,
+                self.barra_cierre,
+                self.lbl_cierre_siguiente,
             ], spacing=10), titulo="Cierre", icono=_ic("TASK_ALT_ROUNDED", "DONE_ALL_ROUNDED"),
                 subtitulo="Ubicaciones cerradas → aplicar ajustes al WMS → cargar el CSV en NetSuite → cerrar"),
+        ], spacing=12)
+        self.vista_analisis = ft.Column([
+            ft.Row([ui_boton("Volver al cierre", ft.Icons.ARROW_BACK_ROUNDED, lambda e: self._ver_analisis(False), "secundario"),
+                    ft.Text("Análisis completo del inventario", size=15, weight=ft.FontWeight.W_700, color=UI["texto"])],
+                   spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            ft.ResponsiveRow([
+                ui_kpi(self.k_exact_ubic, "Exactitud de ubicaciones (IRA)", _ic("GPS_FIXED_ROUNDED", "MY_LOCATION_ROUNDED"), UI["acento"], self.d_exact_ubic),
+                ui_kpi(self.k_exact_wms, "Exactitud SKU-lote WMS", _ic("WAREHOUSE_OUTLINED", "WAREHOUSE_ROUNDED"), UI["acento"], self.d_exact_wms),
+                ui_kpi(self.k_exact_ns, "Exactitud SKU-lote NetSuite", _ic("CLOUD_ROUNDED", "CLOUD_OUTLINED"), UI["acento"], self.d_exact_ns),
+                ui_kpi(self.k_valor, "Diferencia NetSuite valorizada", _ic("ATTACH_MONEY_ROUNDED", "PAID_OUTLINED"), UI["alerta"], self.d_valor),
+            ], spacing=12, run_spacing=12),
             ui_tarjeta(ft.Column([self.fila_det_conc,
                                   ft.Row([self.dd_filtro_conc, self.txt_buscar_conc,
                                           ft.Text("Físico vs WMS vs NetSuite", size=11, color=UI["texto_2"])],
                                          spacing=12, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
-                                  self.panel_det_conc], spacing=12), titulo="Diferencias",
+                                  self.panel_det_conc], spacing=12), titulo="Diferencias y desempeño",
                        icono=_ic("COMPARE_ARROWS_ROUNDED", "COMPARE_ROUNDED")),
         ], spacing=12)
         self._ver_det_conc("CANT", actualizar=False)
@@ -681,6 +724,46 @@ class InventarioGeneralModulo:
     def _ev_id(self):
         return (self.evento or {}).get("id")
 
+    def _cargar_usuarios(self):
+        """Solo los usuarios de la bodega del inventario: en Santiago no aparecen los de Perú y al revés.
+        Los de bodega «Ambas/Todas» aparecen en todas. Sin bodega = Bodega Santiago (como en el login)."""
+        bod = _bodega_norm((self.evento or {}).get("bodega") or self._bodega())
+        try:
+            todos = [u for u in self._todo("wms_usuarios", "usuario,nombre_completo,rol,activo,bodega") if u.get("activo") is not False]
+        except Exception:
+            try:
+                todos = [u for u in self._todo("wms_usuarios", "usuario,nombre_completo,rol,activo") if u.get("activo") is not False]
+            except Exception:
+                todos = []
+
+        def de_la_bodega(u):
+            b = _bodega_norm(u.get("bodega") or "Bodega Santiago")
+            return b == bod or "AMBAS" in b or "TODAS" in b
+        self.usuarios = [u for u in todos if de_la_bodega(u)] if any("bodega" in u for u in todos) else todos
+        return self.usuarios
+
+    def _ajustar_encabezado(self):
+        """Preparación: con las dos fotos hechas, se ocultan el selector grande y los pasos; arriba queda una línea con el
+        número de inventario y abajo solo la asignación por pasillo. «Ver pasos y fotos» los vuelve a mostrar."""
+        ev = self.evento or {}
+        listo = bool(ev.get("foto_wms_en")) and bool(ev.get("foto_ns_en"))
+        prep = self._sub == 0
+        self.encabezado.visible = prep and (not listo or self._ver_pasos)
+        self.barra_inv.visible = (not prep) or (listo and not self._ver_pasos)
+        self.card_pasos.visible = (not listo) or self._ver_pasos
+        self.btn_ver_pasos.visible = prep and listo
+        self.btn_ocultar_pasos.visible = prep and listo and self._ver_pasos
+
+    def _alternar_pasos(self):
+        self._ver_pasos = not self._ver_pasos
+        self._ajustar_encabezado()
+        self._update()
+
+    def _ver_analisis(self, ver: bool):
+        """Cierre ↔ análisis completo (indicadores, diferencias y desempeño) en la misma pestaña."""
+        self.contenedor.content = self.vista_analisis if ver else self.vista_conc
+        self._update()
+
     # ==================================================================
     # navegación
     # ==================================================================
@@ -694,8 +777,6 @@ class InventarioGeneralModulo:
     def sel_sub(self, idx: int):
         self._sub = idx if 0 <= idx < len(self.GRUPO_SUB) else 0
         self.contenedor.content = [self.vista_prep, self.vista_vivo, self.vista_conc][self._sub]
-        self.encabezado.visible = self._sub == 0
-        self.barra_inv.visible = self._sub != 0
         self.refrescar()
         self._set_vivo(self._grupo == 1 and bool(self.sw_vivo.value))
 
@@ -723,6 +804,7 @@ class InventarioGeneralModulo:
             self._cargar_tablero()
         else:
             self._cargar_conciliacion()
+        self._ajustar_encabezado()
         self._update()
 
     def _set_vivo(self, activo: bool):
@@ -844,11 +926,7 @@ class InventarioGeneralModulo:
                 hay_conteos = any(u.get("contadas") for u in self.tablero.get("usuarios") or [])
             except Exception as ex:
                 self._notificar(f"No se pudo leer el avance: {_error(ex)}", "#B91C1C")
-        try:
-            self.usuarios = [u for u in self._todo("wms_usuarios", "usuario,nombre_completo,rol,activo")
-                             if u.get("activo") is not False]
-        except Exception:
-            self.usuarios = []
+        self._cargar_usuarios()
         self.dd_asig_usuario.options = [ft.DropdownOption(key="", text="— Quitar asignación —")] + [
             ft.DropdownOption(key=str(u["usuario"]).upper(), text=f"{u['usuario']} · {u.get('nombre_completo') or ''}")
             for u in sorted(self.usuarios, key=lambda x: str(x.get("usuario") or ""))]
@@ -885,7 +963,11 @@ class InventarioGeneralModulo:
         self.t_asig.rows = []
         for p in self.tablero.get("pasillos") or []:
             pas, tipo = p.get("pasillo"), p.get("tipo")
-            dd = ft.Dropdown(dense=True, width=230, value=str(p.get("asignado") or ""), options=self.dd_asig_usuario.options,
+            asig = str(p.get("asignado") or "").upper()
+            ops = self.dd_asig_usuario.options
+            if asig and not any(o.key == asig for o in ops):
+                ops = ops + [ft.DropdownOption(key=asig, text=f"{asig} · otra bodega")]   # asignado antes del filtro por bodega
+            dd = ft.Dropdown(dense=True, width=230, value=asig, options=ops,
                              bgcolor=UI["input"], border_color=UI["borde"], text_style=ft.TextStyle(size=12, color=UI["texto"]),
                              disabled=not abierto)
 
@@ -1345,44 +1427,7 @@ class InventarioGeneralModulo:
                 (_n(p.get("diferencia")), UI["peligro"] if p.get("diferencia") else UI["texto"]),
                 (_pct(cer / tot if tot else None), UI["acento"])]]))
 
-        opciones_usr = None
-        self.t_recont.rows = []
-        for r in tb.get("reconteos") or []:
-            if opciones_usr is None:
-                try:
-                    if not self.usuarios:
-                        self.usuarios = [u for u in self._todo("wms_usuarios", "usuario,nombre_completo,rol,activo")
-                                         if u.get("activo") is not False]
-                except Exception:
-                    pass
-                opciones_usr = [ft.DropdownOption(key=str(u["usuario"]).upper(), text=str(u["usuario"]))
-                                for u in sorted(self.usuarios, key=lambda x: str(x.get("usuario") or ""))]
-            dd = ft.Dropdown(dense=True, width=170, value=r.get("asignado_a") or None, options=opciones_usr,
-                             bgcolor=UI["input"], border_color=UI["borde"], text_style=ft.TextStyle(size=12, color=UI["texto"]))
-
-            def cambio(e, tid=r["id"], dd=dd):
-                try:
-                    self._rpc("wms_invgen_asignar_tarea", {"p_tarea": tid, "p_asignado": dd.value, "p_usuario": self._usuario()})
-                    self._notificar(f"Reconteo asignado a {dd.value}.", "#047857")
-                except Exception as ex:
-                    self._notificar(f"No se pudo asignar: {_error(ex)}", "#B91C1C")
-                self._cargar_tablero()
-                self._update()
-            dd.on_change = cambio
-            dd.on_select = cambio
-            self.t_recont.rows.append(ft.DataRow(cells=[
-                ft.DataCell(ft.Text(r.get("conteo"), size=12, color=UI["texto"])),
-                ft.DataCell(ft.Text(r.get("ubicacion"), size=12, weight=ft.FontWeight.W_600, color=UI["texto"])),
-                ft.DataCell(ft.Text(str(r.get("ronda")), size=12, color=UI["alerta"])),
-                ft.DataCell(ft.Text(r.get("contaron") or "", size=12, color=UI["texto_2"])),
-                ft.DataCell(dd),
-                ft.DataCell(ft.IconButton(ft.Icons.VISIBILITY_OUTLINED, icon_size=18, tooltip="Ver detalle",
-                                          on_click=lambda e, u=r.get("ubicacion"): self._detalle_ubicacion(u))),
-            ]))
-
-        if not self.t_recont.rows:
-            self.t_recont.rows = [ft.DataRow(cells=[ft.DataCell(ft.Text("Sin reconteos pendientes." if i == 0 else "", size=12,
-                                                                        color=UI["texto_2"])) for i in range(6)])]
+        self._pintar_reconteos(tb.get("reconteos") or [])
 
         self._pintar_agregadas()
 
@@ -1406,18 +1451,115 @@ class InventarioGeneralModulo:
                                   on_click=lambda e, u=c.get("ubicacion"): self._dialogo_reconteo(u))
                     if est in ("OK", "CONFIRMADA") and (self.evento or {}).get("estado") == "CONTEO" else ft.Text(""))]))
 
+    # ------------------------------------------------------------------ reconteos por pasillo
+    def _pintar_reconteos(self, reconteos):
+        """Una fila por pasillo con sus ubicaciones en reconteo; el pasillo completo se asigna a una persona
+        (sus reconteos se suman en «Por contador»). El detalle por ubicación queda en el ojo de cada fila."""
+        if not self.usuarios:
+            self._cargar_usuarios()
+        grupos = {}
+        for r in reconteos:
+            grupos.setdefault(pasillo_de(r.get("ubicacion")), []).append(r)
+        self._reconteos_por_pasillo = grupos
+        base = [ft.DropdownOption(key=str(u["usuario"]).upper(), text=str(u["usuario"]))
+                for u in sorted(self.usuarios, key=lambda x: str(x.get("usuario") or ""))]
+        self.t_recont.rows = []
+        for pas in sorted(grupos):
+            filas = grupos[pas]
+            asignados = {str(r.get("asignado_a") or "").upper() for r in filas}
+            valor = next(iter(asignados)) if len(asignados) == 1 and "" not in asignados else None
+            opciones = list(base)
+            if valor and not any(o.key == valor for o in opciones):
+                opciones.append(ft.DropdownOption(key=valor, text=valor))   # asignado de otra bodega (antes del filtro)
+            contaron = sorted({c.strip() for r in filas for c in str(r.get("contaron") or "").split(",") if c.strip()})
+            sin = sum(1 for r in filas if not r.get("asignado_a"))
+            dd = ft.Dropdown(dense=True, width=190, value=valor, options=opciones,
+                             hint_text="Varios" if len(asignados - {""}) > 1 else "Sin asignar",
+                             bgcolor=UI["input"], border_color=UI["borde"], text_style=ft.TextStyle(size=12, color=UI["texto"]))
+
+            def cambio(e, pas=pas, dd=dd):
+                self._asignar_reconteos_pasillo(pas, dd.value)
+            dd.on_change = cambio
+            dd.on_select = cambio
+            self.t_recont.rows.append(ft.DataRow(cells=[
+                ft.DataCell(ft.Text(pas, size=12, weight=ft.FontWeight.W_700, color=UI["texto"])),
+                ft.DataCell(ft.Text(_n(len(filas)) + (f" · {sin} sin asignar" if sin and sin < len(filas) else ""), size=12,
+                                    color=UI["alerta"] if sin else UI["texto"])),
+                ft.DataCell(ft.Text(str(max(int(r.get("ronda") or 2) for r in filas)), size=12, color=UI["alerta"])),
+                ft.DataCell(ft.Text(", ".join(contaron)[:60], size=12, color=UI["texto_2"])),
+                ft.DataCell(dd),
+                ft.DataCell(ft.IconButton(ft.Icons.VISIBILITY_OUTLINED, icon_size=18, tooltip=f"Ver las ubicaciones del pasillo {pas}",
+                                          on_click=lambda e, pas=pas: self._dialogo_reconteos_pasillo(pas))),
+            ]))
+        if not self.t_recont.rows:
+            self.t_recont.rows = [ft.DataRow(cells=[ft.DataCell(ft.Text("Sin reconteos pendientes." if i == 0 else "", size=12,
+                                                                        color=UI["texto_2"])) for i in range(6)])]
+
+    def _asignar_reconteos_pasillo(self, pasillo, usuario):
+        filas = (getattr(self, "_reconteos_por_pasillo", {}) or {}).get(pasillo) or []
+        ok, no = 0, []
+        for r in filas:
+            try:
+                self._rpc("wms_invgen_asignar_tarea", {"p_tarea": r["id"], "p_asignado": usuario, "p_usuario": self._usuario()})
+                ok += 1
+            except Exception as ex:
+                no.append(f"{r.get('ubicacion')} ({_error(ex)})" if "distinto" not in _error(ex) else str(r.get("ubicacion")))
+        if no:
+            self._notificar(f"Pasillo {pasillo}: {ok} reconteo(s) a {usuario}. No se asignaron {len(no)} porque {usuario} ya las contó "
+                            f"(el reconteo lo hace otra persona): {', '.join(no[:6])}{' …' if len(no) > 6 else ''}. "
+                            "Asígnelas con el ojo de la fila.", "#D97706")
+        else:
+            self._notificar(f"Pasillo {pasillo}: {ok} reconteo(s) asignados a {usuario}.", "#047857")
+        self._cargar_tablero()
+        self._update()
+
+    def _dialogo_reconteos_pasillo(self, pasillo):
+        filas = (getattr(self, "_reconteos_por_pasillo", {}) or {}).get(pasillo) or []
+        opciones = [ft.DropdownOption(key=str(u["usuario"]).upper(), text=str(u["usuario"]))
+                    for u in sorted(self.usuarios, key=lambda x: str(x.get("usuario") or ""))]
+        t = self._tabla(["ID conteo", "Ubicación", "Ronda", "Ya contaron", "Asignado a", ""])
+
+        def asignar_una(tid, valor):
+            try:
+                self._rpc("wms_invgen_asignar_tarea", {"p_tarea": tid, "p_asignado": valor, "p_usuario": self._usuario()})
+                self._notificar(f"Reconteo asignado a {valor}.", "#047857")
+            except Exception as ex:
+                self._notificar(f"No se pudo asignar: {_error(ex)}", "#B91C1C")
+            self._cargar_tablero()
+            self._update()
+
+        for r in sorted(filas, key=lambda x: str(x.get("ubicacion") or "")):
+            val = str(r.get("asignado_a") or "").upper() or None
+            ops = list(opciones) + ([ft.DropdownOption(key=val, text=val)] if val and not any(o.key == val for o in opciones) else [])
+            dd = ft.Dropdown(dense=True, width=170, value=val, options=ops, bgcolor=UI["input"], border_color=UI["borde"],
+                             text_style=ft.TextStyle(size=12, color=UI["texto"]))
+            dd.on_change = dd.on_select = (lambda e, tid=r["id"], dd=dd: asignar_una(tid, dd.value))
+            t.rows.append(ft.DataRow(cells=[
+                ft.DataCell(ft.Text(r.get("conteo") or "", size=12, color=UI["texto"])),
+                ft.DataCell(ft.Text(r.get("ubicacion") or "", size=12, weight=ft.FontWeight.W_600, color=UI["texto"])),
+                ft.DataCell(ft.Text(str(r.get("ronda")), size=12, color=UI["alerta"])),
+                ft.DataCell(ft.Text(r.get("contaron") or "", size=12, color=UI["texto_2"])),
+                ft.DataCell(dd),
+                ft.DataCell(ft.IconButton(ft.Icons.VISIBILITY_OUTLINED, icon_size=18, tooltip="Ver sistema vs conteos",
+                                          on_click=lambda e, u=r.get("ubicacion"): (self._cerrar_dialogo(), self._detalle_ubicacion(u)))),
+            ]))
+        self.page.show_dialog(ft.AlertDialog(
+            bgcolor=UI["card"], modal=True,
+            title=ft.Text(f"Reconteos del pasillo {pasillo} · {len(filas)} ubicaciones", color=UI["texto"]),
+            content=ft.Container(width=820, height=460, content=ft.Column([
+                ft.Text("Puede asignar una ubicación a otra persona (debe ser distinta de quien ya la contó).", size=12, color=UI["texto_2"]),
+                ft.Row([t], scroll=ft.ScrollMode.AUTO)], spacing=8, scroll=ft.ScrollMode.AUTO)),
+            actions=[ui_boton("Cerrar", None, self._cerrar_dialogo, "texto")], actions_alignment=ft.MainAxisAlignment.END))
+
     # ------------------------------------------------------------------ ubicaciones agregadas (script 103)
     def _pintar_agregadas(self):
         if not self.usuarios:
-            try:
-                self.usuarios = [u for u in self._todo("wms_usuarios", "usuario,nombre_completo,rol,activo") if u.get("activo") is not False]
-            except Exception:
-                pass
-        if not self.dd_nueva_usr.options:
-            self.dd_nueva_usr.options = [ft.DropdownOption(key="", text="Sin asignar")] + [
-                ft.DropdownOption(key=str(u["usuario"]).upper(), text=str(u["usuario"]))
-                for u in sorted(self.usuarios, key=lambda x: str(x.get("usuario") or ""))]
-            self.dd_nueva_usr.value = ""
+            self._cargar_usuarios()
+        valor_nueva = self.dd_nueva_usr.value or ""
+        self.dd_nueva_usr.options = [ft.DropdownOption(key="", text="Sin asignar")] + [
+            ft.DropdownOption(key=str(u["usuario"]).upper(), text=str(u["usuario"]))
+            for u in sorted(self.usuarios, key=lambda x: str(x.get("usuario") or ""))]
+        self.dd_nueva_usr.value = valor_nueva if any(o.key == valor_nueva for o in self.dd_nueva_usr.options) else ""
         filas = []
         if self._ev_id:
             try:
@@ -1519,12 +1661,8 @@ class InventarioGeneralModulo:
         if (self.evento or {}).get("estado") != "CONTEO":
             self._notificar("El inventario no está en conteo.", "#D97706")
             return
-        try:
-            if not self.usuarios:
-                self.usuarios = [u for u in self._todo("wms_usuarios", "usuario,nombre_completo,rol,activo")
-                                 if u.get("activo") is not False]
-        except Exception:
-            pass
+        if not self.usuarios:
+            self._cargar_usuarios()
         dd_usr = ft.Dropdown(label="Asignar a (otro usuario)", dense=True, width=300, value=None,
                              options=[ft.DropdownOption(key="", text="Sin asignar (elegir después)")] +
                                      [ft.DropdownOption(key=str(u["usuario"]).upper(),
@@ -1575,8 +1713,7 @@ class InventarioGeneralModulo:
             ubics = [u for u in self._todo("wms_invgen_ubicaciones", "ubicacion,tipo,pasillo,estado", evento_id=self._ev_id)
                      if u.get("estado") in ("OK", "DIFERENCIA")]
             if not self.usuarios:
-                self.usuarios = [u for u in self._todo("wms_usuarios", "usuario,nombre_completo,rol,activo")
-                                 if u.get("activo") is not False]
+                self._cargar_usuarios()
         except Exception as ex:
             self._notificar(f"No se pudo leer las ubicaciones: {_error(ex)}", "#B91C1C")
             return
@@ -1824,6 +1961,22 @@ class InventarioGeneralModulo:
                               if ks.get("valor_ns_abs") is not None else "Sin costo de NetSuite")
         self.btn_ajustar.disabled = ev.get("estado") != "CONTEO"
         self.btn_cerrar.disabled = ev.get("estado") != "AJUSTADO"
+        tot, cer = int(k.get("ubicaciones") or 0), int(k.get("cerradas") or 0)
+        n_dif = len(c.get("ubicaciones_dif") or [])
+        self.lbl_cierre_estado.value = (f"{_n(cer)} de {_n(tot)} ubicaciones cerradas · {_n(max(tot - cer, 0))} por cerrar · "
+                                        f"{_n(n_dif)} con diferencia confirmada") if tot else "Aún no hay ubicaciones para cerrar."
+        self.barra_cierre.value = cer / tot if tot else 0
+        if ev.get("estado") == "CONTEO" and tot and cer < tot:   # el servidor igual lo exige: así no se intenta antes de tiempo
+            self.btn_ajustar.disabled = True
+            self.btn_ajustar.tooltip = f"Faltan {_n(tot - cer)} ubicaciones por cerrar"
+        else:
+            self.btn_ajustar.tooltip = None
+        est = ev.get("estado")
+        self.lbl_cierre_siguiente.value = (
+            "Inventario cerrado: solo consulta." if est == "CERRADO" else
+            "Siguiente paso: cargue el CSV de ajuste en NetSuite (Informes) y luego «Cerrar inventario»." if est == "AJUSTADO" else
+            "Siguiente paso: «Aplicar ajustes al WMS»." if tot and cer >= tot else
+            "Faltan ubicaciones por cerrar (conteos o reconteos en Conteo en vivo). El detalle está en «Ver análisis completo».")
 
         con_ns = bool(ev.get("foto_ns_en"))
         skus = self._por_sku(c.get("filas") or [], con_ns)
