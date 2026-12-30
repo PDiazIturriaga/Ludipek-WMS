@@ -159,7 +159,29 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 if not SUPABASE_URL or not SUPABASE_KEY:
     raise RuntimeError("Faltan SUPABASE_URL o SUPABASE_KEY en las variables de entorno (.env o Render).")
 
-_cliente_base: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
+
+
+def _forzar_http1(cliente):
+    """El PC consulta Supabase desde varios hilos a la vez (consola, alertas, módulos en vivo). La librería usa HTTP/2,
+    que comparte UNA conexión entre todos, y con hilos simultáneos falla con «[Errno 11] Resource temporarily
+    unavailable» (consola y alertas del inicio sin cargar). Con HTTP/1.1 cada hilo toma su propia conexión de un grupo."""
+    try:
+        import httpx
+        pg = cliente.postgrest
+        viejo = pg.session
+        pg.session = httpx.Client(base_url=viejo.base_url, headers=viejo.headers, timeout=viejo.timeout,
+                                  follow_redirects=True, http2=False,
+                                  limits=httpx.Limits(max_connections=40, max_keepalive_connections=20))
+        try:
+            viejo.close()
+        except Exception:
+            pass
+    except Exception as ex:
+        print(f"[WARN] Supabase sigue en HTTP/2 (no se pudo cambiar a HTTP/1.1): {ex}")
+    return cliente
+
+
+_cliente_base: Client = _forzar_http1(create_client(SUPABASE_URL, SUPABASE_KEY))
 _clientes_sesion = {}      # id(page) -> (referencia débil a la pantalla, cliente con la sesión de ese usuario)
 
 
