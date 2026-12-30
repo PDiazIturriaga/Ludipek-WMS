@@ -226,6 +226,11 @@ const resumenPallets = items => {
 };
 const palletsItem = i => { const pu = (PU[String(i.sku).toUpperCase()] || {}).pu;
   return pu > 0 ? `≈ ${Math.max(1, Math.ceil((i.un || 0) / pu))} (${pu.toLocaleString('es-CL')} UN por pallet)` : 'sin dato de UN por pallet'; };
+{ // aviso en el título: SKU sin LPN a los que les falta "unidades por pallet" (se dibujan como un solo pallet)
+  const sinLpn = [...new Set(D.stock.filter(i => !i.lpn).map(i => String(i.sku).toUpperCase()))], faltan = sinLpn.filter(k => !((PU[k] || {}).pu > 0));
+  if (sinLpn.length) $('#gen').textContent += faltan.length
+    ? ` · ${faltan.length} de ${sinLpn.length} SKU sin LPN sin "cajas por pallet" (se ven como 1 pallet)` : ' · pallets sin LPN estimados por SKU';
+}
 // Racks A-D (script 149; antes B-E)
 Object.entries(RACK).forEach(([l, r]) => {
   const L = r.cols * r.w, alto = r.nivs * NIVEL_H + .25, x0 = r.x, z0 = r.z, z1 = r.z + r.prof;
