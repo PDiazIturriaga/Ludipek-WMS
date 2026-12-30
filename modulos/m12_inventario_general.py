@@ -372,7 +372,8 @@ class InventarioGeneralModulo:
                                     lambda e: self._excel_foto("WMS"), "texto")
         self.btn_xls_ns = ui_boton("Descargar foto NetSuite (Excel)", ft.Icons.DOWNLOAD_ROUNDED,
                                    lambda e: self._excel_foto("NS"), "texto")
-        self.t_asig = tabla(["Pasillo", "Tipo", "Ubicaciones", "Pendientes", "Asignado a", ""], numericas=(2, 3))
+        self.t_asig = tabla(["Pasillo", "Tipo", "Ubicaciones", "Pendientes", "Asignado a", "Equipo", ""], numericas=(2, 3))
+        self.equipos = {}          # (pasillo, tipo) -> [usuarios] (script 163: varias personas en un pasillo)
         self.dd_asig_usuario = dd("Asignar a", 240)
         self.dd_asig_tipo = dd("Tipo", 200)
         self.dd_asig_tipo.options = [ft.DropdownOption(key="TODOS", text="Altura + Picking + Otras")] + \
@@ -477,7 +478,7 @@ class InventarioGeneralModulo:
                         ui_boton("Asignar", ft.Icons.PERSON_ADD_ALT_1_ROUNDED, self._asignar_masivo)], spacing=10, wrap=True),
                 ui_tabla(self.t_asig, 380, encabezado_fijo=True),
             ], spacing=12), titulo="Asignación por pasillo", icono=_ic("ASSIGNMENT_IND_ROUNDED", "PERSON_ROUNDED"),
-                subtitulo="Cada pasillo y tipo lo cuenta un solo usuario. Se puede reasignar durante el conteo."),
+                subtitulo="Un asignado por pasillo y tipo; con «Equipo» lo cuentan varias personas (quien abre una ubicación la toma). Se puede reasignar durante el conteo."),
         ], spacing=12)
 
         # ---------- 2. Conteo en vivo: indicadores + reconteos (lo que pide acción) + una tabla a la vez ----------
@@ -874,6 +875,13 @@ class InventarioGeneralModulo:
         self.btn_xls_ns.disabled = not ev.get("foto_ns_en")
         self.btn_xls_ns.tooltip = None if ev.get("foto_ns_en") else "Primero fotografíe NetSuite"
 
+        self.equipos = {}
+        if self._ev_id:
+            try:   # script 163; sin él la columna Equipo queda vacía y el resto funciona igual
+                for q in self._rpc("wms_invgen_equipo_lista", {"p_evento": self._ev_id}) or []:
+                    self.equipos[(q.get("pasillo"), q.get("tipo"))] = list(q.get("usuarios") or [])
+            except Exception:
+                self.equipos = None
         self.t_asig.rows = []
         for p in self.tablero.get("pasillos") or []:
             pas, tipo = p.get("pasillo"), p.get("tipo")
@@ -891,13 +899,84 @@ class InventarioGeneralModulo:
                 ft.DataCell(ft.Text(_n(p.get("total")), size=12, color=UI["texto"])),
                 ft.DataCell(ft.Text(_n(p.get("pendientes")), size=12, color=UI["texto"])),
                 ft.DataCell(dd),
+                ft.DataCell(self._celda_equipo(pas, tipo, abierto)),
                 ft.DataCell(ft.Icon(ft.Icons.CHECK_ROUNDED if p.get("asignado") else ft.Icons.WARNING_AMBER_ROUNDED, size=16,
                                     color=UI["exito"] if p.get("asignado") else UI["alerta"])),
             ]))
         if not self.t_asig.rows:
             self.t_asig.rows = [ft.DataRow(cells=[ft.DataCell(ft.Text(
                 "Primero «Fotografiar WMS»: ahí se crean los pasillos y sus ubicaciones." if ev else "Cree un inventario.",
-                size=12, color=UI["texto_2"]))] + [ft.DataCell(ft.Text("")) for _ in range(5)])]
+                size=12, color=UI["texto_2"]))] + [ft.DataCell(ft.Text("")) for _ in range(6)])]
+
+    def _celda_equipo(self, pasillo, tipo, abierto):
+        """Equipo del pasillo (además del asignado): todos ven sus ubicaciones y quien abre una la toma."""
+        if self.equipos is None:
+            return ft.Text("Falta script 163", size=11, color=UI["texto_3"], italic=True)
+        miembros = self.equipos.get((pasillo, tipo)) or []
+        texto = ", ".join(miembros[:3]) + (f" +{len(miembros) - 3}" if len(miembros) > 3 else "") if miembros else "Agregar"
+        return ft.TextButton(
+            content=ft.Row([ft.Icon(ft.Icons.GROUP_ADD_OUTLINED if not miembros else ft.Icons.GROUPS_ROUNDED, size=16,
+                                    color=UI["acento"]),
+                            ft.Text(texto, size=12, color=UI["texto"] if miembros else UI["acento"])], spacing=4, tight=True),
+            tooltip="Varias personas en este pasillo: todos ven sus ubicaciones y quien abre una la toma",
+            disabled=not abierto,
+            on_click=lambda e, pas=pasillo, t=tipo: self._dialogo_equipo(pas, t))
+
+    def _dialogo_equipo(self, pasillo, tipo):
+        actuales = {str(u).upper() for u in (self.equipos or {}).get((pasillo, tipo)) or []}
+        principal = next((str(p.get("asignado") or "").upper() for p in self.tablero.get("pasillos") or []
+                          if p.get("pasillo") == pasillo and p.get("tipo") == tipo), "")
+        txt_filtro = ft.TextField(label="Buscar persona", dense=True, width=300, bgcolor=UI["input"], border_color=UI["borde"],
+                                  text_style=ft.TextStyle(size=12, color=UI["texto"]))
+        checks = []
+        for u in sorted(self.usuarios, key=lambda x: str(x.get("usuario") or "")):
+            cod = str(u.get("usuario") or "").upper()
+            if not cod or cod == principal:
+                continue
+            checks.append(ft.Checkbox(label=f"{cod} · {u.get('nombre_completo') or ''}", value=cod in actuales, data=cod,
+                                      label_style=ft.TextStyle(size=12, color=UI["texto"])))
+        col = ft.Column(checks, spacing=0, scroll=ft.ScrollMode.AUTO, height=320)
+
+        def filtrar(e=None):
+            q = str(txt_filtro.value or "").strip().upper()
+            for c in checks:
+                c.visible = not q or q in str(c.label).upper()
+            self._update()
+        txt_filtro.on_change = filtrar
+
+        def cerrar(e=None):
+            try:
+                self.page.pop_dialog()
+            except Exception:
+                pass
+            self._update()
+
+        def guardar(e=None):
+            elegidos = [c.data for c in checks if c.value]
+            try:
+                self._rpc("wms_invgen_equipo_fijar", {"p_evento": self._ev_id, "p_pasillo": pasillo, "p_tipo": tipo,
+                                                       "p_usuarios": elegidos, "p_usuario": self._usuario()})
+                self._notificar(f"{pasillo} {dict(TIPOS).get(tipo, tipo).split(' (')[0]}: equipo de {len(elegidos)} persona(s)"
+                                + (f" además de {principal}" if principal else "") + ".", "#047857")
+            except Exception as ex:
+                self._notificar(f"No se pudo guardar el equipo: {_error(ex)}", "#B91C1C")
+                return
+            cerrar()
+            self._cargar_preparacion()
+            self._update()
+
+        self.page.show_dialog(ft.AlertDialog(
+            modal=True, bgcolor=UI["card"],
+            title=ft.Text(f"Equipo · {pasillo} {dict(TIPOS).get(tipo, tipo).split(' (')[0]}", color=UI["texto"]),
+            content=ft.Container(width=440, content=ft.Column([
+                ft.Text((f"Asignado: {principal}. " if principal else "Sin asignado principal. ")
+                        + "Marque quiénes más cuentan este pasillo. Todos ven sus ubicaciones pendientes en el celular; "
+                          "al abrir una queda tomada y los demás la ven en uso.", size=12, color=UI["texto_2"]),
+                txt_filtro,
+                col,
+            ], spacing=10, tight=True)),
+            actions=[ui_boton("Cancelar", None, cerrar, "texto"), ui_boton("Guardar equipo", ft.Icons.GROUPS_ROUNDED, guardar)],
+            actions_alignment=ft.MainAxisAlignment.END))
 
     def _asignar(self, pasillo, tipo, usuario):
         try:
