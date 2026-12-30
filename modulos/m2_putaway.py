@@ -1414,7 +1414,17 @@ class PutawayModulo:
                 from servicios.gemelo_ccp import generar_html_layout_ccp
                 html = generar_html_layout_ccp(bodega_act, ubicaciones_bodega, stock_en_racks, lpns_en_anden)
             else:
-                html = generar_html_gemelo(bodega_act, ubicaciones_bodega, stock_en_racks, lpns_en_anden)
+                # Stock sin LPN (p. ej. Perú Céntrica): cuántas unidades trae un pallet de cada SKU, para dibujar
+                # los pallets que corresponden y no uno solo (script 172; sin él se dibuja uno por SKU como antes)
+                pallet_un = {}
+                try:
+                    skus_sin_lpn = sorted({str(x.get("sku") or "").strip().upper() for x in stock_en_racks
+                                           if not str(x.get("lpn") or "").strip()} - {""})
+                    if skus_sin_lpn:
+                        pallet_un = dict(supabase.rpc("wms_unidades_por_pallet", {"p_skus": skus_sin_lpn}).execute().data or {})
+                except Exception as ex_pu:
+                    print(f"[WARN] Unidades por pallet para el gemelo (ejecute 172): {ex_pu}")
+                html = generar_html_gemelo(bodega_act, ubicaciones_bodega, stock_en_racks, lpns_en_anden, pallet_un=pallet_un)
             nombre = f"gemelo_3d_{bodega_act.replace(' ', '_').lower()}.html"
             raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
             for carpeta in {os.path.join(os.getcwd(), "assets", "descargas"), os.path.join(raiz, "assets", "descargas")}:

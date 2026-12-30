@@ -10,7 +10,7 @@ import json
 from datetime import datetime
 
 
-def generar_html_gemelo(bodega: str, ubicaciones: list, stock: list, anden: list) -> str:
+def generar_html_gemelo(bodega: str, ubicaciones: list, stock: list, anden: list, pallet_un: dict = None) -> str:
     """ubicaciones: códigos de bodega_ubicaciones. stock: ítems en racks/zonas. anden: LPN sin ubicar."""
     datos = {
         "bodega": bodega,
@@ -30,6 +30,8 @@ def generar_html_gemelo(bodega: str, ubicaciones: list, stock: list, anden: list
             }
             for x in stock
         ],
+        # unidades por pallet de cada SKU sin LPN (script 172): {"SKU": {"pu": 600, "fuente": "..."}}
+        "pallet_un": pallet_un or {},
         "anden": [
             {"lpn": str(x.get("lpn") or ""), "sku": str(x.get("sku") or ""), "un": int(x.get("unidades") or 0),
              "d": str(x.get("descripcion") or "")[:70]}

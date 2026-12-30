@@ -201,7 +201,31 @@ function pallet(x0, z0, x1, z1, y0, it, ref, alto = ALTO_PAL) {
   loteMadera.add(x0, y0, z0, x1, y0 + .14, z1, ref);
   cargas.push({ i: loteCarga.add(x0 + .04, y0 + .14, z0 + .04, x1 - .04, y0 + alto, z1 - .04, ref, '#ead9c0'), it, ref });
 }
-const lpns = lst => [...new Map(lst.map(i => [i.lpn || i.sku, i])).values()];
+// Pallets de una posición: uno por LPN. El stock SIN LPN (carga por conteo) se estima con las unidades por pallet
+// del SKU (script 172: ficha logística o mediana de las recepciones); sin ese dato queda un pallet por SKU.
+const PU = D.pallet_un || {};
+const lpns = lst => {
+  const conLpn = new Map(), sinLpn = new Map();
+  lst.forEach(i => {
+    if (i.lpn) { if (!conLpn.has(i.lpn)) conLpn.set(i.lpn, i); return; }
+    const g = sinLpn.get(i.sku);
+    if (g) g.un += (i.un || 0); else sinLpn.set(i.sku, Object.assign({}, i, { un: i.un || 0 }));
+  });
+  const out = [...conLpn.values()];
+  sinLpn.forEach(g => {
+    const pu = (PU[String(g.sku).toUpperCase()] || {}).pu, n = pu > 0 ? Math.max(1, Math.ceil(g.un / pu)) : 1;
+    for (let k = 0; k < n; k++) out.push(Object.assign({}, g, { est: pu > 0, sinDato: !(pu > 0) }));
+  });
+  return out;
+};
+const resumenPallets = items => {
+  const nl = new Set(items.filter(i => i.lpn).map(i => i.lpn)).size, sin = lpns(items.filter(i => !i.lpn));
+  if (!sin.length) return `${nl} LPN`;
+  const aprox = sin.some(x => x.est) ? '≈' : '';
+  return (nl ? `${nl} LPN + ` : '') + `${aprox}${sin.length} pallet${sin.length === 1 ? '' : 's'} sin LPN`;
+};
+const palletsItem = i => { const pu = (PU[String(i.sku).toUpperCase()] || {}).pu;
+  return pu > 0 ? `≈ ${Math.max(1, Math.ceil((i.un || 0) / pu))} (${pu.toLocaleString('es-CL')} UN por pallet)` : 'sin dato de UN por pallet'; };
 // Racks A-D (script 149; antes B-E)
 Object.entries(RACK).forEach(([l, r]) => {
   const L = r.cols * r.w, alto = r.nivs * NIVEL_H + .25, x0 = r.x, z0 = r.z, z1 = r.z + r.prof;
@@ -406,9 +430,9 @@ function seleccionar(ref) {
   seleccion = ref; const el = $('#detalle');
   if (!ref) { el.style.display = 'none'; sel.visible = pin.visible = false; return; }
   const items = ref.tipo === 'zona' ? ref.lista : ref.items;
-  el.innerHTML = `<span class="x" id="cerrar">✕</span><h3>${ref.tipo === 'zona' ? ref.nom : ref.cod}</h3><div style="color:#475569;margin-bottom:8px">${nombre(ref)}${ref.tipo === 'piso' ? ` · ${lpns(ref.items).length} de ${ref.cap} pallets` : ''}</div>` +
+  el.innerHTML = `<span class="x" id="cerrar">✕</span><h3>${ref.tipo === 'zona' ? ref.nom : ref.cod}</h3><div style="color:#475569;margin-bottom:8px">${nombre(ref)}${ref.tipo === 'piso' ? ` · ${lpns(ref.items).length} de ${ref.cap} pallets${ref.items.some(i => !i.lpn) ? ' (estimado)' : ''}` : ''}</div>` +
     (items.length ? items.slice(0, 150).map(i => { const d = diasVence(i.v);
-      return `<div class="item"><b>${i.sku}</b><div style="color:#475569;font-size:12px;margin-bottom:4px">${i.d || ''}</div>` + fila('LPN', i.lpn) +
+      return `<div class="item"><b>${i.sku}</b><div style="color:#475569;font-size:12px;margin-bottom:4px">${i.d || ''}</div>` + fila('LPN', i.lpn || 'Sin LPN') + (!i.lpn ? fila('Pallets', palletsItem(i)) : '') +
         fila('Unidades', (i.un || 0).toLocaleString('es-CL') + (i.cj ? ` (${i.cj} cajas)` : '')) + (i.lote ? fila('Lote', i.lote) : '') +
         (i.v ? fila('Vencimiento', i.v + (d === null ? '' : ` · ${d < 0 ? 'vencido' : d + ' días'}`)) : '') + (i.qa ? fila('Calidad', i.qa) : '') + '</div>'; }).join('')
       : '<div class="vacio">Libre: sin LPN en el WMS.</div>');
@@ -428,7 +452,7 @@ renderer.domElement.addEventListener('pointermove', e => {
   renderer.domElement.style.cursor = 'pointer';
   const items = ref.tipo === 'zona' ? ref.lista : ref.items, un = items.reduce((a, i) => a + (i.un || 0), 0);
   tip.innerHTML = `<b>${ref.tipo === 'zona' ? ref.nom : ref.cod}</b><br>${nombre(ref)}<br>` +
-    (items.length ? `${new Set(items.map(i => i.lpn)).size} LPN · ${un.toLocaleString('es-CL')} UN<br><span style="color:#94a3b8">${items[0].sku} · ${items[0].d || ''}</span>` : '<span style="color:#86efac">Libre</span>');
+    (items.length ? `${resumenPallets(items)} · ${un.toLocaleString('es-CL')} UN<br><span style="color:#94a3b8">${items[0].sku} · ${items[0].d || ''}</span>` : '<span style="color:#86efac">Libre</span>');
   tip.style.display = 'block'; tip.style.left = Math.min(e.clientX + 14, innerWidth - 310) + 'px'; tip.style.top = Math.min(e.clientY + 14, innerHeight - 110) + 'px';
 });
 renderer.domElement.addEventListener('pointerleave', () => $('#tip').style.display = 'none');
