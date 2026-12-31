@@ -1877,18 +1877,25 @@ def main(page: ft.Page):
             subs = vistas_mapa[idx_mod][5]
             tabs = []
             comp = bool(getattr(page, "_ui_compacta", False))
+            # Si las pestañas no caben en el ancho de la pantalla, se compactan (sin ícono salvo la activa, letra menor)
+            # en vez de cortarse a la derecha. Ancho estimado: ~7 px por letra + ícono + márgenes.
+            ancho_disp = (page.width or 1400) - (300 if comp else 40)
+            ancho_tabs = sum(len(texto_sub(t)) * 7.2 + (52 if comp else 60) for t, _ in subs)
+            apretadas = ancho_tabs > ancho_disp
             for s_idx, (txt_sub, ico_sub) in enumerate(subs):
                 activo = s_idx == sub_activo
                 tabs.append(ft.Container(
-                    padding=ft.Padding.only(left=10, right=10, top=8, bottom=8) if comp else ft.Padding.only(left=14, right=14, top=8, bottom=9),
+                    padding=(ft.Padding.only(left=7, right=7, top=8, bottom=8) if apretadas else
+                             ft.Padding.only(left=10, right=10, top=8, bottom=8) if comp else
+                             ft.Padding.only(left=14, right=14, top=8, bottom=9)),
                     border=ft.Border(bottom=ft.BorderSide(2.5, "#38BDF8" if activo else "transparent")),
                     ink=True, tooltip=texto_sub(txt_sub),
                     on_click=lambda e, m=idx_mod, s=s_idx: ir_submodulo(m, s),
                     content=ft.Row([
-                        ft.Icon(ico_sub, size=16, color="#38BDF8" if activo else "#94A3B8"),
-                        ft.Text(texto_sub(txt_sub), size=12.5, color="#F1F5F9" if activo else "#94A3B8",
+                        ft.Icon(ico_sub, size=16, color="#38BDF8" if activo else "#94A3B8", visible=activo or not apretadas),
+                        ft.Text(texto_sub(txt_sub), size=12 if apretadas else 12.5, color="#F1F5F9" if activo else "#94A3B8",
                                 weight=ft.FontWeight.W_600 if activo else ft.FontWeight.W_500),
-                    ], spacing=7, tight=True),
+                    ], spacing=6 if apretadas else 7, tight=True),
                 ))
             fila_tabs_sub.controls = tabs
             fila_tabs_sub.visible = len(subs) > 1
@@ -2064,6 +2071,10 @@ def main(page: ft.Page):
                 registrar_tiempo_pantalla(nombre_corto(idx_sel), texto_sub(vistas_mapa[idx_sel][5][sub_idx][0]),
                                           time.perf_counter() - t0, contar_consultas() - c0)
             finally:
+                try:      # la pestaña recién mostrada también queda con la presentación común
+                    pulir_pantalla(vista_destino)
+                except Exception:
+                    pass
                 ocultar_cargando()
                 page.update()
 
@@ -2769,12 +2780,14 @@ def main(page: ft.Page):
             on_select=cambiar_bodega_activa_pc,
         )
 
+        lbl_usuario_header = ft.Text(f"{usuario_logueado.lower()} ▼", color=ft.Colors.WHITE, size=12, weight=ft.FontWeight.W_600,
+                                     max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
         menu_usuario_header = ft.PopupMenuButton(
-            tooltip="Perfil de Usuario y Sesión",
+            tooltip=f"{usuario_logueado} · perfil de usuario y sesión",
             content=ft.Row(
                 [
                     ft.Icon(ft.Icons.PERSON_OUTLINE, color=ft.Colors.WHITE, size=20),
-                    ft.Text(f"{usuario_logueado.lower()} ▼", color=ft.Colors.WHITE, size=12, weight=ft.FontWeight.W_600),
+                    lbl_usuario_header,
                 ],
                 spacing=6,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -2856,14 +2869,32 @@ def main(page: ft.Page):
             comp = pantalla_baja(page)
             if comp != bool(getattr(page, "_ui_compacta", False)):
                 page._ui_compacta = comp
-                if indice_modulo_activo >= 0:
-                    pintar_barra_modulo(indice_modulo_activo, indice_submodulo_activo)
+            if indice_modulo_activo >= 0:      # las pestañas se recalculan con el ancho nuevo
+                pintar_barra_modulo(indice_modulo_activo, indice_submodulo_activo)
             encabezado.padding = ft.Padding.symmetric(horizontal=10 if comp else 12, vertical=3 if comp else 8)
             lbl_bodega_marca.visible = not comp
             pintar_rail()
             ancho_pag = page.width or 1400
-            menu_sup.buscador.width = 250 if ancho_pag >= 1600 else (180 if ancho_pag >= 1300 else 140)
-            dd_bodega_header.width = 195 if ancho_pag >= 1600 else 178
+            # Encabezado que cabe en cualquier PC (1280 a 1920+): buscador, bodega y menú se ajustan al ancho
+            menu_sup.buscador.width = 250 if ancho_pag >= 1600 else (200 if ancho_pag >= 1440 else (150 if ancho_pag >= 1300 else 128))
+            dd_bodega_header.width = 195 if ancho_pag >= 1600 else (180 if ancho_pag >= 1440 else 165)
+            try:
+                chip_ctrl_k = menu_sup.buscador.content.controls[-1]
+                chip_ctrl_k.visible = ancho_pag >= 1440
+                lbl_usuario_header.visible = ancho_pag >= 1500     # en pantallas angostas solo el ícono (el nombre va en el menú)
+                for b_menu in ([menu_sup.btn_inicio] if menu_sup.btn_inicio else []) + list(menu_sup.botones):
+                    con_flecha = b_menu.data.get("idx") is not None
+                    if ancho_pag >= 1440:
+                        b_menu.data["lbl"].size = 14
+                        b_menu.padding = ft.Padding.only(left=12, right=8 if con_flecha else 12, top=8, bottom=8)
+                    elif ancho_pag >= 1300:
+                        b_menu.data["lbl"].size = 13.5
+                        b_menu.padding = ft.Padding.only(left=9, right=5 if con_flecha else 9, top=8, bottom=8)
+                    else:
+                        b_menu.data["lbl"].size = 13
+                        b_menu.padding = ft.Padding.only(left=7, right=3 if con_flecha else 7, top=8, bottom=8)
+            except Exception as ex_menu:
+                print(f"[WARN] Menú compacto: {ex_menu}")
             modulos_responsive = [dash, recep, puta, pick, mon_cola, inv, mae, imp, ruteo, cargas, despachos]
             if recep_ccp is not None:
                 modulos_responsive.append(recep_ccp)
@@ -2884,6 +2915,12 @@ def main(page: ft.Page):
                 txt_val.size = 15 if perfil["modo"] in ("compacto", "notebook") else 18
             page.update()
 
+        # Presentación común a todas las pantallas (filas de indicadores, etiquetas largas en campos angostos)
+        for _v_mod in vistas_mapa:
+            try:
+                pulir_pantalla(_v_mod[2])
+            except Exception as _ex_pulir:
+                print(f"[WARN] pulir_pantalla: {_ex_pulir}")
         pintar_rail()
         cargar_datos_vivos_panel_izquierdo()
         cargar_indicadores_portal()

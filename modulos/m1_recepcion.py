@@ -1102,12 +1102,12 @@ class RecepcionModulo:
         lbl_inb_pallets = ft.Text("0", size=17, weight=ft.FontWeight.W_900, color="#FBBF24", font_family="Consolas")
         lbl_inb_avance = ft.Text("0%", size=18, weight=ft.FontWeight.W_900, color=ACCENT_CYAN, font_family="Consolas")
 
-        fila_barras_po = ft.Row(
-            spacing=18,
-            alignment=ft.MainAxisAlignment.START,
-            vertical_alignment=ft.CrossAxisAlignment.END,
-            scroll=ft.ScrollMode.AUTO,
-        )
+        # Avance físico por SKU: una fila por SKU con lo recibido contra lo pedido y lo que falta (se desplaza hacia abajo,
+        # nunca hacia el lado: con muchos SKU la tarjeta no se sale de la pantalla)
+        fila_barras_po = ft.Column(spacing=6, scroll=ft.ScrollMode.AUTO, expand=True)
+        lbl_avance_total_sku = ft.Text("", size=12, weight=ft.FontWeight.W_600, color=UI["texto_2"])
+        avance_oc_un = {"falta": None, "pedido": None}
+        lbl_inb_unid_det = ft.Text("", size=11, color=UI["texto_2"], max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)      # para el resumen de la operación (lo que falta por recibir)
 
         dd_qa_po_base = dropdown_dark(label="1. Orden de Compra (OC) Base para QA", width=330)
         dd_qa_lpn = dropdown_dark(label="2. LPN a Bloquear / Desbloquear", width=210)
@@ -1640,38 +1640,47 @@ class RecepcionModulo:
             else:
                 lbl_dig_dias.value, lbl_dig_horas.value, lbl_dig_min.value = "00", "00", f"{min(59, len(recepciones) * 4):02d}"
 
-        def construir_columna_grafico(sku_lbl: str, unid_rec: int, unid_esp: int, max_escala: int, es_alerta: bool = False):
-            altura_max_px = 105
-            ratio = min(1.0, unid_rec / max(1, max_escala))
-            alto_barra = max(14, int(ratio * altura_max_px))
-            pct_sku = int(round((unid_rec / max(1, unid_esp)) * 100)) if unid_esp > 0 else 100
+        def _miles_un(v) -> str:
+            return f"{int(v):,}".replace(",", ".")
+
+        def construir_columna_grafico(sku_lbl: str, unid_rec: int, unid_esp: int, max_escala: int, es_alerta: bool = False,
+                                      descripcion: str = ""):
+            """Barra de avance de un SKU: recibido / pedido, % y lo que falta (o lo que sobra)."""
+            pct_sku = int(round((unid_rec / max(1, unid_esp)) * 100)) if unid_esp > 0 else (100 if unid_rec else 0)
+            falta = max(0, unid_esp - unid_rec)
+            sobra = max(0, unid_rec - unid_esp) if unid_esp > 0 else 0
             if es_alerta:
                 color_b = "#EF4444"
             else:
                 color_b = "#10B981" if pct_sku >= 100 else (ACCENT_BLUE if pct_sku > 0 else "#475569")
-
-            return ft.Column(
-                [
-                    ft.Text(f"{unid_rec}", size=10, color="#F87171" if es_alerta else TEXT_WHITE, weight=ft.FontWeight.BOLD),
-                    ft.Container(
-                        width=34,
-                        height=altura_max_px,
-                        bgcolor="#141A1C",
-                        border_radius=4,
-                        alignment=ft.Alignment.BOTTOM_CENTER,
-                        content=ft.Container(
-                            width=34,
-                            height=alto_barra,
-                            bgcolor=color_b,
-                            border_radius=4,
-                            alignment=ft.Alignment.CENTER,
-                            tooltip=f"{sku_lbl}: {unid_rec} / {unid_esp} UN ({pct_sku}%)",
-                        ),
-                    ),
-                    ft.Text(sku_lbl[:10], size=9, color="#F87171" if es_alerta else TEXT_MUTED, weight=ft.FontWeight.W_600),
-                ],
-                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                spacing=3,
+            fraccion = min(1.0, unid_rec / max(1, unid_esp)) if unid_esp > 0 else (1.0 if unid_rec else 0.0)
+            if unid_esp <= 0 and unid_rec > 0:
+                estado = ft.Text("fuera de la OC", size=11, color="#F87171", weight=ft.FontWeight.W_700)
+            elif sobra:
+                estado = ft.Text(f"sobran {_miles_un(sobra)}", size=11, color="#F87171", weight=ft.FontWeight.W_700)
+            elif falta:
+                estado = ft.Text(f"faltan {_miles_un(falta)}", size=11, color="#FBBF24" if unid_rec else TEXT_MUTED,
+                                 weight=ft.FontWeight.W_700)
+            else:
+                estado = ft.Text("completo", size=11, color="#34D399", weight=ft.FontWeight.W_700)
+            return ft.Container(
+                tooltip=f"{sku_lbl} · {descripcion}\nRecibido {_miles_un(unid_rec)} de {_miles_un(unid_esp)} UN ({pct_sku}%)"
+                        + (f" · faltan {_miles_un(falta)}" if falta else "") + (f" · sobran {_miles_un(sobra)}" if sobra else ""),
+                content=ft.Row([
+                    ft.Container(width=118, content=ft.Column([
+                        ft.Text(sku_lbl, size=11.5, weight=ft.FontWeight.W_700, color="#F87171" if es_alerta else TEXT_WHITE,
+                                max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                        ft.Text(descripcion or " ", size=9.5, color=TEXT_MUTED, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                    ], spacing=0, tight=True)),
+                    ft.Container(expand=True, content=ft.ProgressBar(value=fraccion, color=color_b, bgcolor="#2A3437",
+                                                                     bar_height=12, border_radius=6)),
+                    ft.Container(width=128, alignment=ft.Alignment.CENTER_RIGHT,
+                                 content=ft.Text(f"{_miles_un(unid_rec)} / {_miles_un(unid_esp)}", size=11.5,
+                                                 weight=ft.FontWeight.W_600, color=TEXT_WHITE, text_align=ft.TextAlign.RIGHT)),
+                    ft.Container(width=44, alignment=ft.Alignment.CENTER_RIGHT,
+                                 content=ft.Text(f"{pct_sku}%", size=11.5, weight=ft.FontWeight.W_800, color=color_b)),
+                    ft.Container(width=104, alignment=ft.Alignment.CENTER_RIGHT, content=estado),
+                ], spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER),
             )
 
         def cambiar_qa_rapido_lpn(lpn_objetivo: str, nuevo_estado: str):
@@ -1913,7 +1922,7 @@ class RecepcionModulo:
                     txt_cj = f" ({dif_cajas:+d} Cj)" if mismo_mult else f" (OC x{mult_emp} · recibido x{mult_rec})"
 
                     if es_fuera_oc:
-                        txt_dif = f"+{unid_rec} UN (+{cajas_rec} Cj)"
+                        txt_dif = f"+{_miles_un(unid_rec)} UN (+{_miles_un(cajas_rec)} Cj)"
                         color_dif = "#F87171"
                         estado_txt = "SKU FUERA DE OC"
                         badge_linea = crear_badge_estado("SKU FUERA DE OC", "#991B1B", "#FEE2E2")
@@ -1932,7 +1941,7 @@ class RecepcionModulo:
                         estado_txt = "VALIDADA"
                         badge_linea = crear_badge_estado("VALIDADA", "#065F46", "#D1FAE5")
                     elif unid_rec == 0 and cajas_rec == 0:
-                        txt_dif = f"-{unid_esp} UN (-{cajas_esp} Cj)"
+                        txt_dif = f"-{_miles_un(unid_esp)} UN (-{_miles_un(cajas_esp)} Cj)"
                         color_dif = TEXT_MUTED
                         estado_txt = "PENDIENTE"
                         badge_linea = crear_badge_estado("PENDIENTE", "#CBD5E1", "#334155")
@@ -1963,7 +1972,8 @@ class RecepcionModulo:
                         }
                     )
                     fila_barras_po.controls.append(
-                        construir_columna_grafico(sku_code, unid_rec, unid_esp, max_unid_grafico, es_alerta=es_alerta_fila)
+                        construir_columna_grafico(sku_code, unid_rec, unid_esp, max_unid_grafico, es_alerta=es_alerta_fila,
+                                                  descripcion=desc_completa)
                     )
 
                     tabla_cruce_inbound.rows.append(
@@ -1975,10 +1985,10 @@ class RecepcionModulo:
                                 ft.DataCell(ft.Text("NO EN OC (0 Cj)" if es_fuera_oc else (
                                     f"{_cant_txt(l.get('cantidad_oc_ns'))} {l.get('unidad_oc_ns')} (NS)" if l.get("unidad_oc_ns") and l.get("cantidad_oc_ns") is not None
                                     else f"{cajas_esp} Cj x {mult_emp}"), size=11, color="#F87171" if es_fuera_oc else TEXT_MUTED)),
-                                ft.DataCell(ft.Text(f"{unid_esp} UN", size=11, color=TEXT_WHITE)),
+                                ft.DataCell(ft.Text(f"{_miles_un(unid_esp)} UN", size=11, color=TEXT_WHITE)),
                                 ft.DataCell(ft.Text(f"{str(l.get('lote_sugerido') or 'S/L')} | {str(l.get('vencimiento_sugerido_cl') or 'S/F')}", size=11, color=TEXT_MUTED)),
-                                ft.DataCell(ft.Text(f"{cajas_rec} Cj", weight=ft.FontWeight.BOLD, size=11, color="#F87171" if es_alerta_fila else TEXT_WHITE)),
-                                ft.DataCell(ft.Text(f"{unid_rec} UN", weight=ft.FontWeight.BOLD, color="#F87171" if es_alerta_fila else TEXT_WHITE, size=11)),
+                                ft.DataCell(ft.Text(f"{_miles_un(cajas_rec)} Cj", weight=ft.FontWeight.BOLD, size=11, color="#F87171" if es_alerta_fila else TEXT_WHITE)),
+                                ft.DataCell(ft.Text(f"{_miles_un(unid_rec)} UN", weight=ft.FontWeight.BOLD, color="#F87171" if es_alerta_fila else TEXT_WHITE, size=11)),
                                 ft.DataCell(ft.Text(f"{lotes_reales} | {venc_reales}", size=11, color=TEXT_WHITE)),
                                 ft.DataCell(ft.Text(txt_dif, weight=ft.FontWeight.BOLD, color=color_dif, size=11)),
                                 ft.DataCell(badge_linea),
@@ -2048,11 +2058,19 @@ class RecepcionModulo:
                         )
                     )
 
-                lbl_inb_cajas.value = f"{total_cajas_rec}/{total_cajas_esp}"
-                lbl_inb_unidades.value = f"{total_unid_rec}"
+                lbl_inb_cajas.value = f"{_miles_un(total_cajas_rec)} / {_miles_un(total_cajas_esp)}"
+                lbl_inb_unidades.value = _miles_un(total_unid_rec)
                 lbl_inb_pallets.value = f"{len(lpns_lista)}"
                 pct_global = int(round((total_unid_rec / max(1, total_unid_esp)) * 100)) if total_unid_esp > 0 else 0
                 lbl_inb_avance.value = f"{pct_global}%"
+                falta_total = max(0, total_unid_esp - total_unid_rec)
+                avance_oc_un["falta"], avance_oc_un["pedido"] = falta_total, total_unid_esp
+                lbl_inb_unid_det.value = (f"de {_miles_un(total_unid_esp)} · faltan {_miles_un(falta_total)}" if falta_total
+                                          else f"de {_miles_un(total_unid_esp)} · completa") if total_unid_esp else ""
+                lbl_avance_total_sku.value = (
+                    f"Recibido {_miles_un(total_unid_rec)} de {_miles_un(total_unid_esp)} UN ({pct_global}%)"
+                    + (f"  ·  faltan {_miles_un(falta_total)} UN" if falta_total else "  ·  OC completa")
+                    + f"  ·  {len(fila_barras_po.controls)} SKU") if fila_barras_po.controls else "Sin líneas en la OC."
                 page.update()
             except Exception as ex:
                 if es_sesion_cerrada(ex):     # la pestaña se cerró mientras el "en vivo" seguía andando
@@ -4602,7 +4620,8 @@ class RecepcionModulo:
 
         # Resumen corto de la OC visible en la pantalla de operación (se actualiza tras cada auditoría)
         lbl_resumen_operacion = ft.Text("Seleccione una orden de compra para ver su conciliación.", size=12, color=UI["texto_2"])
-        cifras_operacion = {k: ft.Text("—", size=20, weight=ft.FontWeight.W_700, color=UI["texto"]) for k in ("avance", "cajas", "un", "lpn")}
+        cifras_operacion = {k: ft.Text("—", size=20, weight=ft.FontWeight.W_700, color=UI["texto"], max_lines=1,
+                                       overflow=ft.TextOverflow.ELLIPSIS) for k in ("avance", "cajas", "un", "falta", "lpn")}
         barra_avance_operacion = ft.ProgressBar(value=0, height=6, color=UI["exito"], bgcolor="#2E393C", border_radius=3)
 
         def _cifra_operacion(clave, etiqueta):
@@ -4612,7 +4631,8 @@ class RecepcionModulo:
 
         resumen_operacion = ft.Column([
             ft.Row([_cifra_operacion("avance", "avance de la OC"), _cifra_operacion("cajas", "cajas recibidas / pedidas"),
-                    _cifra_operacion("un", "unidades recibidas"), _cifra_operacion("lpn", "pallets (LPN)")], spacing=8),
+                    _cifra_operacion("un", "unidades recibidas"), _cifra_operacion("falta", "unidades por recibir"),
+                    _cifra_operacion("lpn", "pallets (LPN)")], spacing=8),
             barra_avance_operacion,
         ], spacing=8, tight=True, visible=False)
 
@@ -4621,6 +4641,9 @@ class RecepcionModulo:
             cifras_operacion["cajas"].value = str(lbl_inb_cajas.value or "—")
             cifras_operacion["un"].value = str(lbl_inb_unidades.value or "—")
             cifras_operacion["lpn"].value = str(lbl_inb_pallets.value or "—")
+            falta_un = avance_oc_un.get("falta")
+            cifras_operacion["falta"].value = ("—" if falta_un is None else ("0 · completa" if falta_un == 0 else _miles_un(falta_un)))
+            cifras_operacion["falta"].color = UI["texto"] if not falta_un else "#FBBF24"
             try:
                 barra_avance_operacion.value = max(0.0, min(1.0, float(str(lbl_inb_avance.value).replace("%", "").replace(",", ".").strip()) / 100))
             except Exception:
@@ -4637,7 +4660,9 @@ class RecepcionModulo:
                 _pintar_resumen_operacion()
                 lbl_resumen_operacion.value = (
                     f"Avance {lbl_inb_avance.value}   ·   Cajas físicas/OC {lbl_inb_cajas.value}   ·   "
-                    f"{lbl_inb_unidades.value} UN recibidas   ·   {lbl_inb_pallets.value} LPN"
+                    f"{lbl_inb_unidades.value} UN recibidas   ·   "
+                    + (f"faltan {_miles_un(avance_oc_un['falta'])} UN   ·   " if avance_oc_un.get("falta") else "")
+                    + f"{lbl_inb_pallets.value} LPN"
                 )
                 lbl_resumen_operacion.color = UI["texto"]
             try:
@@ -4939,7 +4964,7 @@ class RecepcionModulo:
             ft.ResponsiveRow([
                 ui_kpi(lbl_inb_avance, "Avance de la OC", ft.Icons.DONUT_LARGE_ROUNDED, "#10B981"),
                 ui_kpi(lbl_inb_cajas, "Cajas físicas / OC", ft.Icons.INVENTORY_2_OUTLINED, ACCENT_CYAN),
-                ui_kpi(lbl_inb_unidades, "Unidades recibidas", ft.Icons.NUMBERS_ROUNDED, ACCENT_BLUE),
+                ui_kpi(lbl_inb_unidades, "Unidades recibidas", ft.Icons.NUMBERS_ROUNDED, ACCENT_BLUE, lbl_inb_unid_det),
                 ui_kpi(lbl_inb_pallets, "Pallets (LPN) recibidos", ft.Icons.PALLET, "#F59E0B"),
             ], spacing=12, run_spacing=12),
             ft.ResponsiveRow([
@@ -4952,12 +4977,15 @@ class RecepcionModulo:
                     col={"xs": 12, "lg": 4},
                 ),
                 ui_tarjeta(
-                    ft.Container(
-                        height=190, padding=ft.Padding.symmetric(horizontal=8, vertical=6),
-                        bgcolor=UI["card_alt"], border_radius=8,
-                        alignment=ft.Alignment.BOTTOM_LEFT, content=fila_barras_po,
-                    ),
+                    ft.Column([
+                        lbl_avance_total_sku,
+                        ft.Container(
+                            height=230, padding=ft.Padding.symmetric(horizontal=10, vertical=8),
+                            bgcolor=UI["card_alt"], border_radius=8, content=fila_barras_po,
+                        ),
+                    ], spacing=8, tight=True),
                     titulo="Avance físico por SKU (unidades)",
+                    subtitulo="Recibido contra lo pedido en la OC y lo que falta por recibir",
                     acciones=[leyenda_barras],
                     icono=ft.Icons.BAR_CHART_ROUNDED,
                     col={"xs": 12, "lg": 8},

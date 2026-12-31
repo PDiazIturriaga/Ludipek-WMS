@@ -6,6 +6,7 @@ import os
 import sys
 import json
 import inspect
+import re
 import qrcode
 from fpdf import FPDF
 import pandas as pd
@@ -2137,7 +2138,9 @@ def ui_kpi(valor: ft.Text, etiqueta: str, icono, color: str, detalle: ft.Text = 
     valor.weight = ft.FontWeight.W_700
     valor.color = UI["texto"]
     valor.font_family = None
-    return ft.Container(
+    valor.max_lines = 1
+    valor.overflow = ft.TextOverflow.ELLIPSIS
+    tarjeta_kpi = ft.Container(
         col=col or {"xs": 12, "sm": 6, "md": 6, "lg": 3},
         padding=14,
         bgcolor=UI["card"],
@@ -2150,12 +2153,60 @@ def ui_kpi(valor: ft.Text, etiqueta: str, icono, color: str, detalle: ft.Text = 
                 alignment=ft.Alignment.CENTER, content=ft.Icon(icono, size=22, color=color),
             ),
             ft.Column([
-                ft.Text(etiqueta, size=11, color=UI["texto_2"], weight=ft.FontWeight.W_500),
+                ft.Text(etiqueta, size=11, color=UI["texto_2"], weight=ft.FontWeight.W_500, max_lines=1,
+                        overflow=ft.TextOverflow.ELLIPSIS, tooltip=etiqueta),
                 valor,
                 *([detalle] if detalle else []),
             ], spacing=0, tight=True, expand=True),
         ], spacing=12, vertical_alignment=ft.CrossAxisAlignment.CENTER),
     )
+    try:
+        tarjeta_kpi._es_ui_kpi = True       # marca para pulir_pantalla(): filas de 5 o 6 indicadores en una línea
+    except Exception:
+        pass
+    return tarjeta_kpi
+
+
+def pulir_pantalla(control, _prof: int = 0):
+    """Ajustes de presentación que valen para todas las pantallas (se aplica una vez al armar los módulos):
+    · Filas de 5 o 6 indicadores (ui_kpi): quedan en una sola línea en pantallas anchas, en vez de 4 + 1 suelto.
+    · Campos con una etiqueta larga para su ancho («Desde (dd-mm-aaaa)»): lo que va entre paréntesis pasa a ser
+      el texto de ayuda dentro del campo, así la etiqueta no se corta en dos líneas ni se monta sobre el valor."""
+    if control is None or _prof > 60:
+        return
+    try:
+        if isinstance(control, ft.ResponsiveRow):
+            hijos = list(control.controls or [])
+            if hijos and len(hijos) in (5, 6) and all(getattr(h, "_es_ui_kpi", False) for h in hijos) \
+                    and (control.columns in (None, 12)):
+                control.columns = 15 if len(hijos) == 5 else 18
+                for h in hijos:
+                    h.col = {"xs": control.columns, "sm": control.columns // 2, "md": control.columns // 3, "lg": 3}
+        if isinstance(control, ft.TextField) and control.label and control.width and not control.hint_text:
+            etiqueta = str(control.label)
+            m = re.match(r"^(.{2,}?)\s*\(([^)]{2,})\)\s*$", etiqueta)
+            libre = float(control.width) - 26 - (40 if getattr(control, "prefix_icon", None) else 0)
+            if m and len(etiqueta) * 7.4 > libre:
+                control.label = m.group(1).strip()
+                control.hint_text = m.group(2).strip()
+            elif not m and re.match(r"^(Buscar|Filtrar)\b", etiqueta) and len(etiqueta) * 7.4 > libre:
+                # buscador angosto: el texto va como ayuda dentro del campo (no se monta en dos líneas)
+                control.hint_text = etiqueta
+                control.label = None
+    except Exception:
+        pass
+    for nombre in ("content", "controls", "actions", "tabs"):
+        try:
+            hijo = getattr(control, nombre, None)
+        except Exception:
+            continue
+        if hijo is None:
+            continue
+        if isinstance(hijo, (list, tuple)):
+            for h in hijo:
+                pulir_pantalla(h, _prof + 1)
+        elif isinstance(hijo, ft.Control):
+            pulir_pantalla(hijo, _prof + 1)
 
 
 # ---------------------------------------------------------------------------------------------
