@@ -672,8 +672,17 @@ class InventarioGeneralModulo:
             pass
 
     def _cerrar_dialogo(self, e=None):
+        # Los avisos (SnackBar) también quedan en la pila de diálogos de Flet: si se mostró un aviso con el
+        # diálogo abierto, pop_dialog() cerraba el aviso y el diálogo quedaba pegado. Se cierra el diálogo de arriba.
         try:
-            self.page.pop_dialog()
+            pila = getattr(self.page, "_dialogs", None)
+            if pila is None:
+                self.page.pop_dialog()
+                return
+            dlg = next((d for d in reversed(pila.controls) if d.open and not isinstance(d, ft.SnackBar)), None)
+            if dlg is not None:
+                dlg.open = False
+                dlg.update()
         except Exception:
             pass
 
@@ -1027,10 +1036,7 @@ class InventarioGeneralModulo:
         txt_filtro.on_change = filtrar
 
         def cerrar(e=None):
-            try:
-                self.page.pop_dialog()
-            except Exception:
-                pass
+            self._cerrar_dialogo()
             self._update()
 
         def guardar(e=None):
