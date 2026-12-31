@@ -145,6 +145,10 @@ def describir_ubicacion_stgo(codigo: str) -> dict:
         return {"codigo": cod, "grupo": f"ARENA_{zona}", "zona": NOMBRE_ARENA[zona], "tipo": "MERMA" if zona == "ME" else "ARENA",
                 "letra": zona, "columna": fila, "nivel": posn,
                 "pie": f"{NOMBRE_ARENA[zona]} · FILA {fila:02d} · POSICION {posn:02d}"}
+    if cod == "ESTANTE-GIWI":
+        # Script 175: la etiqueta (texto y QR) dice solo ESTANTE; el WMS lo entiende como ESTANTE-GIWI
+        return {"codigo": cod, "etiqueta": "ESTANTE", "grupo": "ESTANTERIA", "zona": "ESTANTERIA", "tipo": "PICKING",
+                "letra": "", "columna": 0, "nivel": 1, "pie": "ESTANTERIA · PICKING"}
     return {"codigo": cod, "grupo": "OTRAS", "zona": "OTRAS", "tipo": "OTRA", "letra": "", "columna": 0, "nivel": 0,
             "pie": "BODEGA SANTIAGO"}
 
@@ -214,16 +218,17 @@ def generar_pdfs_ubicaciones_stgo(codigos, carpeta_salida: str) -> list[str]:
         pdf.set_auto_page_break(False)
         for d in items:
             pdf.add_page()
-            qr = _qr(d["codigo"], qr_dir)
+            texto = d.get("etiqueta") or d["codigo"]        # ESTANTE-GIWI se imprime como ESTANTE (script 175)
+            qr = _qr(texto, qr_dir)
             pdf.set_text_color(0, 0, 0)
             pdf.set_font("Helvetica", "B", 24)
             pdf.set_xy(5, 12); pdf.cell(108, 12, "UBICACION", align="C")
             tam = 46
             pdf.set_font("Helvetica", "B", tam)
-            while pdf.get_string_width(d["codigo"]) > 104 and tam > 24:
+            while pdf.get_string_width(texto) > 104 and tam > 24:
                 tam -= 2
                 pdf.set_font("Helvetica", "B", tam)
-            pdf.set_xy(5, 40); pdf.cell(108, 20, d["codigo"], align="C")
+            pdf.set_xy(5, 40); pdf.cell(108, 20, texto, align="C")
             if d["letra"] in ("MK", "BE"):
                 pdf.set_font("Helvetica", "B", 15)
                 pdf.set_xy(5, 64); pdf.cell(108, 8, f"SECTOR {d['columna']} - COLUMNA {d['nivel']:02d}", align="C")

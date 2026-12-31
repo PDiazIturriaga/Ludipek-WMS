@@ -139,6 +139,11 @@ def pasillo_de(ubicacion) -> str:
     return u
 
 
+def nombre_pasillo(p) -> str:
+    """Nombre para mostrar: el código ESTANTE-GIWI se ve como «ESTANTERÍA» (el código interno no cambia)."""
+    return "ESTANTERÍA" if str(p or "").strip().upper() == "ESTANTE-GIWI" else str(p or "")
+
+
 def _bodega_norm(b) -> str:
     return str(b or "").strip().upper().replace("Ó", "O").replace("Ú", "U").replace("É", "E").replace("Í", "I").replace("Á", "A")
 COLOR_ESTADO = {"OK": "#10B981", "CONFIRMADA": "#F87171", "DIFERENCIA": "#F59E0B", "PENDIENTE": "#94A3B8"}
@@ -985,7 +990,7 @@ class InventarioGeneralModulo:
             dd.on_change = cambio
             dd.on_select = cambio
             self.t_asig.rows.append(ft.DataRow(cells=[
-                ft.DataCell(ft.Text(pas, size=12, weight=ft.FontWeight.W_600, color=UI["texto"])),
+                ft.DataCell(ft.Text(nombre_pasillo(pas), size=12, weight=ft.FontWeight.W_600, color=UI["texto"])),
                 ft.DataCell(ft.Text(dict(TIPOS).get(tipo, tipo).split(" (")[0], size=12, color=UI["texto_2"])),
                 ft.DataCell(ft.Text(_n(p.get("total")), size=12, color=UI["texto"])),
                 ft.DataCell(ft.Text(_n(p.get("pendientes")), size=12, color=UI["texto"])),
@@ -1044,7 +1049,7 @@ class InventarioGeneralModulo:
             try:
                 self._rpc("wms_invgen_equipo_fijar", {"p_evento": self._ev_id, "p_pasillo": pasillo, "p_tipo": tipo,
                                                        "p_usuarios": elegidos, "p_usuario": self._usuario()})
-                self._notificar(f"{pasillo} {dict(TIPOS).get(tipo, tipo).split(' (')[0]}: equipo de {len(elegidos)} persona(s)"
+                self._notificar(f"{nombre_pasillo(pasillo)} {dict(TIPOS).get(tipo, tipo).split(' (')[0]}: equipo de {len(elegidos)} persona(s)"
                                 + (f" además de {principal}" if principal else "") + ".", "#047857")
             except Exception as ex:
                 self._notificar(f"No se pudo guardar el equipo: {_error(ex)}", "#B91C1C")
@@ -1055,7 +1060,7 @@ class InventarioGeneralModulo:
 
         self.page.show_dialog(ft.AlertDialog(
             modal=True, bgcolor=UI["card"],
-            title=ft.Text(f"Equipo · {pasillo} {dict(TIPOS).get(tipo, tipo).split(' (')[0]}", color=UI["texto"]),
+            title=ft.Text(f"Equipo · {nombre_pasillo(pasillo)} {dict(TIPOS).get(tipo, tipo).split(' (')[0]}", color=UI["texto"]),
             content=ft.Container(width=440, content=ft.Column([
                 ft.Text((f"Asignado: {principal}. " if principal else "Sin asignado principal. ")
                         + "Marque quiénes más cuentan este pasillo. Todos ven sus ubicaciones pendientes en el celular; "
@@ -1070,7 +1075,7 @@ class InventarioGeneralModulo:
         try:
             r = self._rpc("wms_invgen_asignar", {"p_evento": self._ev_id, "p_pasillo": pasillo, "p_tipo": tipo,
                                                  "p_asignado": usuario, "p_usuario": self._usuario()})
-            self._notificar(f"{pasillo} {tipo.title()} → {usuario or 'sin asignar'} ({r.get('tareas', 0)} ubicaciones pendientes)", "#047857")
+            self._notificar(f"{nombre_pasillo(pasillo)} {tipo.title()} → {usuario or 'sin asignar'} ({r.get('tareas', 0)} ubicaciones pendientes)", "#047857")
         except Exception as ex:
             self._notificar(f"No se pudo asignar: {_error(ex)}", "#B91C1C")
         self._cargar_preparacion()
@@ -1426,7 +1431,7 @@ class InventarioGeneralModulo:
             tot = int(p.get("total") or 0)
             cer = int(p.get("ok") or 0) + int(p.get("diferencia") or 0)
             self.t_pas.rows.append(ft.DataRow(cells=[ft.DataCell(ft.Text(str(v), size=12, color=c)) for v, c in [
-                (p.get("pasillo"), UI["texto"]), (str(p.get("tipo") or "").title(), UI["texto_2"]),
+                (nombre_pasillo(p.get("pasillo")), UI["texto"]), (str(p.get("tipo") or "").title(), UI["texto_2"]),
                 (p.get("asignado") or "SIN ASIGNAR", UI["texto"] if p.get("asignado") else UI["alerta"]),
                 (_n(tot), UI["texto"]), (_n(p.get("pendientes")), UI["texto"]),
                 (_n(p.get("en_reconteo")), UI["alerta"] if p.get("en_reconteo") else UI["texto"]), (_n(p.get("ok")), UI["exito"]),
@@ -1488,7 +1493,7 @@ class InventarioGeneralModulo:
             dd.on_change = cambio
             dd.on_select = cambio
             self.t_recont.rows.append(ft.DataRow(cells=[
-                ft.DataCell(ft.Text(pas, size=12, weight=ft.FontWeight.W_700, color=UI["texto"])),
+                ft.DataCell(ft.Text(nombre_pasillo(pas), size=12, weight=ft.FontWeight.W_700, color=UI["texto"])),
                 ft.DataCell(ft.Text(_n(len(filas)) + (f" · {sin} sin asignar" if sin and sin < len(filas) else ""), size=12,
                                     color=UI["alerta"] if sin else UI["texto"])),
                 ft.DataCell(ft.Text(str(max(int(r.get("ronda") or 2) for r in filas)), size=12, color=UI["alerta"])),
@@ -1551,7 +1556,7 @@ class InventarioGeneralModulo:
             ]))
         self.page.show_dialog(ft.AlertDialog(
             bgcolor=UI["card"], modal=True,
-            title=ft.Text(f"Reconteos del pasillo {pasillo} · {len(filas)} ubicaciones", color=UI["texto"]),
+            title=ft.Text(f"Reconteos del pasillo {nombre_pasillo(pasillo)} · {len(filas)} ubicaciones", color=UI["texto"]),
             content=ft.Container(width=820, height=460, content=ft.Column([
                 ft.Text("Puede asignar una ubicación a otra persona (debe ser distinta de quien ya la contó).", size=12, color=UI["texto_2"]),
                 ft.Row([t], scroll=ft.ScrollMode.AUTO)], spacing=8, scroll=ft.ScrollMode.AUTO)),

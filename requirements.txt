@@ -16,3 +16,5 @@ google-genai>=0.3.0
 requests>=2.31.0
 requests-oauthlib>=1.3.1
 xlrd>=2.0.1
+# Texto de los PDF del aviso de arribo (BL, factura, PL) en Llegadas
+pypdf>=4.0.0

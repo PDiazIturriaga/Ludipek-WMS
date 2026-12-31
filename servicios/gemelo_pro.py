@@ -575,11 +575,11 @@ function estante(x0, z0, x1, z1, lista, desde, ref) {
   loteHit.add(x0, 0, z0, x1, Hh, z1, ref);
   return cap;
 }
-const zGiwi = { nom: 'Estante Giwi', lista: zonasStock['ESTANTE-GIWI'], tipo: 'zona', cod: 'ESTANTE-GIWI', color: '#ec4899' }; zonasPiso.push(zGiwi);
+const zGiwi = { nom: 'Estantería', lista: zonasStock['ESTANTE-GIWI'], tipo: 'zona', cod: 'ESTANTE-GIWI', color: '#ec4899' }; zonasPiso.push(zGiwi);
 const capG = estante(.2, q(14.9), .9, q(20.1), zGiwi.lista, 0, zGiwi);
 estante(q(8.9), q(14.95), q(8.9) + .7, q(19.75), zGiwi.lista, capG, zGiwi);
 zGiwi.centro = new THREE.Vector3(.6, 1.2, q(17.5));
-etiqueta(`Estante Giwi · ${zGiwi.lista.length} LPN`, .6, 2.9, q(17.5), 'grupo'); etiqueta('Estante Giwi', q(8.9) + .35, 2.9, q(17.4), 'grupo');
+etiqueta(`Estantería · ${zGiwi.lista.length} LPN`, .6, 2.9, q(17.5), 'grupo'); etiqueta('Estantería', q(8.9) + .35, 2.9, q(17.4), 'grupo');
 // Farmacia: A1, A2, A3 (tarimas con cajas) y E (estante packing). Si el WMS ya tiene ubicaciones
 // FARMACIA-A1/A2/A3/E, cada caja va a la suya; lo que está en la zona única FARMACIA se reparte A2→A1→A3→E.
 const zFarm = { nom: 'Farmacia (P1)', lista: zonasStock['FARMACIA'], tipo: 'zona', cod: 'FARMACIA', color: '#ec4899' };
@@ -676,7 +676,7 @@ function pintar() {
   cargas.forEach(c => loteCarga.color(c.i, colorDe(c))); if (loteCarga.mesh.instanceColor) loteCarga.mesh.instanceColor.needsUpdate = true;
   const LEY = {
     real: [['#ead9c0', 'Carga (cajas)'], ['#b7834f', 'Pallet de madera']],
-    zona: [['#10b981', 'Picking (nivel 1)'], ['#3b82f6', 'Reserva (nivel 2+)'], ['#f97316', 'Rack C a piso (C2)'], ['#c08a4a', 'Arena'], ['#dc2626', 'Mermas'], ['#f59e0b', 'Andén'], ['#ec4899', 'Farmacia / Giwi']],
+    zona: [['#10b981', 'Picking (nivel 1)'], ['#3b82f6', 'Reserva (nivel 2+)'], ['#f97316', 'Rack C a piso (C2)'], ['#c08a4a', 'Arena'], ['#dc2626', 'Mermas'], ['#f59e0b', 'Andén'], ['#ec4899', 'Farmacia / Estantería']],
     venc: [['#dc2626', 'Vencido'], ['#f59e0b', '≤ 90 días'], ['#eab308', '≤ 180 días'], ['#16a34a', '> 180 días'], ['#94a3b8', 'Sin fecha']],
     qa: [['#16a34a', 'Aprobado'], ['#f59e0b', 'Cuarentena'], ['#dc2626', 'Rechazado']],
     sku: ORDEN_SKU.slice(0, 12).map(s => [colorSku(s), s]).concat(ORDEN_SKU.length > 12 ? [['#e2e8f0', `… y ${ORDEN_SKU.length - 12} SKU más`]] : []),
